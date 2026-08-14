@@ -1,0 +1,45 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { createApp } = require("../src/server/app");
+const { loadConfig } = require("../src/server/config");
+
+test("服务初始化会创建全部业务表和访问日志表", async () => {
+  const initialized = [];
+  let upstreamClosed = false;
+  const createStore = (name) => ({
+    async initialize() {
+      initialized.push(name);
+    },
+  });
+  const accessLogStore = createStore("access_logs");
+  accessLogStore.flush = async () => {
+    initialized.push("access_logs:flush");
+  };
+  const server = createApp(
+    loadConfig({ PLAYER_TOKEN: "test-token", ACCESS_LOG_FILE: "" }),
+    {
+      upstreamFetcher: {
+        close() {
+          upstreamClosed = true;
+        },
+      },
+      tskscnService: {},
+      recentPlayStore: createStore("recent_plays"),
+      announcementStore: createStore("update_announcements"),
+      accessLogStore,
+    },
+  );
+
+  await server.initialize();
+  await server.dispose();
+
+  assert.deepEqual(initialized, [
+    "recent_plays",
+    "update_announcements",
+    "access_logs",
+    "access_logs:flush",
+  ]);
+  assert.equal(upstreamClosed, true);
+});

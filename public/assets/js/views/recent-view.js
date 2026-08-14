@@ -1,0 +1,141 @@
+function setMessage(dom, text, type = "") {
+  dom.recentMessage.textContent = text || "";
+  dom.recentMessage.dataset.type = type;
+}
+
+const RECENT_REMOVE_FALLBACK_MS = 320;
+
+function buildRecentItem(item, onSelect, onRemove) {
+  const row = document.createElement("article");
+  const jumpButton = document.createElement("button");
+  const playMark = document.createElement("span");
+  const copy = document.createElement("span");
+  const title = document.createElement("span");
+  const episode = document.createElement("span");
+  const removeButton = document.createElement("button");
+
+  row.className = "recent-item";
+  row.dataset.recentId = item.id;
+  jumpButton.type = "button";
+  jumpButton.className = "recent-jump";
+  jumpButton.title = `继续播放 ${item.dramaName} ${item.episodeTitle}`;
+  playMark.className = "recent-play-mark";
+  playMark.textContent = "▶";
+  playMark.setAttribute("aria-hidden", "true");
+  copy.className = "recent-copy";
+  title.className = "recent-title";
+  title.textContent = item.dramaName;
+  episode.className = "recent-episode";
+  episode.textContent = item.episodeTitle;
+  copy.append(title, episode);
+  jumpButton.append(playMark, copy);
+  jumpButton.addEventListener("click", () => onSelect(item, row));
+
+  removeButton.type = "button";
+  removeButton.className = "recent-remove";
+  removeButton.textContent = "×";
+  removeButton.title = `删除 ${item.dramaName} 的记录`;
+  removeButton.setAttribute("aria-label", `删除 ${item.dramaName} 的最近播放记录`);
+  removeButton.addEventListener("click", () => onRemove(item, row));
+
+  row.append(jumpButton, removeButton);
+  return row;
+}
+
+export async function animateRecentRemoval(row) {
+  if (!row || row.isConnected === false || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return;
+  }
+
+  row.classList.add("is-removing");
+
+  await new Promise((resolve) => {
+    let fallbackTimer;
+    const finish = () => {
+      row.removeEventListener("animationend", handleAnimationEnd);
+      globalThis.clearTimeout(fallbackTimer);
+      resolve();
+    };
+    const handleAnimationEnd = (event) => {
+      if (event.target === row) {
+        finish();
+      }
+    };
+
+    row.addEventListener("animationend", handleAnimationEnd);
+    fallbackTimer = globalThis.setTimeout(finish, RECENT_REMOVE_FALLBACK_MS);
+  });
+}
+
+export function renderRecentLoading(dom) {
+  dom.recentSection.classList.remove("hidden");
+  dom.recentList.innerHTML = "";
+  dom.recentList.classList.add("is-loading");
+  dom.recentList.setAttribute("aria-busy", "true");
+  dom.clearRecentButton.classList.add("hidden");
+  dom.retryRecentButton.classList.add("hidden");
+  setMessage(dom, "正在同步…");
+
+  for (let index = 0; index < 2; index += 1) {
+    const placeholder = document.createElement("span");
+    placeholder.className = "recent-placeholder";
+    placeholder.setAttribute("aria-hidden", "true");
+    dom.recentList.appendChild(placeholder);
+  }
+}
+
+export function renderRecentError(dom, message = "最近播放暂时没同步上") {
+  dom.recentSection.classList.remove("hidden");
+  dom.recentList.innerHTML = "";
+  dom.recentList.classList.remove("is-loading");
+  dom.recentList.removeAttribute("aria-busy");
+  dom.clearRecentButton.classList.add("hidden");
+  dom.retryRecentButton.classList.remove("hidden");
+  dom.retryRecentButton.disabled = false;
+  setMessage(dom, message, "warn");
+}
+
+export function renderRecentPlays(dom, items, onSelect, onRemove) {
+  dom.recentList.innerHTML = "";
+  dom.recentList.classList.remove("is-loading");
+  dom.recentList.removeAttribute("aria-busy");
+  dom.retryRecentButton.classList.add("hidden");
+  dom.retryRecentButton.disabled = false;
+  dom.clearRecentButton.disabled = false;
+
+  if (items.length === 0) {
+    dom.recentSection.classList.add("hidden");
+    dom.clearRecentButton.classList.add("hidden");
+    setMessage(dom, "");
+    return;
+  }
+
+  items.forEach((item) => dom.recentList.appendChild(buildRecentItem(item, onSelect, onRemove)));
+  dom.recentSection.classList.remove("hidden");
+  dom.clearRecentButton.classList.remove("hidden");
+  setMessage(dom, `${items.length} 条已同步`, "ok");
+}
+
+export function setRecentBusy(dom, activeRow = null) {
+  dom.clearRecentButton.disabled = true;
+  dom.retryRecentButton.disabled = true;
+  dom.recentList.querySelectorAll("button").forEach((button) => {
+    button.disabled = true;
+  });
+  dom.recentList.querySelectorAll(".recent-item").forEach((row) => {
+    row.classList.toggle("is-selected", row === activeRow);
+  });
+}
+
+export function unlockRecent(dom) {
+  dom.clearRecentButton.disabled = false;
+  dom.retryRecentButton.disabled = false;
+  dom.recentList.querySelectorAll("button").forEach((button) => {
+    button.disabled = false;
+  });
+  dom.recentList.querySelectorAll(".recent-item").forEach((row) => row.classList.remove("is-selected"));
+}
+
+export function setRecentStatus(dom, text, type = "") {
+  setMessage(dom, text, type);
+}

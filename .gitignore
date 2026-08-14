@@ -1,0 +1,19 @@
+.DS_Store
+node_modules/
+__pycache__/
+*.pyc
+.env
+.runtime.env
+.upstream-proxy.json
+.upstream-proxy.json.*
+*.log
+logs/
+tmp/
+output/
+backups/
+scripts/__pycache__/
+
+# macOS resource fork sidecar files
+._*
+.zdaye-proxy-candidates.json
+.zdaye-proxy-candidates.json.*

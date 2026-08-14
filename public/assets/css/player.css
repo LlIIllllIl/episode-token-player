@@ -1,0 +1,317 @@
+.player-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-md);
+}
+
+.player-heading {
+  min-height: 98px;
+  margin: -4px auto 4px;
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 78px;
+  align-items: end;
+  gap: var(--spacing-sm);
+  text-align: center;
+}
+
+.player-heading > div {
+  min-width: 0;
+  align-self: center;
+}
+
+.player-heading-mascot {
+  display: block;
+  width: 78px;
+  height: 92px;
+  user-select: none;
+}
+
+.player-heading-mascot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  filter: drop-shadow(0 5px 3px rgba(71, 52, 63, 0.18));
+}
+
+.player-heading-mascot.is-sulong {
+  --mascot-rest-rotation: -5deg;
+}
+
+.player-heading-mascot.is-pangbao {
+  --mascot-rest-rotation: 5deg;
+}
+
+.player-kicker {
+  display: inline-block;
+  margin-bottom: 5px;
+  color: var(--accent-purple);
+  font-family: var(--font-accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.player-drama-title {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-size: 2.05rem;
+  line-height: 1.08;
+}
+
+.player-card {
+  padding: 12px;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+}
+
+.player-tape {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  z-index: 3;
+  width: 70px;
+  height: 20px;
+  background: rgba(231, 221, 243, 0.86);
+  transform: translateX(-50%) rotate(1deg);
+}
+
+.video-frame {
+  position: relative;
+  width: 100%;
+  margin-bottom: 2px;
+  overflow: hidden;
+  border: 2px solid var(--card-border);
+  border-radius: var(--radius-sm);
+  aspect-ratio: 16 / 9;
+  background: #241c22;
+  box-shadow: inset 0 0 0 4px #fff, var(--shadow-sm);
+}
+
+.video-frame video,
+.video-frame iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 3px;
+}
+
+.now-row {
+  padding: var(--spacing-md) 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.now-row > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.now-row h2 {
+  overflow-wrap: anywhere;
+}
+
+.quick-controls {
+  width: 100%;
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+.quick-controls button {
+  flex: 1;
+}
+
+.playlist-card {
+  padding: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+}
+
+.source-header {
+  min-height: 56px;
+  border-bottom: 2px dashed var(--element-border);
+  display: flex;
+  align-items: center;
+}
+
+.player-source-list {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: flex;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+.player-source-list::-webkit-scrollbar {
+  display: none;
+}
+
+.source-switch {
+  min-height: 54px;
+  flex: 0 0 auto;
+  padding: 14px 18px 10px;
+  border: 0;
+  border-bottom: 4px solid transparent;
+  border-radius: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.source-switch:hover,
+.source-switch:active {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  box-shadow: none;
+  transform: none;
+}
+
+.source-switch.is-active {
+  border-bottom-color: var(--accent-primary);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.source-switch:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.source-switch.is-loading {
+  opacity: 0.5;
+}
+
+.episode-body {
+  padding: var(--spacing-md);
+  background: var(--card-bg);
+}
+
+.episode-head {
+  margin-bottom: var(--spacing-sm);
+  display: flex;
+  justify-content: space-between;
+}
+
+.episode-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+  gap: 12px;
+}
+
+.episode-list.is-loading {
+  display: block;
+}
+
+.episode-loading {
+  min-height: 116px;
+  border: 2px dashed var(--element-border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--sticky-purple);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  font-size: 0.9rem;
+}
+
+.episode-loading-spinner {
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--element-border);
+  border-top-color: var(--accent-primary);
+  border-radius: 50%;
+  animation: episode-loading-spin 0.8s linear infinite;
+}
+
+@keyframes episode-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+.episode-button {
+  min-width: 0;
+  min-height: 60px;
+  padding: 8px 4px;
+  border: 2px solid var(--element-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: var(--card-bg);
+  box-shadow: 2px 2px 0 var(--element-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.episode-button small {
+  color: var(--text-primary);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.episode-button span {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.episode-button:hover,
+.episode-button:active {
+  border-color: var(--accent-primary);
+  background: var(--surface-input-focus);
+  box-shadow: 3px 3px 0 var(--accent-primary);
+  transform: translate(-1px, -1px);
+}
+
+.episode-button.is-active {
+  border-color: var(--accent-primary);
+  color: #fff;
+  background: var(--accent-primary);
+  box-shadow: none;
+  transform: translate(1px, 1px);
+}
+
+.episode-button.is-active small,
+.episode-button.is-active span {
+  color: #fff;
+}
+
+.episode-button.playing {
+  position: relative;
+}
+
+.episode-button.playing::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-secondary);
+}
+
+.episode-button.error {
+  border-color: var(--color-error);
+}
+
+.episode-button.error small {
+  color: var(--color-error);
+  text-decoration: line-through;
+}

@@ -1,0 +1,297 @@
+@media (min-width: 640px) {
+  .token-row,
+  .search-row {
+    flex-direction: row;
+  }
+
+  .token-row input,
+  .search-row input {
+    flex: 1;
+  }
+
+  .token-row button,
+  .search-row button {
+    width: auto;
+  }
+
+  .now-row {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .quick-controls {
+    width: auto;
+  }
+
+  .quick-controls button {
+    flex: none;
+  }
+}
+
+@media (min-width: 920px) {
+  .player-grid {
+    grid-template-columns: minmax(0, 1.62fr) minmax(310px, 0.88fr);
+    align-items: start;
+  }
+
+  .player-heading {
+    grid-column: 1 / -1;
+    width: 640px;
+  }
+
+  .playlist-card {
+    max-height: calc(100vh - 190px);
+  }
+
+  .episode-body {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .episode-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .shell {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .global-actions {
+    min-height: 36px;
+  }
+
+  .global-actions .toolbar-button {
+    min-width: 74px;
+  }
+
+  .toolbar-brand {
+    font-size: 0.75rem;
+  }
+
+  .hero {
+    margin-top: 0;
+    margin-bottom: 16px;
+  }
+
+  .hero-stage {
+    min-height: 188px;
+    grid-template-columns: minmax(74px, 104px) minmax(150px, 1fr) minmax(70px, 98px);
+    align-items: end;
+  }
+
+  .hero-copy {
+    align-self: center;
+    padding: 14px 0 10px;
+  }
+
+  .hero-kicker {
+    max-width: 160px;
+    padding: 3px 8px;
+    font-size: 0.78rem;
+    line-height: 1.2;
+  }
+
+  .hero h1 {
+    margin-top: 10px;
+    font-size: 2rem;
+    line-height: 1.05;
+  }
+
+  .hero-mascot-sulong {
+    transform: rotate(-5deg) translate(12px, 5px);
+    animation: none;
+  }
+
+  .hero-mascot-pangbao {
+    transform: rotate(5deg) translate(-10px, 5px);
+    animation: none;
+  }
+
+  .card {
+    padding: 18px;
+  }
+
+  .auth-card,
+  .search-card {
+    padding-top: 28px;
+  }
+
+  .search-subtitle {
+    max-width: 190px;
+  }
+
+  .recent-list {
+    grid-auto-columns: minmax(175px, 58%);
+  }
+
+  .result-item {
+    min-height: 132px;
+    gap: 14px;
+  }
+
+  .result-cover {
+    width: 74px;
+    height: 104px;
+  }
+
+  .result-pagination {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .result-pagination-controls {
+    justify-content: flex-start;
+  }
+
+  .player-heading {
+    grid-template-columns: 62px minmax(0, 1fr) 62px;
+    min-height: 82px;
+    gap: 7px;
+  }
+
+  .player-heading-mascot {
+    width: 62px;
+    height: 76px;
+  }
+
+  .player-drama-title {
+    font-size: 1.65rem;
+  }
+
+  .player-card {
+    padding: 9px;
+  }
+
+  .now-row {
+    padding: 18px 4px 5px;
+  }
+
+  .playlist-card {
+    padding: 0;
+  }
+
+  .episode-body {
+    padding: 18px;
+  }
+
+  .episode-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 9px;
+  }
+}
+
+@media (max-width: 380px) {
+  .hero-stage {
+    grid-template-columns: 76px minmax(134px, 1fr) 72px;
+  }
+
+  .hero h1 {
+    font-size: 1.75rem;
+  }
+
+  .hero-kicker {
+    max-width: 142px;
+    font-size: 0.72rem;
+  }
+
+  .search-head {
+    align-items: center;
+  }
+
+  .search-subtitle {
+    display: none;
+  }
+
+  .recent-head {
+    align-items: flex-start;
+  }
+
+  .recent-list {
+    grid-auto-columns: minmax(175px, 61%);
+  }
+
+  .episode-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .card:hover {
+    box-shadow: var(--shadow-md);
+    transform: none;
+  }
+
+  button:hover {
+    background: var(--accent-primary);
+    box-shadow: var(--shadow-sm);
+    transform: none;
+  }
+
+  button.ghost-button:hover {
+    background: var(--card-bg);
+    border-style: dashed;
+    box-shadow: none;
+  }
+
+  .result-item:hover {
+    z-index: auto;
+    box-shadow: var(--shadow-sm);
+    transform: none;
+  }
+
+  .recent-item:hover {
+    box-shadow: 2px 2px 0 rgba(71, 52, 63, 0.78);
+    transform: none;
+  }
+
+  button.recent-jump:hover {
+    color: var(--text-primary);
+    background: transparent;
+    box-shadow: none;
+  }
+
+  button.recent-remove:hover {
+    border-style: dashed;
+    color: var(--text-secondary);
+    background: var(--card-bg);
+    box-shadow: none;
+    transform: translateY(-50%);
+  }
+
+  .episode-button:hover {
+    border-color: var(--element-border);
+    background: var(--card-bg);
+    box-shadow: 2px 2px 0 var(--element-border);
+    transform: none;
+  }
+
+  .episode-button.is-active:hover {
+    border-color: var(--accent-primary);
+    background: var(--accent-primary);
+    box-shadow: none;
+    transform: translate(1px, 1px);
+  }
+
+  .source-switch:hover {
+    color: var(--text-secondary);
+    background: transparent;
+  }
+
+  .source-switch.is-active:hover {
+    color: var(--accent-strong);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+  }
+}

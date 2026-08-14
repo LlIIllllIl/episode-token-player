@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 340" role="img" aria-labelledby="title desc">
+  <title id="title">胖宝贴纸</title>
+  <desc id="desc">一只穿着棕色小上衣的紫色小熊</desc>
+  <defs>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="8" stdDeviation="5" flood-color="#5d4870" flood-opacity=".24"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M70 97c-22-3-37-20-34-40 3-22 25-34 47-26 14 5 22 17 22 31 29-20 77-20 107 0 0-16 10-29 26-33 22-5 42 10 42 32 0 20-16 35-37 37 12 18 17 41 13 66-4 25-17 44-36 57 21 20 31 49 24 78-4 17-17 27-35 25l-27-4c-15 11-34 17-55 17-22 0-42-6-57-18l-28 5c-18 3-32-8-36-25-7-30 5-60 28-79-21-15-34-38-34-66 0-23 7-42 20-57Z" fill="#fff" stroke="#fff" stroke-width="28"/>
+
+    <circle cx="72" cy="65" r="34" fill="#9a76c4" stroke="#554064" stroke-width="7"/>
+    <circle cx="244" cy="64" r="34" fill="#9a76c4" stroke="#554064" stroke-width="7"/>
+    <circle cx="72" cy="65" r="17" fill="#c7afe0"/>
+    <circle cx="244" cy="64" r="17" fill="#c7afe0"/>
+    <path d="M62 164c-6-44 10-84 50-103 38-18 87-8 112 24 22 29 23 76 1 103-18 23-50 36-87 31-43-5-71-25-76-55Z" fill="#aa84cf" stroke="#554064" stroke-width="7"/>
+    <path d="M103 196c27 10 66 10 99-1 23 20 36 52 28 86-6 26-35 43-72 43-41 0-72-19-76-48-4-30 5-60 21-80Z" fill="#aa84cf" stroke="#554064" stroke-width="7"/>
+    <path d="M92 201c35 18 89 18 127-2l2 75c-35 18-96 19-132 1Z" fill="#b78b57" stroke="#554064" stroke-width="6"/>
+    <path d="M101 199c11 9 26 13 40 15l17 18 18-19c15-3 29-8 40-15" fill="none" stroke="#6f5139" stroke-width="5"/>
+    <path d="M91 218c-29-5-51 11-56 33-5 25 13 43 40 38l21-6" fill="#aa84cf" stroke="#554064" stroke-width="7"/>
+    <path d="M220 217c29-7 53 8 59 30 7 25-11 44-39 41l-20-4" fill="#aa84cf" stroke="#554064" stroke-width="7"/>
+    <path d="M98 286c-8 23 6 40 28 40 16 0 27-7 34-20M198 287c7 22-7 39-29 39-14 0-25-6-31-17" fill="#aa84cf" stroke="#554064" stroke-width="7"/>
+
+    <ellipse cx="118" cy="127" rx="10" ry="12" fill="#2d2430"/>
+    <ellipse cx="196" cy="127" rx="10" ry="12" fill="#2d2430"/>
+    <path d="M143 147c8-9 22-9 30 0-2 13-8 19-15 19-8 0-13-6-15-19Z" fill="#2d2430"/>
+    <path d="M158 164v10M158 174c-9 0-15-4-20-10M158 174c9 0 15-4 20-10" fill="none" stroke="#554064" stroke-width="5"/>
+    <circle cx="102" cy="153" r="10" fill="#c39ad7"/>
+    <circle cx="213" cy="153" r="10" fill="#c39ad7"/>
+    <g transform="translate(158 252)">
+      <circle r="12" fill="#f4bd35"/>
+      <g stroke="#f4bd35" stroke-width="4">
+        <path d="M0-20v-7M0 20v7M-20 0h-7M20 0h7M-14-14l-5-5M14 14l5 5M14-14l5-5M-14 14l-5 5"/>
+      </g>
+      <path d="M-4-2h.1M4-2h.1M-5 4c4 4 7 4 10 0" fill="none" stroke="#8b612b" stroke-width="3"/>
+    </g>
+    <path d="M85 79c11-15 26-25 43-30" fill="none" stroke="#c7afe0" stroke-width="7"/>
+  </g>
+</svg>

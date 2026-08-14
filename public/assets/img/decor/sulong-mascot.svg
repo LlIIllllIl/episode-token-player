@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 340" role="img" aria-labelledby="title desc">
+  <title id="title">素龙贴纸</title>
+  <desc id="desc">一只叼着绿叶子的粉色小恐龙</desc>
+  <defs>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="8" stdDeviation="5" flood-color="#8f315f" flood-opacity=".24"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66 240C32 258 20 290 39 304c16 12 42-5 55-25" fill="none" stroke="#fff" stroke-width="28"/>
+    <path d="M77 94c-26 12-41 38-41 75v54c0 56 43 95 113 95 72 0 119-37 119-95v-65c0-40-17-63-43-72-7-25-37-47-74-47-36 0-65 21-74 55Z" fill="#fff" stroke="#fff" stroke-width="28"/>
+    <path d="M233 83l22-23 11 34 27-11-9 35 19 6-29 24" fill="#fff" stroke="#fff" stroke-width="22"/>
+
+    <path d="M66 240C32 258 20 290 39 304c16 12 42-5 55-25" fill="none" stroke="#ef4e9a" stroke-width="18"/>
+    <path d="M230 93l23-28 7 35 28-10-10 34 18 5-29 23" fill="#d62f76" stroke="#6f294d" stroke-width="6"/>
+    <path d="M77 94c-26 12-41 38-41 75v54c0 56 43 95 113 95 72 0 119-37 119-95v-65c0-40-17-63-43-72-7-25-37-47-74-47-36 0-65 21-74 55Z" fill="#f45aa3" stroke="#6f294d" stroke-width="7"/>
+    <path d="M86 101c19-37 103-50 139-8 15 18 19 46 4 62-12 13-31 14-45 14H93c-25 0-40-13-39-31 1-17 13-30 32-37Z" fill="#f96daf" stroke="#6f294d" stroke-width="7"/>
+    <path d="M100 174c7-12 19-19 35-19h37c24 0 40 17 40 42v54c0 35-22 58-56 58-38 0-62-22-62-58v-48c0-11 2-21 6-29Z" fill="#ffd9e8" stroke="#6f294d" stroke-width="6"/>
+    <path d="M56 211c-22 1-35 13-37 28-2 18 13 30 34 25l26-7" fill="#f45aa3" stroke="#6f294d" stroke-width="7"/>
+    <path d="M246 208c27 1 42 16 41 33-1 18-17 27-39 20l-20-7" fill="#f45aa3" stroke="#6f294d" stroke-width="7"/>
+    <path d="M75 284c-4 21 10 35 31 34 18 0 30-11 35-28M180 289c4 19 19 30 38 29 20-1 32-16 27-36" fill="#f45aa3" stroke="#6f294d" stroke-width="7"/>
+
+    <ellipse cx="111" cy="125" rx="9" ry="11" fill="#3d2435"/>
+    <path d="M184 118c8-2 14 2 16 10" fill="none" stroke="#3d2435" stroke-width="7"/>
+    <path d="M92 103c7-6 15-7 22-3M179 97c8-2 17 1 22 7" fill="none" stroke="#a72766" stroke-width="8"/>
+    <circle cx="92" cy="144" r="9" fill="#ff9ac9"/>
+    <path d="M125 139c15 9 35 10 54 1" fill="none" stroke="#6f294d" stroke-width="6"/>
+    <path d="M137 143l9 17 10-16" fill="#fff" stroke="#6f294d" stroke-width="4"/>
+    <path d="M177 143c17 6 28 17 34 29" fill="none" stroke="#6f294d" stroke-width="5"/>
+    <path d="M205 165c18-14 35-13 50-3-8 15-24 22-43 17" fill="#75c95b" stroke="#3f7437" stroke-width="5"/>
+    <path d="M219 172c8-2 17-1 25 3" fill="none" stroke="#3f7437" stroke-width="3"/>
+    <path d="M105 245c-10 4-16 12-18 23M218 242c9 5 14 13 15 23" fill="none" stroke="#d83e84" stroke-width="5"/>
+    <path d="M211 295c4-7 13-7 16 0 4-7 13-7 16 0 0 10-16 17-16 17s-16-7-16-17Z" fill="#d62f76" stroke="#6f294d" stroke-width="3"/>
+  </g>
+</svg>

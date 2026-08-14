@@ -1,0 +1,222 @@
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.shell {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100%;
+  padding: calc(env(safe-area-inset-top, 0px) + var(--spacing-md)) var(--spacing-md)
+    calc(env(safe-area-inset-bottom, 0px) + var(--spacing-lg));
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ambient-doodles {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ambient-star,
+.ambient-heart {
+  position: absolute;
+  font-family: var(--font-serif);
+  line-height: 1;
+  opacity: 0.55;
+}
+
+.ambient-star-one {
+  top: 15%;
+  left: 5%;
+  color: var(--accent-secondary);
+  font-size: 2rem;
+  transform: rotate(-12deg);
+}
+
+.ambient-star-two {
+  right: 6%;
+  bottom: 18%;
+  color: var(--accent-purple);
+  font-size: 2.4rem;
+  transform: rotate(12deg);
+}
+
+.ambient-heart {
+  top: 48%;
+  right: 4%;
+  color: var(--accent-primary);
+  font-size: 1.4rem;
+  transform: rotate(15deg);
+}
+
+.ambient-squiggle {
+  position: absolute;
+  bottom: 8%;
+  left: 3%;
+  width: 74px;
+  height: 24px;
+  border-top: 4px dotted var(--accent-green);
+  border-radius: 50%;
+  transform: rotate(-8deg);
+  opacity: 0.45;
+}
+
+.global-actions {
+  width: 100%;
+  max-width: 1040px;
+  min-height: 38px;
+  margin: 0 auto var(--spacing-xs);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.global-actions #backSearchButton {
+  grid-column: 1;
+  justify-self: start;
+}
+
+.global-actions #logoutButton {
+  grid-column: 3;
+  justify-self: end;
+}
+
+.global-actions .toolbar-button {
+  min-width: 92px;
+}
+
+.toolbar-brand {
+  grid-column: 2;
+  color: var(--text-muted);
+  font-family: var(--font-accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.auth-card,
+.search-card {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.player-grid {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.hero {
+  width: 100%;
+  max-width: 790px;
+  margin: 2px auto 22px;
+  text-align: center;
+}
+
+.hero-stage {
+  position: relative;
+  min-height: 230px;
+  display: grid;
+  grid-template-columns: minmax(112px, 168px) minmax(240px, 1fr) minmax(105px, 158px);
+  align-items: center;
+  gap: 4px;
+}
+
+.hero-copy {
+  position: relative;
+  z-index: 2;
+  padding: 22px 4px 14px;
+}
+
+.hero-kicker {
+  display: inline-block;
+  font-family: var(--font-accent);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.hero-kicker {
+  padding: 4px 12px;
+  border: 2px solid var(--card-border);
+  border-radius: 4px;
+  color: var(--text-primary);
+  background: var(--color-warning);
+  box-shadow: 2px 2px 0 var(--card-border);
+  font-size: 0.98rem;
+  transform: rotate(-1deg);
+}
+
+.hero h1 {
+  margin: 13px 0 8px;
+  color: var(--text-primary);
+  font-size: 2.65rem;
+  word-break: break-word;
+}
+
+.hero h1::after {
+  content: '';
+  display: block;
+  width: 86px;
+  height: 6px;
+  margin: 7px auto 0;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  transform: rotate(-2deg);
+}
+
+.hero p {
+  color: var(--text-secondary);
+  font-size: 0.96rem;
+}
+
+.hero-mascot {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin: 0;
+  user-select: none;
+}
+
+.hero-mascot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 7px 4px rgba(71, 52, 63, 0.18));
+}
+
+.hero-mascot-sulong {
+  align-self: end;
+  transform: rotate(-5deg) translate(10px, 8px);
+  transform-origin: bottom center;
+  animation: mascot-sway-left 4.8s ease-in-out infinite;
+}
+
+.hero-mascot-pangbao {
+  align-self: end;
+  transform: rotate(5deg) translate(-8px, 8px);
+  transform-origin: bottom center;
+  animation: mascot-sway-right 5.2s ease-in-out infinite;
+}
+
+@keyframes mascot-sway-left {
+  0%, 100% { transform: rotate(-5deg) translate(10px, 8px); }
+  50% { transform: rotate(-2deg) translate(10px, 2px); }
+}
+
+@keyframes mascot-sway-right {
+  0%, 100% { transform: rotate(5deg) translate(-8px, 8px); }
+  50% { transform: rotate(2deg) translate(-8px, 3px); }
+}

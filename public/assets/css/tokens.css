@@ -1,0 +1,54 @@
+:root {
+  --bg-color: #fff9f6;
+  --bg-color-glass: rgba(255, 249, 246, 0.96);
+  --card-bg: #fffefd;
+  --card-border: #47343f;
+  --element-border: #765f6c;
+  --text-primary: #3b2b34;
+  --text-secondary: #6d5964;
+  --text-muted: #9a838e;
+
+  --accent-primary: #ff4f9a;
+  --accent-strong: #d92f79;
+  --accent-secondary: #f3c04f;
+  --accent-purple: #9567c7;
+  --accent-green: #79b85a;
+  --accent-brown: #ad7a52;
+  --accent-pure-white: #ffffff;
+  --accent-pure-black: #3b2b34;
+
+  --color-success: #dff2cf;
+  --color-warning: #fff0a8;
+  --color-error: #d94871;
+  --color-info: #d9ecf5;
+  --sticky-pink: #ffd8e9;
+  --sticky-purple: #e9dcf6;
+
+  --surface-input: #fffefd;
+  --surface-input-focus: #fff2f7;
+  --surface-element: #f8eff3;
+  --surface-hover: #fff0f6;
+  --surface-active: #47343f;
+  --image-placeholder: #f7edf1;
+
+  --font-sans: 'Patrick Hand', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
+  --font-serif: 'Permanent Marker', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
+  --font-accent: 'Caveat', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
+
+  --spacing-xs: 8px;
+  --spacing-sm: 14px;
+  --spacing-md: 22px;
+  --spacing-lg: 32px;
+  --spacing-xl: 46px;
+
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 8px;
+  --radius-full: 8px;
+
+  --shadow-sm: 2px 3px 0 rgba(71, 52, 63, 0.88);
+  --shadow-md: 4px 5px 0 rgba(71, 52, 63, 0.9);
+  --shadow-lg: 6px 7px 0 rgba(71, 52, 63, 0.9);
+  --transition-fast: 160ms ease;
+  --transition-normal: 240ms ease;
+}

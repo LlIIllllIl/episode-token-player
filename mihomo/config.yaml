@@ -1,0 +1,88 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+external-controller: 127.0.0.1:9090
+
+proxy-providers:
+  iGG:
+    # 订阅由 episode-mihomo-provider-refresh.timer 定时下载并原子替换。
+    # 使用 file provider 可避免上游拒绝 Mihomo 内置下载器后每几十秒重试。
+    type: file
+    path: ./providers/igg.yaml
+    health-check:
+      enable: true
+      interval: 300
+      url: https://www.gstatic.com/generate_204
+    filter: "(?i)(^|[^A-Z])(HK|TW|SG)([^A-Z]|$)|香港|台(?:湾|灣)|新加坡|Hong\\s*Kong|Taiwan|Singapore|🇭🇰|🇹🇼|🇸🇬"
+
+proxy-groups:
+  - name: "⚡ 主出口"
+    type: select
+    use:
+      - iGG
+
+  - name: "🛡 备用出口"
+    type: select
+    use:
+      - iGG
+
+  - name: "🔁 竞速出口 3"
+    type: select
+    use:
+      - iGG
+
+  - name: "🔁 竞速出口 4"
+    type: select
+    use:
+      - iGG
+
+  - name: "🔁 竞速出口 5"
+    type: select
+    use:
+      - iGG
+
+  - name: "🚀 手动切换"
+    type: select
+    use:
+      - iGG
+
+  - name: "🐟 漏网之鱼"
+    type: select
+    proxies:
+      - "⚡ 主出口"
+      - "🚀 手动切换"
+
+listeners:
+  - name: episode-primary
+    type: mixed
+    listen: 127.0.0.1
+    port: 7891
+    proxy: "⚡ 主出口"
+
+  - name: episode-secondary
+    type: mixed
+    listen: 127.0.0.1
+    port: 7892
+    proxy: "🛡 备用出口"
+
+  - name: episode-racer-3
+    type: mixed
+    listen: 127.0.0.1
+    port: 7893
+    proxy: "🔁 竞速出口 3"
+
+  - name: episode-racer-4
+    type: mixed
+    listen: 127.0.0.1
+    port: 7894
+    proxy: "🔁 竞速出口 4"
+
+  - name: episode-racer-5
+    type: mixed
+    listen: 127.0.0.1
+    port: 7895
+    proxy: "🔁 竞速出口 5"
+
+rules:
+  - MATCH,🐟 漏网之鱼

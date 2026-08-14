@@ -1,0 +1,28 @@
+{
+  "name": "episode-token-player",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Token-protected episode player with backend search parsing and direct client-side video playback.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "access-logs:backfill": "node scripts/backfill-access-logs.js",
+    "announcement:publish": "node scripts/publish-announcement.js",
+    "proxy:refresh": "bash scripts/refresh-mihomo-provider.sh",
+    "proxy:select": "bash scripts/run-mihomo-selector.sh --require-verified",
+    "proxy:maintain": "bash scripts/refresh-mihomo-provider.sh",
+    "test": "node --test test/*.test.js",
+    "check:server": "node --check server.js && find src/server scripts -type f -name '*.js' -print0 | xargs -0 -n 1 node --check",
+    "check:client": "find public/assets/js -type f -name '*.js' -print0 | xargs -0 -n 1 node --check",
+    "check:shell": "bash -n scripts/*.sh",
+    "check:python": "python3 -m py_compile src/server/python/upstream_worker.py scripts/probe-curl-cffi-search.py",
+    "check": "npm run check:server && npm run check:client && npm run check:shell && npm run check:python"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "mysql2": "^3.23.2"
+  }
+}

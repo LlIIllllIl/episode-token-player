@@ -1,0 +1,21 @@
+[Unit]
+Description=Refresh and verify episode-player Mihomo proxy provider
+After=network-online.target episode-mihomo.service
+Wants=network-online.target
+Requires=episode-mihomo.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/episode-token-player
+EnvironmentFile=/opt/episode-token-player/.runtime.env
+ExecStart=/opt/episode-token-player/scripts/refresh-mihomo-provider.sh
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/mihomo /run/lock

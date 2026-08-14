@@ -1,0 +1,408 @@
+# 轻量鉴权搜索播放器
+
+服务器负责页面、鉴权、搜索站点解析和单集播放地址解析；视频流仍由浏览器直接请求第三方播放 URL。
+
+当前播放流程已经统一为：
+
+```text
+鉴权 -> 最近播放续播 / 搜索剧名 -> 选择播放源 -> 按集懒解析播放 -> MySQL 同步进度
+```
+
+同一服务实例使用一个 `PLAYER_TOKEN`，因此持有该口令的设备共享最近 10 部剧的
+播放进度。最近记录只保存剧名、播放源和集数定位信息，不保存容易过期的视频直链。
+单条移除、全部清空以及超过 10 条后的自动裁剪都采用软删除：记录保留在数据库中，
+`status` 更新为 `deleted` 并写入 `deleted_at`；再次播放同一部剧会恢复为 `active`。
+
+## MySQL 准备
+
+应用启动时会自动创建 `recent_plays`、`update_announcements` 和 `access_logs` 表，
+并为旧版 `recent_plays` 表补齐软删除字段和索引，但不会自动创建数据库或账号。
+首次部署先用管理员账号执行：
+
+```sql
+CREATE DATABASE episode_player CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'episode_player'@'127.0.0.1' IDENTIFIED BY '换成强密码';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER
+  ON episode_player.* TO 'episode_player'@'127.0.0.1';
+FLUSH PRIVILEGES;
+```
+
+MySQL 在其他服务器时，把授权主机和 `MYSQL_HOST` 改成实际内网地址，并按部署要求
+开启 `MYSQL_SSL=1`。生产密码只放在权限为 `600` 的 `.runtime.env` 中。
+
+## 更新公告
+
+公告内容以 MySQL 为唯一运行时数据源。用户鉴权成功后，`/api/verify` 会返回当前
+活动公告；浏览器 Cookie 只记录本设备已读的公告编号，不保存公告正文。
+
+发布公告时准备一个 JSON 文件，并确保每次公告使用新的 `id`：
+
+```json
+{
+  "id": "release-20260805",
+  "label": "更新公告 · 2026.08",
+  "title": "功能更新",
+  "summary": "本次更新内容。",
+  "items": ["第一项", "第二项"],
+  "publishedAt": 1785859200000
+}
+```
+
+加载部署环境变量后执行：
+
+```bash
+node --env-file=.runtime.env scripts/publish-announcement.js deploy/announcements/recent-plays-20260805.json
+```
+
+发布操作使用事务停用旧公告并激活新公告。应用不会在启动时覆盖已发布内容。
+
+## 本地启动
+
+```bash
+cd /path/to/episode-token-player
+PLAYER_TOKEN='改成你的访问口令' \
+MYSQL_USER='episode_player' \
+MYSQL_PASSWORD='换成强密码' \
+MYSQL_DATABASE='episode_player' \
+HOST=0.0.0.0 npm start
+```
+
+本地未设置 `NODE_ENV` 时默认为开发环境，上游请求直接连接目标站，不依赖
+`127.0.0.1:7891` 至 `127.0.0.1:7895`。如需在本地调试代理，可显式设置
+`UPSTREAM_PROXY_MODE=proxy`。
+
+访问：
+
+```text
+http://127.0.0.1:3000
+# 手机/局域网设备访问启动日志里的局域网地址，例如：http://192.168.x.x:3000
+```
+
+检查代码结构和语法：
+
+```bash
+npm run check
+```
+
+## 搜索播放流程
+
+1. 输入 token 后进入搜索页 `#/search`。
+2. 在搜索页输入剧名并点击搜索结果卡片。
+3. 系统自动选择第一个可用播放源并进入播放页 `#/play`。
+4. `/api/import` 只导入播放源目录，不会预解析全集。
+5. 播放页自动通过 `/api/resolve` 解析当前集。
+6. 切换选集时，只解析被点击的那一集。
+7. 切换播放源时，会沿用当前集数。
+8. 当前集成功解析后，进度写入 MySQL；其他设备回到搜索页即可看到更新。
+
+说明：
+
+- 前端不会跳转到搜索站点详情页，避免打开广告页。
+- 后端只解析页面和生成播放地址，不代理视频流。
+- 最终播放时，浏览器会直接请求第三方播放地址。
+- 后端带 TTL 缓存，重复解析同一集会直接命中缓存。
+
+## 访问日志
+
+服务会把播放器主入口和 API 访问同时写入 MySQL `access_logs` 表，并追加写入
+`logs/access.log`，文件中一行一条 JSON：
+
+```json
+{"time":"2026-07-06T12:00:00.000Z","ip":"192.168.1.23","method":"GET","path":"/api/search","params":{"wd":"剧名"},"statusCode":200,"durationMs":3,"closedEarly":false}
+```
+
+说明：
+
+- `time` 使用 ISO 时间；仅当 Node 的直接上游 IP 位于 `ACCESS_LOG_TRUSTED_PROXIES` 精确白名单时，`ip` 才读取代理设置的 `X-Real-IP` / `X-Forwarded-For`，否则使用 TCP 连接地址。
+- 只记录 `GET/HEAD /`、`GET/HEAD /index.html` 和所有 `/api/*`，不记录 JS、CSS、图片等静态资源请求。
+- 日志会记录查询参数到 `params`，但不会记录请求头；口令、Cookie、会话、API Key、签名等敏感参数会自动打码。
+- 数据库写入在响应结束后异步执行；写入失败只告警，不影响正常请求。
+- `access_logs.occurred_at` 保存毫秒时间戳，数据库日志不会自动删除。
+- 设置 `ACCESS_LOG_DB_ENABLED=0` 可只保留文件日志；设置 `ACCESS_LOG_ENABLED=0` 会同时关闭两种日志。
+
+文件日志默认只增不减，建议安装轮转配置（`copytruncate` 保证追加写入不因轮转中断）：
+
+```bash
+sudo install -m 644 deploy/logrotate/episode-token-player /etc/logrotate.d/episode-token-player
+```
+
+查看最近 100 条数据库日志：
+
+```sql
+SELECT
+  id,
+  FROM_UNIXTIME(occurred_at / 1000) AS occurred_at,
+  ip,
+  method,
+  path,
+  params,
+  status_code,
+  duration_ms,
+  closed_early
+FROM access_logs
+ORDER BY occurred_at DESC, id DESC
+LIMIT 100;
+```
+
+## API 概览
+
+```text
+GET /api/verify
+GET /api/health
+GET /api/search?wd=剧名
+GET /api/search?wd=剧名&page=2&pageUrl=上一次响应中的分页链接
+GET /api/detail?detailUrl=详情页URL
+GET /api/import?detailUrl=详情页URL&sourceId=播放源ID
+GET /api/resolve?playUrl=播放页URL
+GET /api/recent-plays
+PUT /api/recent-plays
+DELETE /api/recent-plays/:id
+DELETE /api/recent-plays
+```
+
+所有 API 都需要请求头：
+
+```text
+Authorization: Bearer <PLAYER_TOKEN>
+```
+
+## 项目结构
+
+```text
+episode-token-player/
+├── server.js                  # 服务启动入口，保持部署命令简单
+├── src/server/                # 后端源码
+│   ├── app.js                 # HTTP 服务组装
+│   ├── config.js              # 环境变量和路径配置
+│   ├── http/                  # API / 静态文件处理
+│   ├── services/              # 目标站解析、缓存、上游请求
+│   └── utils/                 # HTML、鉴权、局域网工具
+├── public/
+│   ├── index.html             # 纯挂载壳
+│   ├── assets/css/            # 分层样式：tokens / base / layout / search / player
+│   └── assets/js/             # 前端模块：core / services / templates / views
+└── package.json               # npm 脚本
+```
+
+前端使用原生 ES Modules，不需要打包器；鉴权、搜索页、播放页职责分离；后端使用
+Node.js 内置模块与 `mysql2` 连接池访问 MySQL。
+
+## 环境变量
+
+```text
+PLAYER_TOKEN              必填，访问口令
+NODE_ENV                  可选，本地默认 development；远端设为 production
+PORT                      可选，默认 3000
+HOST                      可选，默认 0.0.0.0
+ACCESS_LOG_ENABLED        可选，是否记录访问日志，默认 1
+ACCESS_LOG_DB_ENABLED     可选，是否同时写入 MySQL access_logs 表，默认 1
+ACCESS_LOG_FILE           可选，访问日志文件，默认 logs/access.log
+ACCESS_LOG_TRUSTED_PROXIES 可选，可信反向代理 IP，逗号分隔，默认 127.0.0.1,::1
+MYSQL_HOST                可选，MySQL 主机，默认 127.0.0.1
+MYSQL_PORT                可选，MySQL 端口，默认 3306
+MYSQL_USER                可选，MySQL 用户，默认 episode_player
+MYSQL_PASSWORD            可选，MySQL 密码，默认空
+MYSQL_DATABASE            可选，数据库名，默认 episode_player
+MYSQL_CONNECTION_LIMIT    可选，连接池上限，默认 5
+MYSQL_CONNECT_TIMEOUT_MS  可选，连接超时，默认 10000
+MYSQL_SSL                 可选，设为 1 时校验 TLS 证书，默认 0
+SEARCH_ORIGIN             可选，默认 https://tskscn.com
+DEFAULT_PARSE_PLAYER      可选，默认 https://vip.vipuuvip.com/?url=
+UPSTREAM_PROXY_MODE       可选，direct 或 proxy；开发环境默认 direct，生产环境默认 proxy
+UPSTREAM_PROXY            代理模式可选，默认 http://127.0.0.1:7891 至 7895 五个入口
+UPSTREAM_HEDGE_DELAY_MS   可选，后续竞速出口加入间隔，默认 300ms
+UPSTREAM_AFFINITY_HEDGE_DELAY_MS 可选，同链路备用出口加入间隔，默认 2500ms
+UPSTREAM_HEDGE_MAX_PROXIES 可选，单次竞速最多使用的代理数，默认 5
+UPSTREAM_CLIENT           可选，上游客户端，默认 curl_cffi；可设 node 回退
+UPSTREAM_PYTHON_PATH      可选，Python 解释器路径，默认 python3
+UPSTREAM_CURL_IMPERSONATE 可选，curl_cffi 浏览器指纹，默认 chrome142
+UPSTREAM_PROXY_REGION     可选，运行时提示用地区名，默认 香港/台湾/新加坡
+MIHOMO_API                可选，默认 http://127.0.0.1:9090
+MIHOMO_PROXY_URL          可选，默认 http://127.0.0.1:7890
+MIHOMO_SUBSCRIPTION_URL   代理模式必填，Clash 格式订阅地址；应只保存在服务器环境文件
+MIHOMO_SELECTOR_COMMAND   可选，自动重选脚本；生产代理模式默认 scripts/run-mihomo-selector.sh，设为空可关闭
+MIHOMO_SELECTOR_COOLDOWN_MS 可选，节点重选冷却时间，默认 300000ms（5min）
+MIHOMO_SELECTOR_FAILURE_LIMIT 可选，连续失败几次后触发节点重选，默认 2
+MIHOMO_SELECTOR_TIMEOUT_MS 可选，当次自动重选最多等待时间，默认 55000ms
+MIHOMO_RECOVERY_NODE_TIMEOUT_MS 可选，恢复选点时单节点探针超时，默认 12000ms
+MIHOMO_RECOVERY_FAILURE_LIMIT 可选，恢复选点连续失败告警阈值，默认 4；达到后仍继续扫描
+MIHOMO_RECOVERY_HEDGE_NODE_COUNT 可选，恢复所需验证节点数，默认 1
+MIHOMO_SELECTION_BUDGET_MS 可选，手动选点总预算，默认 480000ms；故障恢复会按父进程超时自动收紧
+MIHOMO_MAINTENANCE_SELECTION_BUDGET_MS 可选，定时维护选点总预算，默认 480000ms
+MIHOMO_SELECTION_FILE     可选，选点状态文件，默认 /etc/mihomo/episode-selection.json
+MIHOMO_REFRESH_COMMAND    可选，请求前执行的 iGG 刷新脚本
+MIHOMO_REFRESH_CHECK_FILE 可选，最近成功检查时间文件，默认 /etc/mihomo/provider-last-check
+MIHOMO_REFRESH_INTERVAL_MS 可选，请求前更新检查间隔，默认 1800000ms（30min）
+MIHOMO_REFRESH_TIMEOUT_MS 可选，后台维护任务上限，默认 600000ms（10min）
+UPSTREAM_NODE_INSECURE_TLS 可选，Node 上游请求是否放宽 TLS 校验，默认 1
+UPSTREAM_REQUEST_TIMEOUT_MS 可选，Node 上游请求超时，默认 25000ms
+SEARCH_REQUEST_TIMEOUT_MS 可选，搜索请求超时，默认 12000ms
+SEARCH_RETRY_LIMIT         可选，双出口均失败后的搜索重试次数，默认 0
+DETAIL_REQUEST_TIMEOUT_MS 可选，详情/播放源目录请求超时，默认 12000ms
+DETAIL_RETRY_LIMIT         可选，详情/播放源目录失败重试次数，默认 1
+RESOLVE_REQUEST_TIMEOUT_MS 可选，单集播放页请求超时，默认 12000ms
+RESOLVE_RETRY_LIMIT        可选，双出口均失败后的单集重试次数，默认 0
+UPSTREAM_PROXY_TIMEOUT_FAILURE_LIMIT 可选，单个代理连续超时几次后临时禁用，默认 3
+UPSTREAM_PROXY_TIMEOUT_COOLDOWN_MS 可选，连续超时后临时禁用多久，默认 900000ms（15min）
+UPSTREAM_PROXY_POLICY_FAILURE_LIMIT 可选，连续 CDN/WAF 拒绝几次后临时禁用，默认 1
+UPSTREAM_PROXY_POLICY_COOLDOWN_MS 可选，CDN/WAF 拒绝后临时禁用多久，默认 120000ms（2min）
+UPSTREAM_INITIAL_COOKIE   可选，目标站初始 Cookie，用于导入浏览器已通过验证的 Cookie
+UPSTREAM_CDN_CHALLENGE_RETRIES 可选，单次请求最多计算 CDN 挑战次数，默认 2，范围 1–3
+UPSTREAM_MIN_INTERVAL_MS  可选，上游请求最小间隔，默认 800ms
+UPSTREAM_JITTER_MS        可选，上游请求随机抖动，默认 300ms
+SEARCH_CACHE_TTL_MS       可选，搜索结果缓存时间，默认 5 分钟
+FETCH_RETRY_LIMIT         可选，上游请求失败重试次数，默认 2
+DETAIL_CACHE_TTL_MS       可选，详情缓存时间，默认 5 分钟
+DETAIL_STALE_TTL_MS       可选，详情过期后允许先回旧值再后台刷新的窗口，默认 30 分钟；设为 0 关闭
+RESOLVE_CACHE_TTL_MS      可选，单集解析缓存时间，默认 30 分钟
+SHUTDOWN_TIMEOUT_MS       可选，优雅停机（SIGTERM 排空日志、关闭连接池）的超时上限，默认 5000ms
+```
+
+历史访问日志可先执行只读预演，再在服务停止写入日志期间正式回填：
+
+```bash
+node --env-file=.runtime.env scripts/backfill-access-logs.js --dry-run
+systemctl stop episode-token-player.service
+node --env-file=.runtime.env scripts/backfill-access-logs.js \
+  --apply --confirm-service-stopped
+systemctl start episode-token-player.service
+```
+
+回填会按完整日志内容及出现次数核对数据库，只补录缺少的记录。任何无效 JSON
+或字段校验失败都会导致整批终止；正式回填使用事务和 MySQL 命名锁。
+
+生产环境或显式设置 `UPSTREAM_PROXY_MODE=proxy` 时，通过 Mihomo 的
+`127.0.0.1:7891` 至 `127.0.0.1:7895` 五个独立出口发起阶梯竞速请求；
+`127.0.0.1:7890` 仅用于节点可用性测试。开发环境默认绕过这套代理池直接请求。
+后端不会直接消费订阅节点，也不会关联本地 `sub-select-server`。订阅地址通常
+包含访问凭据，必须通过服务器环境文件传入：
+
+```bash
+sudo install -m 600 .runtime.env.example /opt/episode-token-player/.runtime.env
+# 编辑 .runtime.env，填写真实 MIHOMO_SUBSCRIPTION_URL
+```
+
+维护脚本通过 `User-Agent: clash.meta` 请求订阅。候选文件先交给 Mihomo 完整
+校验，再原子替换并重载；重载或目标站验证失败会恢复上一版 provider。订阅内容
+未变化时也会执行目标站搜索探针，避免“订阅能下载，但现有出口已被 CDN 拒绝”
+被误判为健康。provider 层只保留香港、台湾、新加坡节点。
+因此 socks5、vmess、http、anytls、tuic 等协议仍由 Mihomo 内核负责。
+
+使用项目配置启动 Mihomo（路径可按部署环境调整）：
+
+```bash
+mihomo -d /etc/mihomo -f ./mihomo/config.yaml
+```
+
+强制维护 provider；内容变化时重载，随后严格选择真实可用节点：
+
+```bash
+npm run proxy:refresh
+```
+
+节点选择逻辑：
+
+```text
+systemd timer 每 30 分钟维护 iGG file provider
+  └── provider 过滤香港/台湾/新加坡节点
+      └── 无论订阅是否变化，selector 都严格验证目标站
+          └── 通过 127.0.0.1:7890 以 curl_cffi 搜索测试关键词
+              └── 选择最多五个不同的可用节点
+                  └── 分别绑定到 7891–7895 五个竞速出口
+```
+
+请求时主出口立即执行；尚未完成时，其余出口按 `UPSTREAM_HEDGE_DELAY_MS`
+依次加入。首个成功响应胜出，后端会取消其他连接。正常快速请求仍只产生
+一次上游访问。
+
+搜索成功后会记录获胜出口；详情和单集解析优先复用该出口的 IP、Cookie 与
+Referer。亲和出口在 `UPSTREAM_AFFINITY_HEDGE_DELAY_MS` 内未成功时，才加入
+其余出口容错。默认播放源跟随详情页“立即播放”链接，而不是 HTML 列表顺序。
+
+只重新测试并选择当前 provider 中的节点：
+
+```bash
+npm run proxy:select
+```
+
+服务器使用 `episode-mihomo-provider-refresh.timer` 每 30 分钟执行完整维护。
+部署模板位于 `deploy/systemd/`。每次上游请求前也会检查同一个成功时间文件；
+已超过 30 分钟时在后台启动一次并发去重的维护，当前请求继续使用最后一次成功节点，
+不会等待维护脚本。运行时遇到连续传输失败、CDN 浏览器验证失败
+或目标站 WAF 拒绝时，会触发严格节点重选；严格模式只接纳本轮真实搜索成功的节点，
+重选后重建 `curl_cffi` 会话并自动重试当前请求。
+
+定时器安装与检查：
+
+```bash
+sudo install -m 644 deploy/systemd/episode-mihomo-provider-refresh.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now episode-mihomo-provider-refresh.timer
+systemctl list-timers episode-mihomo-provider-refresh.timer
+journalctl -u episode-mihomo-provider-refresh.service -n 100 --no-pager
+```
+
+为降低代理 IP 被目标站误判为机器人，后端会：
+
+- 默认通过每个代理出口独立的持久 `curl_cffi` worker 使用 Chrome TLS/HTTP 指纹；
+  Node 继续负责竞速、超时、刷新、健康管理和进程回收。
+- 自动计算 cdndefend 的 JS 验证 Cookie，并在同一出口 Session 内复用。
+- 可用 `UPSTREAM_INITIAL_COOKIE` 导入 Chrome 里复制出的目标站 Cookie，
+  避免新 Session 从零开始触发验证。
+- 持久保存同一代理下的目标站 cookie，避免每次都重新触发 CDN 验证。
+- 访问搜索前先访问源站；访问详情、播放页时逐级携带上一页 `referer`，并优先
+  沿用上一阶段成功的代理出口。
+- 对上游请求做串行节流和随机抖动，避免短时间高频请求。
+- 单个代理连续超时达到阈值后，会在运行时临时标记不可用，冷却后再自动重试。
+- CDN/WAF 拒绝会立即熔断对应出口；相同真实节点即使映射到多个本地端口，也只请求一次。
+- 缓存搜索结果，重复搜索同一关键词不会反复打目标站。
+
+## Nginx 反向代理示例
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+反向代理运行在 Docker 中时，将直接连接 Node 的代理容器 IP 加入
+`ACCESS_LOG_TRUSTED_PROXIES`。应填写精确 IP，不要填写整个私网网段；未命中白名单的
+请求不会采信客户端自行设置的转发头。
+
+## systemd 示例
+
+```ini
+[Unit]
+Description=Episode Token Player
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/episode-token-player
+Environment=PORT=3000
+Environment=HOST=0.0.0.0
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/episode-token-player/.runtime.env
+ExecStart=/usr/bin/node /opt/episode-token-player/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## 重要说明
+
+- 这个方案不会代理视频，所以不消耗你服务器的视频流量。
+- 用户通过鉴权后，浏览器里仍然能看到最终播放地址。
+- 如果要彻底限制视频传播，需要视频源本身支持签名 URL、防盗链或过期链接。
