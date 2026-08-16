@@ -344,6 +344,139 @@ button.mascot-chat-text-button:active {
   box-shadow: 3px 3px 0 rgba(177, 66, 81, 0.55);
 }
 
+/* Markdown 渲染元素：气泡本身不再需要 pre-wrap，换行由块级结构表达。 */
+.mascot-chat-message-bubble > * + * {
+  margin-top: 8px;
+}
+
+.mascot-chat-message-bubble .md-heading {
+  font-size: 1em;
+}
+
+.mascot-chat-message-bubble .md-quote {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--chat-accent);
+  color: var(--text-secondary);
+}
+
+.mascot-chat-message-bubble .md-hr {
+  border: none;
+  border-top: 1.5px dashed var(--card-border);
+}
+
+.mascot-chat-message-bubble pre.md-code {
+  padding: 8px 10px;
+  border: 1.5px solid var(--card-border);
+  border-radius: 8px;
+  background: rgba(71, 52, 63, 0.08);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.88em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mascot-chat-message-bubble pre.md-code code,
+.mascot-chat-message-bubble li > code,
+.mascot-chat-message-bubble p > code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(71, 52, 63, 0.1);
+}
+
+.mascot-chat-message-bubble ul,
+.mascot-chat-message-bubble ol {
+  margin: 0;
+  padding-left: 1.4em;
+  text-align: left;
+}
+
+.mascot-chat-message-bubble a {
+  color: var(--chat-accent);
+  overflow-wrap: anywhere;
+}
+
+.mascot-chat-message-bubble a:hover {
+  text-decoration: underline;
+}
+
+.mascot-chat-stopped-note {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 0.82em;
+}
+
+.mascot-chat-error-note {
+  color: var(--color-error);
+}
+
+/* 搜索结果卡片：横向封面 + 标题/备注，点击跳搜索页。 */
+.mascot-chat-results {
+  display: grid;
+  width: 100%;
+  gap: 7px;
+  margin: 0;
+}
+
+.mascot-chat-result-card {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 7px;
+  border: 1.5px solid var(--card-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  box-shadow: 2px 2px 0 rgba(71, 52, 63, 0.35);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+}
+
+.mascot-chat-result-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--chat-accent);
+  box-shadow: 3px 3px 0 rgba(71, 52, 63, 0.55);
+}
+
+.mascot-chat-result-card:focus-visible {
+  outline: 3px solid var(--accent-secondary);
+  outline-offset: 2px;
+}
+
+.mascot-chat-result-cover {
+  flex: none;
+  width: 52px;
+  height: 66px;
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  background: rgba(71, 52, 63, 0.08);
+  object-fit: cover;
+}
+
+.mascot-chat-result-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  align-content: center;
+}
+
+.mascot-chat-result-title {
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.mascot-chat-result-meta {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .mascot-chat-image {
   margin: 6px 0 0;
 }

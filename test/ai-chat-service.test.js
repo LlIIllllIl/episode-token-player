@@ -44,6 +44,45 @@ function createSseResponse(events) {
   });
 }
 
+// 手动控制的上游流，行为对齐 undici body：abort 信号触发后挂起的 read 立即拒绝。
+function createManualSseStream(signal) {
+  const encoder = new TextEncoder();
+  let streamController = null;
+  let aborted = false;
+  const abort = () => {
+    aborted = true;
+    const error = new Error("The operation was aborted");
+    error.name = "AbortError";
+    streamController?.error(error);
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+
+  return {
+    stream: new ReadableStream({
+      start(controller) {
+        streamController = controller;
+      },
+    }),
+    push(payload) {
+      streamController?.enqueue(encoder.encode(payload));
+    },
+    finish() {
+      signal?.removeEventListener("abort", abort);
+      streamController?.close();
+    },
+    isAborted: () => aborted,
+  };
+}
+
+// 排空微任务队列：让 reader.read 的 resolve 与生成器的 yield 链跑完。
+function settle() {
+  let chain = Promise.resolve();
+  for (let index = 0; index < 10; index += 1) {
+    chain = chain.then(() => new Promise((resolve) => setImmediate(resolve)));
+  }
+  return chain;
+}
+
 async function collect(iterable) {
   const items = [];
   for await (const item of iterable) {
@@ -253,7 +292,8 @@ test("AI_TOOLS 驱动工具下发，默认两个内置工具全开", async () =>
     persona: "pangbao",
     messages: [{ role: "user", content: "画张图" }],
   }, { clientKey: "c" }));
-  assert.deepEqual(calls[0].tools, [
+  assert.equal(calls[0].tools.some((tool) => tool.name === "drama_search"), true);
+  assert.deepEqual(calls[0].tools.filter((tool) => !tool.name), [
     { type: "web_search" },
     { type: "image_generation", action: "auto" },
   ]);
@@ -392,4 +432,246 @@ test("每个客户端按配置限制 AI 请求频率", async () => {
   await assert.doesNotReject(service.openStream(input, { clientKey: "client-b" }));
   now = 2000;
   await assert.doesNotReject(service.openStream(input, { clientKey: "client-a" }));
+});
+
+test("空闲超时不会中断持续产出的长流", async (t) => {
+  // 只 mock setTimeout：空闲计时器走虚拟时钟，setImmediate 排水保持真实，
+  // 每块间隔 tick 900ms、超时上限 1000ms，累计 2700ms——旧的总时长实现
+  // 在第二次 tick 跨过 1000ms 时就会中止，空闲实现则持续重置、永不触发。
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  let manual = null;
+  const service = createAiChatService(createConfig({ aiRequestTimeoutMs: 1000 }), {
+    async fetchImpl(url, options) {
+      manual = createManualSseStream(options.signal);
+      return new Response(manual.stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+  });
+
+  const pending = service.openStream({
+    persona: "sulong",
+    messages: [{ role: "user", content: "讲个长故事" }],
+  }, { clientKey: "idle-ok" }).then((stream) => collect(stream));
+  await settle();
+
+  for (const index of [1, 2, 3]) {
+    manual.push(sseEvent({ type: "response.output_text.delta", delta: `第${index}段` }));
+    await settle();
+    t.mock.timers.tick(900);
+  }
+  manual.push(sseEvent({ type: "response.completed" }));
+  await settle();
+
+  assert.deepEqual(await pending, [
+    { type: "delta", content: "第1段" },
+    { type: "delta", content: "第2段" },
+    { type: "delta", content: "第3段" },
+  ]);
+  assert.equal(manual.isAborted(), false);
+});
+
+test("上游持续静默超过空闲上限时中止并返回 504", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  let manual = null;
+  const service = createAiChatService(createConfig({ aiRequestTimeoutMs: 1000 }), {
+    async fetchImpl(url, options) {
+      manual = createManualSseStream(options.signal);
+      return new Response(manual.stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+  });
+
+  const pending = service.openStream({
+    persona: "sulong",
+    messages: [{ role: "user", content: "你好" }],
+  }, { clientKey: "idle-504" }).then((stream) => collect(stream));
+  await settle();
+
+  t.mock.timers.tick(1000);
+  await assert.rejects(
+    pending,
+    (error) => error.statusCode === 504 && /AI 回应超时/.test(error.message),
+  );
+  assert.equal(manual.isAborted(), true);
+});
+
+test("onChunk 在每个上游网络块到达时触发", async () => {
+  const chunks = [];
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      controller.enqueue(encoder.encode(sseEvent({ type: "response.output_text.delta", delta: "甲" })));
+      await settle();
+      controller.enqueue(encoder.encode(sseEvent({ type: "response.completed" })));
+      controller.close();
+    },
+  });
+
+  const events = await collect(parseResponsesStream(stream, { onChunk: () => chunks.push(1) }));
+  assert.deepEqual(events, [{ type: "delta", content: "甲" }]);
+  assert.equal(chunks.length, 2);
+});
+
+function functionCallEvent(name = "drama_search", keyword = "繁花", callId = "call_1") {
+  return sseEvent({
+    type: "response.output_item.done",
+    item: {
+      type: "function_call",
+      call_id: callId,
+      name,
+      arguments: JSON.stringify({ keyword }),
+      status: "completed",
+    },
+  });
+}
+
+function makeSearchResults(count = 2) {
+  return Array.from({ length: count }, (_, index) => ({
+    title: `剧${index + 1}`,
+    detailUrl: `https://tskscn.com/mobile/ob/${100 + index}.html`,
+    cover: `https://tskscn.com/cover/${index}.jpg`,
+    remark: "更新至12集",
+    meta: "2024",
+    actors: "演员甲 演员",
+    desc: "很长的剧情简介".repeat(20),
+  }));
+}
+
+test("drama_search 完整循环：本地执行后带结果二次请求上游", async () => {
+  const calls = [];
+  const searchedKeywords = [];
+  const service = createAiChatService(createConfig(), {
+    async fetchImpl(url, options) {
+      calls.push(JSON.parse(options.body));
+      if (calls.length === 1) {
+        return createSseResponse([
+          functionCallEvent(),
+          sseEvent({ type: "response.completed" }),
+        ]);
+      }
+      return createSseResponse([
+        sseEvent({ type: "response.output_text.delta", delta: "找到了" }),
+        sseEvent({ type: "response.completed" }),
+      ]);
+    },
+    async searchDramas(keyword) {
+      searchedKeywords.push(keyword);
+      return { keyword, results: makeSearchResults(3), pagination: {} };
+    },
+  });
+
+  const events = await collect(await service.openStream({
+    persona: "sulong",
+    messages: [{ role: "user", content: "找找繁花" }],
+  }, { clientKey: "fn-1" }));
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(searchedKeywords, ["繁花"]);
+  assert.match(calls[0].instructions, /drama_search/);
+  assert.equal(calls[0].tools.some((tool) => tool.name === "drama_search"), true);
+
+  // 事件序列：activity → results → 第二轮的 delta。
+  assert.deepEqual(events.map((event) => event.type), ["activity", "results", "delta"]);
+  assert.equal(events[0].action, "drama_search");
+  assert.equal(events[0].query, "繁花");
+  assert.deepEqual(events[1].items.map((item) => item.title), ["剧1", "剧2", "剧3"]);
+  // 裁剪后字段：不含 actors/desc，控制回传 token。
+  assert.deepEqual(Object.keys(events[1].items[0]).sort(), ["cover", "detailUrl", "meta", "remark", "title"]);
+
+  // 第二轮 input 末尾：function_call 回显 + function_call_output 成对出现。
+  const tail = calls[1].input.slice(-2);
+  assert.equal(tail[0].type, "function_call");
+  assert.equal(tail[0].call_id, "call_1");
+  assert.equal(tail[0].name, "drama_search");
+  assert.equal(tail[1].type, "function_call_output");
+  assert.equal(tail[1].call_id, "call_1");
+  const output = JSON.parse(tail[1].output);
+  assert.equal(output.count, 3);
+  assert.equal(output.items[0].desc, undefined);
+});
+
+test("工具执行失败时错误折叠进 function_call_output，流不中断", async () => {
+  const calls = [];
+  const service = createAiChatService(createConfig(), {
+    async fetchImpl(url, options) {
+      calls.push(JSON.parse(options.body));
+      if (calls.length === 1) {
+        return createSseResponse([
+          functionCallEvent("drama_search", "坏关键词"),
+          sseEvent({ type: "response.completed" }),
+        ]);
+      }
+      return createSseResponse([
+        sseEvent({ type: "response.output_text.delta", delta: "搜索挂了但我说完了" }),
+        sseEvent({ type: "response.completed" }),
+      ]);
+    },
+    async searchDramas() {
+      throw new Error("上游被 WAF 拦截");
+    },
+  });
+
+  const events = await collect(await service.openStream({
+    persona: "sulong",
+    messages: [{ role: "user", content: "找找" }],
+  }, { clientKey: "fn-2" }));
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(events.map((event) => event.type), ["activity", "delta"]);
+  const output = JSON.parse(calls[1].input.at(-1).output);
+  assert.equal(output.error, "上游被 WAF 拦截");
+  assert.equal(events.at(-1).content, "搜索挂了但我说完了");
+});
+
+test("轮次超限仍要求调用工具时以 502 结束", async () => {
+  const calls = [];
+  const service = createAiChatService(createConfig(), {
+    async fetchImpl(url, options) {
+      calls.push(JSON.parse(options.body));
+      return createSseResponse([
+        functionCallEvent("drama_search", "循环", `call_${calls.length}`),
+        sseEvent({ type: "response.completed" }),
+      ]);
+    },
+    async searchDramas() {
+      return { results: [] };
+    },
+  });
+
+  // 首轮 + 3 次带结果的往返 = 4 次 fetch；第 5 次调用前达到上限。
+  await assert.rejects(
+    collect(await service.openStream({
+      persona: "sulong",
+      messages: [{ role: "user", content: "循环" }],
+    }, { clientKey: "fn-3" })),
+    (error) => error.statusCode === 502 && /循环调用/.test(error.message),
+  );
+  assert.equal(calls.length, 4);
+});
+
+test("AI_TOOLS 未包含 drama_search 时不声明该工具也不追加提示", async () => {
+  const calls = [];
+  const service = createAiChatService(createConfig({ aiTools: ["web_search"] }), {
+    async fetchImpl(url, options) {
+      calls.push(JSON.parse(options.body));
+      return createSseResponse([sseEvent({ type: "response.completed" })]);
+    },
+    async searchDramas() {
+      throw new Error("不应被调用");
+    },
+  });
+
+  await collect(await service.openStream({
+    persona: "sulong",
+    messages: [{ role: "user", content: "你好" }],
+  }, { clientKey: "fn-4" }));
+
+  assert.equal(calls[0].tools.some((tool) => tool.name === "drama_search"), false);
+  assert.doesNotMatch(calls[0].instructions, /drama_search/);
 });

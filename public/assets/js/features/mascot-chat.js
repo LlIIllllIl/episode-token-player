@@ -15,9 +15,12 @@ const PERSONAS = Object.freeze({
   }),
 });
 
+import { renderMarkdownInto } from "./mascot-markdown.js";
+
 const MAX_MESSAGES = 24;
 const MAX_HISTORY_CHARS = 15000;
 const MAX_HISTORY_IMAGES = 4;
+const MAX_HISTORY_RESULTS = 6;
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled]):not([hidden])",
   "textarea:not([disabled])",
@@ -79,6 +82,8 @@ function createMessageElement(root, message, { streaming = false } = {}) {
   const bubble = root.createElement("p");
   bubble.className = "mascot-chat-message-bubble";
   bubble.textContent = message.content;
+  // 纯图/纯卡片消息没有正文：隐藏空气泡，只渲染媒体。
+  bubble.hidden = !String(message.content || "").trim();
 
   item.append(label, bubble);
 
@@ -94,6 +99,44 @@ function createMessageElement(root, message, { streaming = false } = {}) {
   });
 
   return { item, bubble };
+}
+
+// 搜索结果卡片列表：点击任一卡片即带着剧名跳到播放器搜索页。
+function createResultsElement(root, items, onPick) {
+  const list = root.createElement("div");
+  list.className = "mascot-chat-results";
+  (items || []).forEach((entry) => {
+    const card = root.createElement("button");
+    card.type = "button";
+    card.className = "mascot-chat-result-card";
+
+    if (entry.cover) {
+      const cover = root.createElement("img");
+      cover.className = "mascot-chat-result-cover";
+      cover.src = entry.cover;
+      cover.alt = "";
+      cover.loading = "lazy";
+      cover.referrerPolicy = "no-referrer";
+      card.append(cover);
+    }
+
+    const info = root.createElement("span");
+    info.className = "mascot-chat-result-info";
+    const title = root.createElement("strong");
+    title.className = "mascot-chat-result-title";
+    title.textContent = entry.title || "未知剧名";
+    info.append(title);
+    if (entry.meta || entry.remark) {
+      const meta = root.createElement("span");
+      meta.className = "mascot-chat-result-meta";
+      meta.textContent = [entry.meta, entry.remark].filter(Boolean).join(" · ");
+      info.append(meta);
+    }
+    card.append(info);
+    card.addEventListener("click", () => onPick(entry));
+    list.append(card);
+  });
+  return list;
 }
 
 function scrollToLatest(container, behavior = "smooth") {
@@ -212,6 +255,17 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     status.dataset.type = type;
   }
 
+  // 点击搜索结果卡片：关掉对话框，交给应用层跳到搜索页执行站内搜索
+  // （app.js 监听 search:request，与 mascot:chat-request 同构）。
+  function requestSearch(keyword) {
+    const value = String(keyword || "").trim();
+    if (!value) {
+      return;
+    }
+    close();
+    root.dispatchEvent(new CustomEvent("search:request", { detail: { keyword: value } }));
+  }
+
   function updateComposerState() {
     const hasText = Boolean(input.value.trim());
     sendButton.disabled = isBusy || !hasText;
@@ -247,6 +301,14 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         const rendered = createMessageElement(root, message);
         rendered.item.querySelector(".mascot-chat-message-label").textContent =
           message.role === "user" ? "你" : persona.name;
+        if (message.role === "assistant") {
+          renderMarkdownInto(rendered.bubble, message.content);
+        }
+        if (Array.isArray(message.results) && message.results.length > 0) {
+          rendered.item.append(createResultsElement(root, message.results, (entry) => {
+            requestSearch(entry.title);
+          }));
+        }
         fragment.append(rendered.item);
       });
     }
@@ -385,6 +447,10 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     const rendered = createMessageElement(root, assistantMessage, { streaming: true });
     rendered.item.querySelector(".mascot-chat-message-label").textContent = PERSONAS[requestPersona].name;
     rendered.bubble.textContent = "让我想想…";
+    // createMessageElement 对空正文默认隐藏（纯图/纯卡片用）；
+    // 流式等待期必须显式取消隐藏，否则占位与首个正文增量都不可见。
+    // 纯媒体回答在流完成时会按 hasDeliveredPayload 路径重新隐藏。
+    rendered.bubble.hidden = false;
     messagesElement.append(rendered.item);
     scrollToLatest(messagesElement);
 
@@ -398,6 +464,39 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     function showBubbleStatus(text) {
       if (!assistantMessage.content) {
         rendered.bubble.textContent = text;
+      }
+    }
+
+    // 中断/出错时保留已流出的部分回答：正文进历史，气泡保留内容并追加
+    // 小字注记，避免用户已经看到的回复被错误文案整体覆盖。
+    // 纯图/纯卡片回答（无正文）不算失败：隐藏气泡，只留媒体。
+    function hasDeliveredPayload() {
+      return Boolean(
+        assistantMessage.content.trim()
+        || (assistantMessage.images && assistantMessage.images.length > 0)
+        || (assistantMessage.results && assistantMessage.results.length > 0),
+      );
+    }
+
+    function keepPartialContent(noteClass, noteText) {
+      const history = trimHistoryToBudget(histories.get(requestPersona) || []);
+      const completed = { role: "assistant", content: assistantMessage.content };
+      if (assistantMessage.images?.length) {
+        completed.images = assistantMessage.images;
+      }
+      if (assistantMessage.results?.length) {
+        completed.results = assistantMessage.results;
+      }
+      history.push(completed);
+      histories.set(requestPersona, history.slice(-MAX_MESSAGES));
+      if (assistantMessage.content.trim()) {
+        renderMarkdownInto(rendered.bubble, assistantMessage.content);
+        const note = root.createElement("p");
+        note.className = noteClass;
+        note.textContent = noteText;
+        rendered.bubble.append(note);
+      } else {
+        rendered.bubble.hidden = true;
       }
     }
 
@@ -423,7 +522,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
             return;
           }
           assistantMessage.content += delta;
-          rendered.bubble.textContent = assistantMessage.content;
+          renderMarkdownInto(rendered.bubble, assistantMessage.content);
           scrollToLatest(messagesElement, "auto");
         },
         activity(data) {
@@ -434,6 +533,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           const labels = {
             web_search: "正在联网查资料…",
             image_generation: "正在画图…",
+            drama_search: "正在片库里搜…",
           };
           const query = String(data?.query || "").trim();
           if (action === "web_search" && query) {
@@ -458,6 +558,19 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           assistantMessage.images = [...(assistantMessage.images || []), src].slice(-MAX_HISTORY_IMAGES);
           scrollToLatest(messagesElement, "auto");
         },
+        results(data) {
+          const items = Array.isArray(data?.items) ? data.items : [];
+          if (requestController !== controller || items.length === 0) {
+            return;
+          }
+          rendered.item.append(createResultsElement(root, items, (entry) => {
+            requestSearch(entry.title);
+          }));
+          assistantMessage.results = [...(assistantMessage.results || []), ...items]
+            .filter((entry) => entry && typeof entry.title === "string" && entry.title.trim())
+            .slice(-MAX_HISTORY_RESULTS);
+          scrollToLatest(messagesElement, "auto");
+        },
         done() {
           receivedDone = true;
         },
@@ -472,15 +585,20 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       if (streamError) {
         throw streamError;
       }
-      if (!receivedDone || !assistantMessage.content.trim()) {
+      if (!receivedDone || !hasDeliveredPayload()) {
         throw new Error("AI 没有完成这次回答，请重试");
       }
 
       rendered.item.classList.remove("is-streaming");
+      // 纯图/纯卡片回答：隐藏空正文气泡，避免残留"让我想想…"占位或空气泡。
+      rendered.bubble.hidden = !assistantMessage.content.trim();
       const history = trimHistoryToBudget(histories.get(requestPersona) || []);
       const completed = { role: "assistant", content: assistantMessage.content };
       if (assistantMessage.images?.length) {
         completed.images = assistantMessage.images;
+      }
+      if (assistantMessage.results?.length) {
+        completed.results = assistantMessage.results;
       }
       history.push(completed);
       histories.set(requestPersona, history.slice(-MAX_MESSAGES));
@@ -491,18 +609,15 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       rendered.item.classList.remove("is-streaming");
       if (error.name === "AbortError") {
         if (assistantMessage.content.trim()) {
-          const history = trimHistoryToBudget(histories.get(requestPersona) || []);
-          const completed = { role: "assistant", content: assistantMessage.content };
-          if (assistantMessage.images?.length) {
-            completed.images = assistantMessage.images;
-          }
-          history.push(completed);
-          histories.set(requestPersona, history.slice(-MAX_MESSAGES));
-          rendered.bubble.textContent = `${assistantMessage.content}\n（已停下）`;
+          keepPartialContent("mascot-chat-stopped-note", "（已停下）");
         } else {
           rendered.item.remove();
         }
         setStatus("已停止生成", "warn");
+      } else if (assistantMessage.content.trim()) {
+        // 流中途出错但已有正文：保留部分回答，追加错误注记，同样进历史。
+        keepPartialContent("mascot-chat-stopped-note mascot-chat-error-note", "（连接中断，回答不完整）");
+        setStatus("这次没接上，可以再发一次", "warn");
       } else {
         rendered.item.classList.add("is-error");
         rendered.bubble.textContent = error.message || "AI 对话暂时不可用";

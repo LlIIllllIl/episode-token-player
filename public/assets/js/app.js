@@ -750,6 +750,16 @@ export function mountApp() {
     }
     mascotChat.open(event.detail?.mascot);
   });
+  // 角色对话框的搜索结果卡片：跳到搜索页并直接执行站内搜索。
+  document.addEventListener("search:request", (event) => {
+    const keyword = String(event.detail?.keyword || "").trim();
+    if (!state.token || !keyword) {
+      return;
+    }
+    openSearchPage();
+    dom.searchInput.value = keyword;
+    void searchDrama({ keyword });
+  });
   dom.playerSourceList.addEventListener("wheel", lockSourceListToHorizontalScroll, { passive: false });
   dom.loginButton.addEventListener("click", login);
   dom.logoutButton.addEventListener("click", logout);

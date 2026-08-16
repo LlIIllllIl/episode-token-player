@@ -195,6 +195,10 @@ const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARS = 3000;
 const MAX_TOTAL_CHARS = 16000;
 const MAX_RATE_LIMIT_CLIENTS = 1000;
+// function-call 往返轮数上限：超过视为模型陷入循环调用。
+const MAX_TOOL_ROUNDS = 3;
+// 回传给模型与客户端的单次搜索结果条数。
+const MAX_SEARCH_RESULTS = 6;
 const ALLOWED_ROLES = new Set(["user", "assistant"]);
 
 function createHttpError(statusCode, message, details = {}) {
@@ -285,9 +289,23 @@ function buildResponsesUrl(baseUrl) {
 
 // 内置工具的请求体形态，与 OpenAI Responses 官方 schema 对齐：
 // image_generation 的 action 默认 auto。
+// drama_search 是自定义 function 工具，由本服务在本地执行（见 openStream 的
+// function-call 循环），其余内置工具由上游服务端执行。
 const TOOL_DEFINITIONS = Object.freeze({
   web_search: Object.freeze({ type: "web_search" }),
   image_generation: Object.freeze({ type: "image_generation", action: "auto" }),
+  drama_search: Object.freeze({
+    type: "function",
+    name: "drama_search",
+    description: "搜索本站影片库，返回匹配的剧集列表。用户想找剧、问有没有某部剧、求推荐片源时调用。",
+    parameters: Object.freeze({
+      type: "object",
+      properties: Object.freeze({
+        keyword: Object.freeze({ type: "string", description: "剧名关键词" }),
+      }),
+      required: Object.freeze(["keyword"]),
+    }),
+  }),
 });
 
 // 工具调用进行中的提示文案，按 output item 类型索引。
@@ -300,6 +318,16 @@ function buildToolPayload(toolNames) {
   return (toolNames || [])
     .map((name) => TOOL_DEFINITIONS[name])
     .filter(Boolean);
+}
+
+// 从 function_call 的 arguments JSON 里取 keyword；解析失败或缺失返回空串。
+function parseToolKeyword(rawArguments) {
+  try {
+    const value = JSON.parse(String(rawArguments || "{}")).keyword;
+    return typeof value === "string" ? value.trim().slice(0, 100) : "";
+  } catch {
+    return "";
+  }
 }
 
 // Responses 协议按角色区分内容块类型：用户输入是 input_text，助手历史是 output_text。
@@ -381,6 +409,15 @@ function parseStreamPayload(rawData) {
         // 最终图片 base64 只出现在 output_item.done，completed 事件本身不带数据。
         return { type: "image", result: item.result };
       }
+      if (item?.type === "function_call" && item.call_id) {
+        // 自定义函数调用在 done 事件携带完整 call_id/name/arguments。
+        return {
+          type: "function_call",
+          callId: item.call_id,
+          name: String(item.name || ""),
+          arguments: typeof item.arguments === "string" ? item.arguments : "{}",
+        };
+      }
       return { type: "empty" };
     }
     case "response.completed":
@@ -446,7 +483,9 @@ function findSseBoundary(buffer, streamEnded = false) {
   return null;
 }
 
-async function* parseResponsesStream(body) {
+// onChunk 在每个上游网络块到达时触发（包含被丢弃的思考/进度事件），
+// 供 openStream 重置空闲超时计时器。
+async function* parseResponsesStream(body, { onChunk } = {}) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -455,6 +494,7 @@ async function* parseResponsesStream(body) {
   try {
     while (true) {
       const { done, value } = await reader.read();
+      onChunk?.();
       buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
 
       let boundary = findSseBoundary(buffer, done);
@@ -465,7 +505,7 @@ async function* parseResponsesStream(body) {
           receivedDone = true;
           return;
         }
-        if (event.type === "delta" || event.type === "activity" || event.type === "image") {
+        if (event.type === "delta" || event.type === "activity" || event.type === "image" || event.type === "function_call") {
           yield event;
         }
         boundary = findSseBoundary(buffer, done);
@@ -480,7 +520,7 @@ async function* parseResponsesStream(body) {
       const event = parseSseBlock(buffer);
       if (event.type === "done") {
         receivedDone = true;
-      } else if (event.type === "delta" || event.type === "activity" || event.type === "image") {
+      } else if (event.type === "delta" || event.type === "activity" || event.type === "image" || event.type === "function_call") {
         yield event;
       }
     }
@@ -597,14 +637,27 @@ function createAiChatService(config, dependencies = {}) {
       throw createAbortError();
     }
     signal?.addEventListener("abort", handleExternalAbort, { once: true });
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, config.aiRequestTimeoutMs);
-    timeout.unref?.();
+    // 空闲超时：fetch 返回响应头、以及上游每到达一个数据块时重置；
+    // 只要数据持续流动就不会中断，仅静默超过 aiRequestTimeoutMs 才中止。
+    let timeout = null;
+    const clearIdleTimer = () => {
+      if (timeout) {
+        clearTimeout(timeout);
+        timeout = null;
+      }
+    };
+    const armIdleTimer = () => {
+      clearIdleTimer();
+      timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, config.aiRequestTimeoutMs);
+      timeout.unref?.();
+    };
+    armIdleTimer();
 
     const cleanup = () => {
-      clearTimeout(timeout);
+      clearIdleTimer();
       signal?.removeEventListener("abort", handleExternalAbort);
     };
 
@@ -612,65 +665,168 @@ function createAiChatService(config, dependencies = {}) {
     const reasoning = config.aiReasoningEffort
       ? { reasoning: { effort: config.aiReasoningEffort } }
       : {};
+    const searchDramas = typeof dependencies.searchDramas === "function" ? dependencies.searchDramas : null;
+    const dramaSearchEnabled = Boolean(searchDramas) && tools.some((tool) => tool?.name === "drama_search");
+    const instructions = dramaSearchEnabled
+      ? [
+        normalized.instructions,
+        "你可以调用 drama_search 工具搜索本站影片库（参数：keyword，剧名关键词）。用户想找剧、问有没有某部剧时优先调用它；结果会以可点击卡片展示给用户，回复时简要点评即可，不必逐条罗列。",
+      ].join("\n")
+      : normalized.instructions;
 
-    let response;
+    // 单轮上游请求：错误映射、空闲计时与响应校验对所有轮次一致；
+    // cleanup 由调用方负责（首轮 openStream catch / 后续 readContent finally）。
+    async function fetchTurn(inputItems) {
+      let response;
+      try {
+        response = await fetchImpl(buildResponsesUrl(config.aiBaseUrl), {
+          method: "POST",
+          headers: {
+            accept: "text/event-stream, application/json",
+            authorization: `Bearer ${config.aiApiKey}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model: config.aiModel,
+            instructions,
+            input: inputItems,
+            stream: true,
+            ...reasoning,
+            ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
+          }),
+          redirect: "error",
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (signal?.aborted) {
+          throw createAbortError();
+        }
+        if (timedOut) {
+          throw createHttpError(504, "AI 回应超时，请重试", { cause: error });
+        }
+        throw createHttpError(502, "暂时连接不上 AI 服务，请稍后再试", { cause: error });
+      }
+
+      // 响应头到达即视为上游活跃，从这里起算下一个空闲窗口。
+      armIdleTimer();
+
+      if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
+        throw publicUpstreamError(response);
+      }
+      if (!response.body) {
+        throw createHttpError(502, "AI 服务没有返回内容");
+      }
+      return response;
+    }
+
+    // 在本地执行一次工具调用：任何失败都折叠成 error 输出回传给模型，
+    // 不让整轮对话在正文已流出后中途 502。
+    async function executeToolCall(call, keyword) {
+      if (call.name !== "drama_search" || !searchDramas) {
+        return {
+          output: JSON.stringify({
+            error: call.name === "drama_search" ? "搜索工具不可用" : `未知工具：${call.name}`,
+          }),
+        };
+      }
+      if (!keyword) {
+        return { output: JSON.stringify({ error: "缺少 keyword 参数" }) };
+      }
+
+      try {
+        const data = await searchDramas(keyword);
+        const items = (Array.isArray(data?.results) ? data.results : [])
+          .slice(0, MAX_SEARCH_RESULTS)
+          .map((item) => ({
+            title: String(item?.title || ""),
+            detailUrl: String(item?.detailUrl || ""),
+            cover: String(item?.cover || ""),
+            remark: String(item?.remark || ""),
+            meta: String(item?.meta || ""),
+          }));
+        return { items, output: JSON.stringify({ keyword, count: items.length, items }) };
+      } catch (error) {
+        return { output: JSON.stringify({ keyword, error: error?.message || "搜索失败" }) };
+      }
+    }
+
+    // 首轮 fetch 保持在生成器外：上游在响应头前失败时仍以 JSON 错误返回。
+    let firstResponse;
     try {
-      response = await fetchImpl(buildResponsesUrl(config.aiBaseUrl), {
-        method: "POST",
-        headers: {
-          accept: "text/event-stream, application/json",
-          authorization: `Bearer ${config.aiApiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: config.aiModel,
-          instructions: normalized.instructions,
-          input: toResponsesInput(normalized.messages),
-          stream: true,
-          ...reasoning,
-          ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
-        }),
-        redirect: "error",
-        signal: controller.signal,
-      });
+      firstResponse = await fetchTurn(toResponsesInput(normalized.messages));
     } catch (error) {
       cleanup();
-      if (signal?.aborted) {
-        throw createAbortError();
-      }
-      if (timedOut) {
-        throw createHttpError(504, "AI 回应超时，请重试", { cause: error });
-      }
-      throw createHttpError(502, "暂时连接不上 AI 服务，请稍后再试", { cause: error });
+      throw error;
     }
-
-    if (!response.ok) {
-      await response.body?.cancel?.().catch(() => {});
-      cleanup();
-      throw publicUpstreamError(response);
-    }
-    if (!response.body) {
-      cleanup();
-      throw createHttpError(502, "AI 服务没有返回内容");
-    }
-
-    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
 
     async function* readContent() {
-      try {
-        if (contentType.includes("application/json")) {
-          const payload = await response.json();
-          if (payload?.error || payload?.status === "failed") {
-            throw createHttpError(502, "AI 服务生成回答时出错，请重试");
-          }
-          const content = extractResponseText(payload);
-          if (content) {
-            yield { type: "delta", content };
-          }
-          return;
-        }
+      let inputItems = toResponsesInput(normalized.messages);
+      let response = firstResponse;
+      let toolRounds = 0;
 
-        yield* parseResponsesStream(response.body);
+      try {
+        while (true) {
+          const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+
+          if (contentType.includes("application/json")) {
+            const payload = await response.json();
+            if (payload?.error || payload?.status === "failed") {
+              throw createHttpError(502, "AI 服务生成回答时出错，请重试");
+            }
+            const content = extractResponseText(payload);
+            if (content) {
+              yield { type: "delta", content };
+            }
+            return;
+          }
+
+          const pendingCalls = [];
+          let turnText = "";
+          for await (const event of parseResponsesStream(response.body, { onChunk: armIdleTimer })) {
+            // function_call 只在服务内部消化，不外发给转发层。
+            if (event.type === "function_call") {
+              pendingCalls.push(event);
+              continue;
+            }
+            if (event.type === "delta") {
+              turnText += event.content;
+            }
+            yield event;
+          }
+
+          if (pendingCalls.length === 0) {
+            return;
+          }
+          if (toolRounds >= MAX_TOOL_ROUNDS) {
+            throw createHttpError(502, "AI 服务循环调用工具，请重试");
+          }
+          toolRounds += 1;
+
+          // 本地执行工具期间没有上游数据流，重置空闲窗口把工具耗时计入。
+          armIdleTimer();
+
+          // 下一轮 input：原对话 + 本轮流出的助手文本 + function_call 回显与
+          // 配对的 function_call_output（协议要求两者同 call_id 相邻出现）。
+          const nextItems = [...inputItems];
+          if (turnText.trim()) {
+            nextItems.push({ role: "assistant", content: [{ type: "output_text", text: turnText }] });
+          }
+          for (const call of pendingCalls) {
+            const keyword = parseToolKeyword(call.arguments);
+            yield { type: "activity", action: "drama_search", query: keyword };
+            const { items, output } = await executeToolCall(call, keyword);
+            if (items) {
+              yield { type: "results", items };
+            }
+            nextItems.push(
+              { type: "function_call", call_id: call.callId, name: call.name, arguments: call.arguments },
+              { type: "function_call_output", call_id: call.callId, output },
+            );
+          }
+          inputItems = nextItems;
+          response = await fetchTurn(inputItems);
+        }
       } catch (error) {
         if (signal?.aborted) {
           throw createAbortError();

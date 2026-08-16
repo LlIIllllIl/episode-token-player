@@ -25,7 +25,9 @@ function createApp(config, dependencies = {}) {
     pool: mysqlPool,
     searchOrigin: config.searchOrigin,
   });
-  const aiChatService = dependencies.aiChatService || createAiChatService(config);
+  const aiChatService = dependencies.aiChatService || createAiChatService(config, {
+    searchDramas: (keyword) => tskscnService.search(keyword),
+  });
   const announcementStore = dependencies.announcementStore || createAnnouncementStore({ pool: mysqlPool });
   const accessLogStore = hasAccessLogStore
     ? dependencies.accessLogStore

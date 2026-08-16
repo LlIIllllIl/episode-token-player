@@ -58,8 +58,7 @@ test("AI 对话接口要求播放器鉴权且只接受 POST", async () => {
   });
 });
 
-test("AI 对话接口转发产品 SSE 事件并传入可信客户端 IP", async () => {
-  const calls = [];
+test("AI 对话接口转发产品 SSE 事件并传入可信客户端 IP", async () => {  const calls = [];
   const aiChatService = {
     async openStream(input, options) {
       calls.push({ input, options });
@@ -154,6 +153,50 @@ test("AI SSE 转发遇到背压时等待 drain 再读取下一段", async () => 
   assert.match(res.chunks.join(""), /第一段[\s\S]*第二段[\s\S]*event: done/);
 });
 
+test("静默期按配置间隔发送 SSE 心跳注释行", async () => {
+  const aiChatService = {
+    async openStream() {
+      return (async function* stream() {
+        // 首个事件延迟 80ms：期间应发出 3-4 次 20ms 间隔的心跳。
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        yield { type: "delta", content: "来了" };
+      }());
+    },
+  };
+  const handler = createApiHandler({
+    config: {
+      playerToken: TOKEN,
+      accessLogTrustedProxies: ["127.0.0.1", "::1"],
+      aiHeartbeatMs: 20,
+    },
+    aiChatService,
+    recentPlayStore: {},
+    announcementStore: {},
+    tskscnService: {},
+  });
+
+  const server = http.createServer((req, res) => {
+    void handler(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/chat`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ persona: "sulong", messages: [{ role: "user", content: "你好" }] }),
+    });
+    const body = await response.text();
+
+    assert.equal(response.status, 200);
+    // 心跳注释行先于首个数据事件，且流结束后停止（收尾是 done，不再有 ping）。
+    assert.match(body, /(: ping\n\n)+event: delta\ndata: \{"content":"来了"\}/);
+    assert.match(body, /event: done\ndata: \{\}\n\n$/);
+    assert.doesNotMatch(body.slice(body.indexOf('event: done')), /ping/);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
 test("AI 请求在响应头发送前失败时返回 JSON 错误与重试时间", async () => {
   const aiChatService = {
     async openStream() {
@@ -205,5 +248,33 @@ test("AI 流开始后失败时以 error 事件结束", async (t) => {
     assert.match(body, /event: delta\ndata: \{"content":"半句"\}/);
     assert.match(body, /event: error\ndata: \{"message":"AI 回应中断，请重试"\}/);
     assert.doesNotMatch(body, /event: done/);
+  });
+});
+
+test("drama_search 的 activity 与 results 事件原样透传", async () => {
+  const aiChatService = {
+    async openStream() {
+      return (async function* stream() {
+        yield { type: "activity", action: "drama_search", query: "繁花" };
+        yield { type: "results", items: [{ title: "繁花", detailUrl: "https://tskscn.com/mobile/ob/1.html" }] };
+      }());
+    },
+  };
+
+  await withServer(aiChatService, async (origin) => {
+    const response = await fetch(`${origin}/api/chat`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ persona: "sulong", messages: [{ role: "user", content: "找找繁花" }] }),
+    });
+    const body = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.match(body, /event: activity\ndata: \{"action":"drama_search","query":"繁花"\}/);
+    assert.match(
+      body,
+      /event: results\ndata: \{"items":\[\{"title":"繁花","detailUrl":"https:\\?\/\\?\/tskscn\\?\.com\\?\/mobile\\?\/ob\\?\/1\\?\.html"\}\]\}/,
+    );
+    assert.match(body, /event: done\ndata: \{\}/);
   });
 });

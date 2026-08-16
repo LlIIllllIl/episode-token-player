@@ -161,9 +161,9 @@ test("OpenAI 兼容 AI 配置必须成套提供", () => {
   assert.throws(() => assertConfig({ ...enabled, aiBaseUrl: "https://ai.example/v1#fragment" }), /AI_BASE_URL/);
 });
 
-test("AI_TOOLS 默认两个内置工具并拒绝未知名称", () => {
+test("AI_TOOLS 默认全部工具并拒绝未知名称", () => {
   const defaults = loadConfig({ PLAYER_TOKEN: "test-token" });
-  assert.deepEqual(defaults.aiTools, ["web_search", "image_generation"]);
+  assert.deepEqual(defaults.aiTools, ["web_search", "image_generation", "drama_search"]);
   assert.doesNotThrow(() => assertConfig(defaults));
 
   const custom = loadConfig({ PLAYER_TOKEN: "test-token", AI_TOOLS: "web_search" });
@@ -192,6 +192,26 @@ test("AI_REASONING_EFFORT 默认 xhigh 并校验官方枚举", () => {
 
   const invalid = loadConfig({ PLAYER_TOKEN: "test-token", AI_REASONING_EFFORT: "turbo" });
   assert.throws(() => assertConfig(invalid), /AI_REASONING_EFFORT/);
+});
+
+test("AI_HEARTBEAT_MS 默认 15000，可为 0（关闭）且拒绝非法值", () => {
+  const defaults = loadConfig({ PLAYER_TOKEN: "test-token" });
+  assert.equal(defaults.aiHeartbeatMs, 15000);
+  assert.doesNotThrow(() => assertConfig(defaults));
+
+  const disabled = loadConfig({ PLAYER_TOKEN: "test-token", AI_HEARTBEAT_MS: "0" });
+  assert.equal(disabled.aiHeartbeatMs, 0);
+  assert.doesNotThrow(() => assertConfig(disabled));
+
+  const custom = loadConfig({ PLAYER_TOKEN: "test-token", AI_HEARTBEAT_MS: "30000" });
+  assert.equal(custom.aiHeartbeatMs, 30000);
+  assert.doesNotThrow(() => assertConfig(custom));
+
+  const tooSmall = loadConfig({ PLAYER_TOKEN: "test-token", AI_HEARTBEAT_MS: "50" });
+  assert.throws(() => assertConfig(tooSmall), /AI_HEARTBEAT_MS/);
+
+  const notNumber = loadConfig({ PLAYER_TOKEN: "test-token", AI_HEARTBEAT_MS: "often" });
+  assert.throws(() => assertConfig(notNumber), /AI_HEARTBEAT_MS/);
 });
 
 test("访问日志可信代理支持精确 IP 列表并拒绝非法值", () => {

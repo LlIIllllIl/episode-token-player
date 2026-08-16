@@ -61,9 +61,10 @@ AI_BASE_URL=https://api.example.com/v1
 AI_API_KEY=换成服务端密钥
 AI_MODEL=换成兼容服务提供的模型名
 AI_TIME_ZONE=Asia/Shanghai
-AI_TOOLS=web_search,image_generation
+AI_TOOLS=web_search,image_generation,drama_search
 AI_REASONING_EFFORT=xhigh
 AI_REQUEST_TIMEOUT_MS=60000
+AI_HEARTBEAT_MS=15000
 AI_RATE_LIMIT_MAX=20
 AI_RATE_LIMIT_WINDOW_MS=60000
 ```
@@ -71,17 +72,24 @@ AI_RATE_LIMIT_WINDOW_MS=60000
 每次请求都会把 `AI_TIME_ZONE`（默认 `Asia/Shanghai`）下的当前时间写进 `instructions`，模型因此能
 正确回答"今天几号"。
 
-`AI_TOOLS` 控制内置工具，全部由**上游服务端执行**，本服务不抓网页、不跑代码，也不需要额外的
-服务密钥：
+`AI_TOOLS` 控制可用工具；前两个由**上游服务端执行**，`drama_search` 由**本服务本地执行**：
 
-- `web_search` — 联网检索，回答训练截止日期之后的事实
-- `image_generation` — 让角色画图，生成的图片直接显示在对话里
+- `web_search` — 联网检索，回答训练截止日期之后的事实（上游执行）
+- `image_generation` — 让角色画图，生成的图片直接显示在对话里（上游执行）
+- `drama_search` — 搜索本站影片库：用户问「有没有某部剧」时，AI 调用本地函数执行站内
+  搜索，结果以可点击卡片显示在对话里，点击卡片自动跳到搜索页执行完整搜索
 
-默认两个全开（`tool_choice: auto`，模型按需自行决定是否调用）；留空（`AI_TOOLS=`）关闭全部。
-代价是单次调用的 token 消耗和首字延迟明显增加，且能否生效取决于 `AI_BASE_URL` 背后的账号类型。
+默认三个全开（`tool_choice: auto`，模型按需自行决定是否调用）；留空（`AI_TOOLS=`）关闭全部。
+前两个工具的代价是单次调用的 token 消耗和首字延迟明显增加，且能否生效取决于
+`AI_BASE_URL` 背后的账号类型。
 
 `AI_REASONING_EFFORT` 控制思考深度，取值 `none|minimal|low|medium|high|xhigh|max`，默认
 `xhigh`（思考更深但更慢更贵）；留空则不下发 `reasoning` 字段，交给上游用模型默认值。
+
+`AI_REQUEST_TIMEOUT_MS` 是**空闲超时**：上游连续这么久没有数据到达才中止请求；只要回答还在
+持续生成（包括思考阶段的心跳进度事件），就不会中断。`AI_HEARTBEAT_MS` 控制服务端在静默期向
+客户端发送 SSE 心跳注释行（`: ping`）的间隔，用于防止反向代理在思考静默期空闲断连，默认
+`15000`，设为 `0` 关闭；客户端按 SSE 规范忽略注释行，无需任何改动。
 
 **注意**：Responses 是 OpenAI 系专有协议。`AI_BASE_URL` 必须指向支持 `/v1/responses` 的端点
 （各类中转站通常支持）；DeepSeek、智谱、通义等厂商的官方 API 只提供 Chat Completions，不能直接
@@ -395,7 +403,9 @@ journalctl -u episode-mihomo-provider-refresh.service -n 100 --no-pager
 - CDN/WAF 拒绝会立即熔断对应出口；相同真实节点即使映射到多个本地端口，也只请求一次。
 - 缓存搜索结果，重复搜索同一关键词不会反复打目标站。
 
-## Nginx 反向代理示例
+## 反向代理示例（Nginx / Caddy）
+
+### Nginx
 
 ```nginx
 server {
@@ -408,9 +418,40 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+
+        # SSE（AI 对话）必需：默认的 proxy_read_timeout 60s 会在思考静默期掐断流。
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 300s;
     }
 }
 ```
+
+### Caddy
+
+Caddy 默认配置对 SSE 开箱即用：响应 `Content-Type: text/event-stream` 时自动禁用缓冲、
+逐写即时冲刷；`read_timeout`/`stream_timeout` 默认无超时，思考静默期不会断连。
+`reverse_proxy` 也会自动带上 `X-Forwarded-For`/`X-Forwarded-Proto`，无需额外头配置：
+
+```caddyfile
+your-domain.com {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+可选：显式声明低延迟模式（禁用一切响应缓冲），语义上更稳：
+
+```caddyfile
+your-domain.com {
+    reverse_proxy 127.0.0.1:3000 {
+        flush_interval -1
+    }
+}
+```
+
+注意：不要给 Caddy 设置全局 `servers { timeouts { write … } }` 或 `stream_timeout`——
+它们作用于 TCP/流层面，会掐断长时间持续输出的 SSE 响应；保持默认（无超时）即可。
 
 反向代理运行在 Docker 中时，将直接连接 Node 的代理容器 IP 加入
 `ACCESS_LOG_TRUSTED_PROXIES`。应填写精确 IP，不要填写整个私网网段；未命中白名单的

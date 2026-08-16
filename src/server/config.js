@@ -5,8 +5,9 @@ const path = require("path");
 
 const DEFAULT_ACCESS_LOG_TRUSTED_PROXIES = "127.0.0.1,::1";
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
-// Responses API 内置工具，全部由上游服务端执行；置空可整体关闭。
-const SUPPORTED_AI_TOOLS = Object.freeze(["web_search", "image_generation"]);
+// Responses API 工具：前两个由上游服务端执行；drama_search 是自定义 function，
+// 由本服务本地执行；置空可整体关闭。
+const SUPPORTED_AI_TOOLS = Object.freeze(["web_search", "image_generation", "drama_search"]);
 // OpenAI Responses reasoning.effort 官方枚举；并非所有模型都支持全部值。
 const AI_REASONING_EFFORTS = Object.freeze(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
@@ -86,6 +87,7 @@ function loadConfig(env = process.env) {
     aiTools: parseAiTools(env.AI_TOOLS),
     aiReasoningEffort: parseAiReasoningEffort(env.AI_REASONING_EFFORT),
     aiRequestTimeoutMs: Number(env.AI_REQUEST_TIMEOUT_MS || 60000),
+    aiHeartbeatMs: Number(env.AI_HEARTBEAT_MS ?? 15000),
     aiRateLimitMax: Number(env.AI_RATE_LIMIT_MAX || 20),
     aiRateLimitWindowMs: Number(env.AI_RATE_LIMIT_WINDOW_MS || 60 * 1000),
     mysqlHost: env.MYSQL_HOST || "127.0.0.1",
@@ -192,6 +194,14 @@ function assertConfig(config) {
     config.aiRequestTimeoutMs > MAX_TIMER_DELAY_MS
   ) {
     throw new Error(`启动失败：AI_REQUEST_TIMEOUT_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
+  }
+
+  if (
+    !Number.isSafeInteger(config.aiHeartbeatMs) ||
+    (config.aiHeartbeatMs !== 0 &&
+      (config.aiHeartbeatMs < 1000 || config.aiHeartbeatMs > MAX_TIMER_DELAY_MS))
+  ) {
+    throw new Error(`启动失败：AI_HEARTBEAT_MS 必须是 0（关闭）或 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
   }
 
   if (!Number.isSafeInteger(config.aiRateLimitMax) || config.aiRateLimitMax < 1) {

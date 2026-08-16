@@ -88,6 +88,14 @@ async function handleChatRequest(req, res, { config, aiChatService }) {
   }
 
   let streamStarted = false;
+  // SSE 注释行按规范对客户端不可见，用于防止反向代理在思考静默期空闲断连。
+  let heartbeat = null;
+  const stopHeartbeat = () => {
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+  };
   try {
     const input = await readJsonBody(req, { maxBytes: 64 * 1024 });
     const controller = new AbortController();
@@ -111,13 +119,35 @@ async function handleChatRequest(req, res, { config, aiChatService }) {
       "x-content-type-options": "nosniff",
     });
     streamStarted = true;
+    // 提前刷出响应头：思考静默期没有任何数据块时，客户端 fetch 也能立刻拿到
+    // 200 + SSE 头进入读取状态，而不是挂起等首个 write。
+    res.flushHeaders?.();
+
+    if (config.aiHeartbeatMs > 0) {
+      heartbeat = setInterval(() => {
+        if (res.destroyed || res.writableEnded || controller.signal.aborted) {
+          stopHeartbeat();
+          controller.abort();
+          return;
+        }
+        try {
+          res.write(": ping\n\n");
+        } catch {
+          stopHeartbeat();
+          controller.abort();
+        }
+      }, config.aiHeartbeatMs);
+      heartbeat.unref?.();
+    }
 
     for await (const event of stream) {
       const payload = event?.type === "activity"
         ? { action: event.action, query: event.query || "" }
         : event?.type === "image"
           ? { result: event.result }
-          : { content: event?.content ?? "" };
+          : event?.type === "results"
+            ? { items: Array.isArray(event.items) ? event.items : [] }
+            : { content: event?.content ?? "" };
       if (!await sendSse(res, event?.type === "delta" ? "delta" : event?.type || "delta", payload, controller.signal)) {
         controller.abort();
         return;
@@ -139,6 +169,8 @@ async function handleChatRequest(req, res, { config, aiChatService }) {
     if (await sendSse(res, "error", { message: error?.message || "AI 回应中断，请重试" })) {
       res.end();
     }
+  } finally {
+    stopHeartbeat();
   }
 }
 
