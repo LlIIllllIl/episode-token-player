@@ -20,7 +20,8 @@ import { renderMarkdownInto } from "./mascot-markdown.js";
 const MAX_MESSAGES = 24;
 const MAX_HISTORY_CHARS = 15000;
 const MAX_HISTORY_IMAGES = 4;
-const MAX_HISTORY_RESULTS = 6;
+// 搜索接口本身已按页返回；这里仅保留一个异常响应保护值，避免超大响应撑爆内存。
+const MAX_HISTORY_RESULTS = 50;
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled]):not([hidden])",
   "textarea:not([disabled])",
@@ -101,10 +102,70 @@ function createMessageElement(root, message, { streaming = false } = {}) {
   return { item, bubble };
 }
 
-// 搜索结果卡片列表：点击任一卡片即带着剧名跳到播放器搜索页。
-function createResultsElement(root, items, onPick) {
+function normalizeChatPagination(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const currentPage = Number(value.currentPage || 1);
+  const rawTotalPages = Number(value.totalPages || currentPage);
+  const totalPages = Number.isSafeInteger(rawTotalPages) && rawTotalPages >= currentPage
+    ? rawTotalPages
+    : currentPage;
+  const normalizeTarget = (target) => {
+    const page = Number(target?.page);
+    const url = String(target?.url || "").trim();
+    return Number.isSafeInteger(page) && page > 0 && url ? { page, url } : null;
+  };
+  const previous = normalizeTarget(value.previous);
+  const next = normalizeTarget(value.next);
+
+  if (!Number.isSafeInteger(currentPage) || currentPage < 1 || (totalPages <= 1 && !previous && !next)) {
+    return null;
+  }
+
+  return { currentPage, totalPages, previous, next };
+}
+
+function buildChatPagination(root, pagination, onPage) {
+  const normalized = normalizeChatPagination(pagination);
+  if (!normalized) {
+    return null;
+  }
+
+  const nav = root.createElement("nav");
+  const status = root.createElement("span");
+  const controls = root.createElement("span");
+  nav.className = "mascot-chat-pagination";
+  nav.setAttribute("aria-label", "搜片结果分页");
+  status.className = "mascot-chat-pagination-status";
+  status.textContent = `第 ${normalized.currentPage} / ${normalized.totalPages} 页`;
+  controls.className = "mascot-chat-pagination-controls";
+
+  [["←", normalized.previous, "上一页"], ["→", normalized.next, "下一页"]].forEach(([label, target, title]) => {
+    const button = root.createElement("button");
+    button.type = "button";
+    button.className = "mascot-chat-page-button";
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.disabled = !target;
+    if (target) {
+      button.addEventListener("click", () => onPage(target));
+    }
+    controls.append(button);
+  });
+
+  nav.append(status, controls);
+  return nav;
+}
+
+// 搜索结果卡片列表：点击后直接使用搜片结果里的详情地址进入播放。
+function createResultsElement(root, items, onPick, pagination, onPage) {
+  const section = root.createElement("div");
   const list = root.createElement("div");
-  list.className = "mascot-chat-results";
+  section.className = "mascot-chat-results";
+  list.className = "mascot-chat-result-list";
   (items || []).forEach((entry) => {
     const card = root.createElement("button");
     card.type = "button";
@@ -132,11 +193,23 @@ function createResultsElement(root, items, onPick) {
       meta.textContent = [entry.meta, entry.remark].filter(Boolean).join(" · ");
       info.append(meta);
     }
+    const actors = String(entry.actors || "").replace(/^主演[：:]\s*/, "").trim();
+    if (actors) {
+      const actorsLine = root.createElement("span");
+      actorsLine.className = "mascot-chat-result-actors";
+      actorsLine.textContent = `主演：${actors}`;
+      info.append(actorsLine);
+    }
     card.append(info);
     card.addEventListener("click", () => onPick(entry));
     list.append(card);
   });
-  return list;
+  section.append(list);
+  const paginationElement = buildChatPagination(root, pagination, onPage);
+  if (paginationElement) {
+    section.append(paginationElement);
+  }
+  return section;
 }
 
 function scrollToLatest(container, behavior = "smooth") {
@@ -247,6 +320,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   let isBusy = false;
   let previousFocus = null;
   let requestController = null;
+  let pageController = null;
   let revealFrame = 0;
   let focusTimer = null;
 
@@ -255,24 +329,100 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     status.dataset.type = type;
   }
 
-  // 点击搜索结果卡片：关掉对话框，交给应用层跳到搜索页执行站内搜索
-  // （app.js 监听 search:request，与 mascot:chat-request 同构）。
-  function requestSearch(keyword) {
-    const value = String(keyword || "").trim();
-    if (!value) {
+  function setChatPaginationBusy(section, busy) {
+    section?.querySelectorAll(".mascot-chat-page-button").forEach((button) => {
+      if (busy) {
+        button.dataset.chatPaginationDisabled = String(button.disabled);
+        button.disabled = true;
+      } else {
+        button.disabled = button.dataset.chatPaginationDisabled === "true";
+        delete button.dataset.chatPaginationDisabled;
+      }
+    });
+  }
+
+  // 搜片结果已包含 detailUrl，应用层可直接导入播放源。
+  function requestPlayback(entry, preserveHistory) {
+    const detailUrl = String(entry?.detailUrl || "").trim();
+    const title = String(entry?.title || "").trim();
+    if (!detailUrl) {
+      setStatus("这个结果暂时不能播放，换一个试试", "warn");
       return;
     }
+    preserveHistory?.();
     close();
-    root.dispatchEvent(new CustomEvent("search:request", { detail: { keyword: value } }));
+    root.dispatchEvent(new CustomEvent("play:request", { detail: { detailUrl, title } }));
+  }
+
+  async function loadChatSearchPage(message, currentSection, target) {
+    const keyword = String(message?.searchKeyword || "").trim();
+    if (!keyword || !target?.url) {
+      return;
+    }
+
+    pageController?.abort();
+    const controller = new AbortController();
+    pageController = controller;
+    updateComposerState();
+    setChatPaginationBusy(currentSection, true);
+    setStatus(`正在捞第 ${target.page} 页…`);
+    try {
+      const params = new URLSearchParams({
+        wd: keyword,
+        page: String(target.page),
+        pageUrl: target.url,
+      });
+      const data = await apiRequest(`/api/search?${params.toString()}`, { signal: controller.signal });
+      const items = (Array.isArray(data?.results) ? data.results : []).slice(0, MAX_HISTORY_RESULTS);
+      if (items.length === 0) {
+        throw new Error("这一页没有可用结果");
+      }
+
+      message.results = items;
+      message.pagination = data.pagination || null;
+      const nextSection = createHistoryResults(message);
+      currentSection.replaceWith(nextSection);
+      setStatus(`已显示第 ${message.pagination?.currentPage || target.page} / ${message.pagination?.totalPages || target.page} 页`, "ok");
+      scrollToLatest(messagesElement, "auto");
+    } catch (error) {
+      if (pageController === controller && error.name !== "AbortError") {
+        setStatus(error.message || "换页失败", "warn");
+      }
+      if (pageController === controller) {
+        setChatPaginationBusy(currentSection, false);
+      }
+    } finally {
+      if (pageController === controller) {
+        pageController = null;
+        updateComposerState();
+      }
+    }
+  }
+
+  function createHistoryResults(message, preserveHistory) {
+    let section = null;
+    const onPage = (target) => {
+      preserveHistory?.();
+      return loadChatSearchPage(message, section, target);
+    };
+    section = createResultsElement(
+      root,
+      message.results,
+      (entry) => requestPlayback(entry, preserveHistory),
+      message.pagination,
+      onPage,
+    );
+    return section;
   }
 
   function updateComposerState() {
     const hasText = Boolean(input.value.trim());
-    sendButton.disabled = isBusy || !hasText;
+    const isPageBusy = Boolean(pageController);
+    sendButton.disabled = isBusy || isPageBusy || !hasText;
     sendButton.hidden = isBusy;
     stopButton.hidden = !isBusy;
-    input.disabled = isBusy;
-    newButton.disabled = isBusy;
+    input.disabled = isBusy || isPageBusy;
+    newButton.disabled = isBusy || isPageBusy;
     closeButton.disabled = false;
   }
 
@@ -305,9 +455,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           renderMarkdownInto(rendered.bubble, message.content);
         }
         if (Array.isArray(message.results) && message.results.length > 0) {
-          rendered.item.append(createResultsElement(root, message.results, (entry) => {
-            requestSearch(entry.title);
-          }));
+          rendered.item.append(createHistoryResults(message));
         }
         fragment.append(rendered.item);
       });
@@ -368,7 +516,9 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
 
     isOpen = false;
     requestController?.abort();
+    pageController?.abort();
     requestController = null;
+    pageController = null;
     isBusy = false;
     updateComposerState();
     overlay.classList.remove("is-open");
@@ -458,6 +608,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     requestController = controller;
     let receivedDone = false;
     let streamError = null;
+    let historyCommitted = false;
 
     // 状态提示写在气泡里，首个正文增量到达前被替换；
     // 正文开始后再次出现的活动（如先写字再画图）也回到气泡内提示。
@@ -478,17 +629,18 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       );
     }
 
-    function keepPartialContent(noteClass, noteText) {
+    function commitAssistantMessage() {
+      if (historyCommitted) {
+        return;
+      }
       const history = trimHistoryToBudget(histories.get(requestPersona) || []);
-      const completed = { role: "assistant", content: assistantMessage.content };
-      if (assistantMessage.images?.length) {
-        completed.images = assistantMessage.images;
-      }
-      if (assistantMessage.results?.length) {
-        completed.results = assistantMessage.results;
-      }
-      history.push(completed);
+      history.push(assistantMessage);
       histories.set(requestPersona, history.slice(-MAX_MESSAGES));
+      historyCommitted = true;
+    }
+
+    function keepPartialContent(noteClass, noteText) {
+      commitAssistantMessage();
       if (assistantMessage.content.trim()) {
         renderMarkdownInto(rendered.bubble, assistantMessage.content);
         const note = root.createElement("p");
@@ -522,6 +674,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
             return;
           }
           assistantMessage.content += delta;
+          commitAssistantMessage();
           renderMarkdownInto(rendered.bubble, assistantMessage.content);
           scrollToLatest(messagesElement, "auto");
         },
@@ -556,6 +709,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           figure.append(img);
           rendered.item.append(figure);
           assistantMessage.images = [...(assistantMessage.images || []), src].slice(-MAX_HISTORY_IMAGES);
+          commitAssistantMessage();
           scrollToLatest(messagesElement, "auto");
         },
         results(data) {
@@ -563,12 +717,13 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           if (requestController !== controller || items.length === 0) {
             return;
           }
-          rendered.item.append(createResultsElement(root, items, (entry) => {
-            requestSearch(entry.title);
-          }));
+          assistantMessage.searchKeyword = String(data?.keyword || "").trim();
+          assistantMessage.pagination = data?.pagination || null;
           assistantMessage.results = [...(assistantMessage.results || []), ...items]
             .filter((entry) => entry && typeof entry.title === "string" && entry.title.trim())
             .slice(-MAX_HISTORY_RESULTS);
+          commitAssistantMessage();
+          rendered.item.append(createHistoryResults(assistantMessage, commitAssistantMessage));
           scrollToLatest(messagesElement, "auto");
         },
         done() {
@@ -592,16 +747,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       rendered.item.classList.remove("is-streaming");
       // 纯图/纯卡片回答：隐藏空正文气泡，避免残留"让我想想…"占位或空气泡。
       rendered.bubble.hidden = !assistantMessage.content.trim();
-      const history = trimHistoryToBudget(histories.get(requestPersona) || []);
-      const completed = { role: "assistant", content: assistantMessage.content };
-      if (assistantMessage.images?.length) {
-        completed.images = assistantMessage.images;
-      }
-      if (assistantMessage.results?.length) {
-        completed.results = assistantMessage.results;
-      }
-      history.push(completed);
-      histories.set(requestPersona, history.slice(-MAX_MESSAGES));
+      commitAssistantMessage();
     } catch (error) {
       if (requestController !== controller) {
         return;

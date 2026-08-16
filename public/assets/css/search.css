@@ -292,9 +292,26 @@ button.recent-remove:active {
 }
 
 .result-list {
+  max-height: min(620px, 56dvh);
+  padding: 3px 7px 10px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--accent-purple) transparent;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
+}
+
+.result-list::-webkit-scrollbar {
+  width: 7px;
+}
+
+.result-list::-webkit-scrollbar-thumb {
+  border-radius: 7px;
+  background: var(--accent-purple);
 }
 
 .search-results.is-loading .result-list,

@@ -146,7 +146,11 @@ async function handleChatRequest(req, res, { config, aiChatService }) {
         : event?.type === "image"
           ? { result: event.result }
           : event?.type === "results"
-            ? { items: Array.isArray(event.items) ? event.items : [] }
+            ? {
+              items: Array.isArray(event.items) ? event.items : [],
+              ...(event.keyword ? { keyword: String(event.keyword) } : {}),
+              ...(event.pagination ? { pagination: event.pagination } : {}),
+            }
             : { content: event?.content ?? "" };
       if (!await sendSse(res, event?.type === "delta" ? "delta" : event?.type || "delta", payload, controller.signal)) {
         controller.abort();

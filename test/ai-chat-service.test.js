@@ -562,7 +562,16 @@ test("drama_search 完整循环：本地执行后带结果二次请求上游", a
     },
     async searchDramas(keyword) {
       searchedKeywords.push(keyword);
-      return { keyword, results: makeSearchResults(3), pagination: {} };
+      return {
+        keyword,
+        results: makeSearchResults(8),
+        pagination: {
+          currentPage: 1,
+          totalPages: 3,
+          previous: null,
+          next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
+        },
+      };
     },
   });
 
@@ -580,9 +589,18 @@ test("drama_search 完整循环：本地执行后带结果二次请求上游", a
   assert.deepEqual(events.map((event) => event.type), ["activity", "results", "delta"]);
   assert.equal(events[0].action, "drama_search");
   assert.equal(events[0].query, "繁花");
-  assert.deepEqual(events[1].items.map((item) => item.title), ["剧1", "剧2", "剧3"]);
-  // 裁剪后字段：不含 actors/desc，控制回传 token。
-  assert.deepEqual(Object.keys(events[1].items[0]).sort(), ["cover", "detailUrl", "meta", "remark", "title"]);
+  assert.deepEqual(events[1].items.map((item) => item.title), [
+    "剧1", "剧2", "剧3", "剧4", "剧5", "剧6", "剧7", "剧8",
+  ]);
+  assert.equal(events[1].keyword, "繁花");
+  assert.deepEqual(events[1].pagination, {
+    currentPage: 1,
+    totalPages: 3,
+    previous: null,
+    next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
+  });
+  // 裁剪后字段：不含 desc，控制回传 token；actors 透传给前端卡片展示。
+  assert.deepEqual(Object.keys(events[1].items[0]).sort(), ["actors", "cover", "detailUrl", "meta", "remark", "title"]);
 
   // 第二轮 input 末尾：function_call 回显 + function_call_output 成对出现。
   const tail = calls[1].input.slice(-2);
@@ -592,7 +610,7 @@ test("drama_search 完整循环：本地执行后带结果二次请求上游", a
   assert.equal(tail[1].type, "function_call_output");
   assert.equal(tail[1].call_id, "call_1");
   const output = JSON.parse(tail[1].output);
-  assert.equal(output.count, 3);
+  assert.equal(output.count, 8);
   assert.equal(output.items[0].desc, undefined);
 });
 

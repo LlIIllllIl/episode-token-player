@@ -1,13 +1,13 @@
 import { ROUTES } from "./core/constants.js?v=auth-message-fix-20260705";
-import { renderAppShell } from "./templates/app-shell.js?v=mascot-chat-20260815";
+import { renderAppShell } from "./templates/app-shell.js?v=chat-result-scroll-20260816";
 import { collectDom, dom } from "./core/dom.js?v=recent-plays-20260804";
 import { normalizePlaylist, normalizeResolvedEpisode, normalizeSourceDetail } from "./core/normalizers.js?v=auth-message-fix-20260705";
 import { mergeRecentPlay, normalizeRecentPlays } from "./core/recent-plays.js?v=recent-plays-20260804";
 import { createSerialTaskQueue } from "./core/serial-task-queue.js?v=recent-plays-20260804";
-import { state } from "./core/state.js?v=mascot-chat-20260815";
-import { buildImportPath, createApiClient } from "./services/api-client.js?v=mascot-chat-20260815";
-import { mountMascotChat } from "./features/mascot-chat.js?v=mascot-chat-20260815";
-import { mountMascotInteractions } from "./features/mascot-interactions.js?v=mascot-chat-20260815";
+import { state } from "./core/state.js?v=chat-result-scroll-20260816";
+import { buildImportPath, createApiClient } from "./services/api-client.js?v=chat-result-scroll-20260816";
+import { mountMascotChat } from "./features/mascot-chat.js?v=chat-result-scroll-20260816";
+import { mountMascotInteractions } from "./features/mascot-interactions.js?v=chat-result-scroll-20260816";
 import { mountSceneEffects } from "./features/scene-effects.js?v=immersive-stage-20260728";
 import { mountUpdateAnnouncement } from "./features/update-announcement.js?v=announcement-db-20260805";
 import {
@@ -750,15 +750,14 @@ export function mountApp() {
     }
     mascotChat.open(event.detail?.mascot);
   });
-  // 角色对话框的搜索结果卡片：跳到搜索页并直接执行站内搜索。
-  document.addEventListener("search:request", (event) => {
-    const keyword = String(event.detail?.keyword || "").trim();
-    if (!state.token || !keyword) {
+  // 角色对话框的搜片结果已有详情地址，直接导入播放源。
+  document.addEventListener("play:request", (event) => {
+    const detailUrl = String(event.detail?.detailUrl || "").trim();
+    const title = String(event.detail?.title || "").trim();
+    if (!state.token || !detailUrl) {
       return;
     }
-    openSearchPage();
-    dom.searchInput.value = keyword;
-    void searchDrama({ keyword });
+    void selectSearchResult({ detailUrl, title });
   });
   dom.playerSourceList.addEventListener("wheel", lockSourceListToHorizontalScroll, { passive: false });
   dom.loginButton.addEventListener("click", login);

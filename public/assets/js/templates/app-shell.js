@@ -1,7 +1,7 @@
 import { createAuthTemplate } from "./auth-template.js?v=auth-message-fix-20260705";
-import { createHeroTemplate } from "./hero-template.js?v=mascot-chat-20260815";
-import { createMascotChatTemplate } from "./mascot-chat-template.js?v=mascot-chat-20260815";
-import { createPlayerTemplate } from "./player-template.js?v=mascot-chat-20260815";
+import { createHeroTemplate } from "./hero-template.js?v=chat-result-scroll-20260816";
+import { createMascotChatTemplate } from "./mascot-chat-template.js?v=chat-result-scroll-20260816";
+import { createPlayerTemplate } from "./player-template.js?v=chat-result-scroll-20260816";
 import { createSearchTemplate } from "./search-template.js?v=recent-plays-20260804";
 import { createUpdateAnnouncementTemplate } from "./update-announcement-template.js?v=announcement-db-20260805";
 

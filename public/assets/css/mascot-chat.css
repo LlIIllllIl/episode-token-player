@@ -412,18 +412,43 @@ button.mascot-chat-text-button:active {
   color: var(--color-error);
 }
 
-/* 搜索结果卡片：横向封面 + 标题/备注，点击跳搜索页。 */
+/* 搜索结果卡片：固定封面轨道，文字在剩余宽度内截断。 */
 .mascot-chat-results {
   display: grid;
   width: 100%;
-  gap: 7px;
+  gap: 8px;
   margin: 0;
+}
+
+.mascot-chat-result-list {
+  max-height: min(520px, 48dvh);
+  padding: 3px 6px 9px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--chat-accent) transparent;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+  display: grid;
+  gap: 7px;
+}
+
+.mascot-chat-result-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.mascot-chat-result-list::-webkit-scrollbar-thumb {
+  border-radius: 6px;
+  background: var(--chat-accent);
 }
 
 .mascot-chat-result-card {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 82px;
   padding: 7px;
   border: 1.5px solid var(--card-border);
   border-radius: 9px;
@@ -456,25 +481,91 @@ button.mascot-chat-text-button:active {
 }
 
 .mascot-chat-result-info {
+  flex: 1 1 auto;
   display: grid;
   gap: 3px;
   min-width: 0;
+  overflow: hidden;
   align-content: center;
 }
 
 .mascot-chat-result-title {
+  display: block;
+  overflow: hidden;
   color: var(--text-primary);
   font-size: 0.92rem;
   font-weight: 700;
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mascot-chat-result-meta {
+  display: block;
+  overflow: hidden;
   color: var(--text-muted);
   font-size: 0.78rem;
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mascot-chat-result-actors {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--chat-accent-ink);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mascot-chat-pagination {
+  min-height: 32px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(71, 52, 63, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mascot-chat-pagination-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mascot-chat-pagination-controls {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 5px;
+}
+
+button.mascot-chat-page-button {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+  color: var(--chat-accent-ink);
+  background: var(--chat-accent-soft);
+  box-shadow: 2px 2px 0 rgba(71, 52, 63, 0.38);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+button.mascot-chat-page-button:hover,
+button.mascot-chat-page-button:active {
+  color: #fff;
+  background: var(--chat-accent);
+  box-shadow: 1px 1px 0 rgba(71, 52, 63, 0.42);
 }
 
 .mascot-chat-image {

@@ -197,9 +197,42 @@ const MAX_TOTAL_CHARS = 16000;
 const MAX_RATE_LIMIT_CLIENTS = 1000;
 // function-call 往返轮数上限：超过视为模型陷入循环调用。
 const MAX_TOOL_ROUNDS = 3;
-// 回传给模型与客户端的单次搜索结果条数。
-const MAX_SEARCH_RESULTS = 6;
+// 搜索接口本身已按页返回；这里仅限制异常响应体，正常单页结果不再被截成 6 条。
+const MAX_SEARCH_RESULTS = 50;
 const ALLOWED_ROLES = new Set(["user", "assistant"]);
+
+function normalizeSearchPageLink(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const page = Number(value.page);
+  const url = String(value.url || "").trim();
+  if (!Number.isSafeInteger(page) || page < 1 || !url) {
+    return null;
+  }
+
+  return { page, url };
+}
+
+function normalizeSearchPagination(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const currentPage = Number(value.currentPage || 1);
+  const rawTotalPages = Number(value.totalPages || currentPage);
+  const totalPages = Number.isSafeInteger(rawTotalPages) && rawTotalPages >= currentPage
+    ? rawTotalPages
+    : currentPage;
+  const previous = normalizeSearchPageLink(value.previous);
+  const next = normalizeSearchPageLink(value.next);
+  if (!Number.isSafeInteger(currentPage) || currentPage < 1 || !previous && !next && totalPages <= 1) {
+    return null;
+  }
+
+  return { currentPage, totalPages, previous, next };
+}
 
 function createHttpError(statusCode, message, details = {}) {
   const error = new Error(message);
@@ -744,8 +777,14 @@ function createAiChatService(config, dependencies = {}) {
             cover: String(item?.cover || ""),
             remark: String(item?.remark || ""),
             meta: String(item?.meta || ""),
+            actors: String(item?.actors || ""),
           }));
-        return { items, output: JSON.stringify({ keyword, count: items.length, items }) };
+        const pagination = normalizeSearchPagination(data?.pagination);
+        return {
+          items,
+          pagination,
+          output: JSON.stringify({ keyword, count: items.length, items, ...(pagination ? { pagination } : {}) }),
+        };
       } catch (error) {
         return { output: JSON.stringify({ keyword, error: error?.message || "搜索失败" }) };
       }
@@ -815,9 +854,9 @@ function createAiChatService(config, dependencies = {}) {
           for (const call of pendingCalls) {
             const keyword = parseToolKeyword(call.arguments);
             yield { type: "activity", action: "drama_search", query: keyword };
-            const { items, output } = await executeToolCall(call, keyword);
+            const { items, pagination, output } = await executeToolCall(call, keyword);
             if (items) {
-              yield { type: "results", items };
+              yield { type: "results", items, keyword, ...(pagination ? { pagination } : {}) };
             }
             nextItems.push(
               { type: "function_call", call_id: call.callId, name: call.name, arguments: call.arguments },

@@ -256,7 +256,17 @@ test("drama_search 的 activity 与 results 事件原样透传", async () => {
     async openStream() {
       return (async function* stream() {
         yield { type: "activity", action: "drama_search", query: "繁花" };
-        yield { type: "results", items: [{ title: "繁花", detailUrl: "https://tskscn.com/mobile/ob/1.html" }] };
+        yield {
+          type: "results",
+          keyword: "繁花",
+          items: [{ title: "繁花", detailUrl: "https://tskscn.com/mobile/ob/1.html" }],
+          pagination: {
+            currentPage: 1,
+            totalPages: 2,
+            previous: null,
+            next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
+          },
+        };
       }());
     },
   };
@@ -271,10 +281,10 @@ test("drama_search 的 activity 与 results 事件原样透传", async () => {
 
     assert.equal(response.status, 200);
     assert.match(body, /event: activity\ndata: \{"action":"drama_search","query":"繁花"\}/);
-    assert.match(
-      body,
-      /event: results\ndata: \{"items":\[\{"title":"繁花","detailUrl":"https:\\?\/\\?\/tskscn\\?\.com\\?\/mobile\\?\/ob\\?\/1\\?\.html"\}\]\}/,
-    );
+    assert.match(body, /event: results\ndata: /);
+    assert.match(body, /"keyword":"繁花"/);
+    assert.match(body, /"totalPages":2/);
+    assert.match(body, /"next":\{"page":2,"url":"https:\/\/tskscn\.com\/mobile\/search\/[^\"]+page=2"\}/);
     assert.match(body, /event: done\ndata: \{\}/);
   });
 });
