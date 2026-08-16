@@ -2,7 +2,7 @@ export function createPlayerTemplate() {
   return `
     <section id="playerPanel" class="player-grid hidden">
       <header class="player-heading">
-        <button class="player-heading-mascot mascot-trigger is-sulong" type="button" data-mascot="sulong" aria-label="和素龙互动">
+        <button class="player-heading-mascot mascot-trigger is-sulong" type="button" data-mascot="sulong" aria-label="打开素龙 AI 对话">
           <img src="/assets/img/decor/sulong-mascot-v3.webp" alt="" />
           <span class="mascot-speech" aria-live="polite"></span>
           <span class="mascot-burst" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -11,7 +11,7 @@ export function createPlayerTemplate() {
           <span class="player-kicker">NOW SHOWING</span>
           <h1 id="playerDramaTitle" class="player-drama-title">SANCTUARY</h1>
         </div>
-        <button class="player-heading-mascot mascot-trigger is-pangbao" type="button" data-mascot="pangbao" aria-label="和胖宝互动">
+        <button class="player-heading-mascot mascot-trigger is-pangbao" type="button" data-mascot="pangbao" aria-label="打开胖宝 AI 对话">
           <img src="/assets/img/decor/pangbao-mascot-v4.webp" alt="" />
           <span class="mascot-speech" aria-live="polite"></span>
           <span class="mascot-burst" aria-hidden="true"><i></i><i></i><i></i></span>

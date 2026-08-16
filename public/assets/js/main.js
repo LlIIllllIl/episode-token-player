@@ -1,3 +1,3 @@
-import { mountApp } from "./app.js?v=drama-name-param-20260807";
+import { mountApp } from "./app.js?v=mascot-chat-20260815";
 
 mountApp();

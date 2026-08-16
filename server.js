@@ -24,7 +24,7 @@ async function main() {
   // 优雅停机：systemd stop 发送 SIGTERM 时先停止接收新连接、
   // 排空访问日志并关闭 MySQL 连接池，超时兜底强退避免卡住重启。
   let shuttingDown = false;
-  const shutdown = (signal) => {
+  const shutdown = async (signal) => {
     if (shuttingDown) {
       return;
     }
@@ -38,12 +38,18 @@ async function main() {
     forceExit.unref();
 
     server.closeIdleConnections?.();
-    server.close();
-    void server.dispose?.().finally(() => process.exit(process.exitCode || 0));
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      // close 回调只在全部活跃连接（含正在输出的聊天流）结束后触发；
+      // 服务未监听或连接被强制中断时也要继续排空流程。
+      setTimeout(resolve, Math.min(SHUTDOWN_TIMEOUT_MS, 1000)).unref();
+    });
+    await server.dispose?.();
+    process.exit(process.exitCode || 0);
   };
 
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
 void main();

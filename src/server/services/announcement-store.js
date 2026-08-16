@@ -1,7 +1,6 @@
 "use strict";
 
 const ANNOUNCEMENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-const PUBLICATION_LOCK_NAME = "episode-player:update-announcement";
 const MAX_ITEMS = 8;
 
 function validationError(message) {
@@ -119,88 +118,9 @@ function createAnnouncementStore({ pool, now = Date.now }) {
     return rows.length > 0 ? mapRow(rows[0]) : null;
   }
 
-  async function publish(input) {
-    const timestamp = Number(now());
-    const announcement = normalizeAnnouncement(input, { defaultPublishedAt: timestamp });
-    if (announcement.publishedAt > timestamp) {
-      throw validationError("暂不支持发布未来生效的公告");
-    }
-    const connection = await pool.getConnection();
-    let acquired = false;
-    let transactionStarted = false;
-
-    try {
-      const [lockRows] = await connection.execute("SELECT GET_LOCK(?, 5) AS acquired", [
-        PUBLICATION_LOCK_NAME,
-      ]);
-      acquired = Number(lockRows?.[0]?.acquired) === 1;
-      if (!acquired) {
-        const error = new Error("公告发布繁忙，请稍后重试");
-        error.statusCode = 503;
-        throw error;
-      }
-
-      await connection.beginTransaction();
-      transactionStarted = true;
-      await connection.execute(
-        `INSERT INTO update_announcements (
-          id, label, title, summary, items, is_active, published_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-        ON DUPLICATE KEY UPDATE
-          label = ?,
-          title = ?,
-          summary = ?,
-          items = ?,
-          is_active = 1,
-          published_at = ?,
-          updated_at = ?`,
-        [
-          announcement.id,
-          announcement.label,
-          announcement.title,
-          announcement.summary,
-          JSON.stringify(announcement.items),
-          announcement.publishedAt,
-          timestamp,
-          announcement.label,
-          announcement.title,
-          announcement.summary,
-          JSON.stringify(announcement.items),
-          announcement.publishedAt,
-          timestamp,
-        ],
-      );
-      await connection.execute(
-        "UPDATE update_announcements SET is_active = 0, updated_at = ? WHERE id <> ? AND is_active = 1",
-        [timestamp, announcement.id],
-      );
-      await connection.commit();
-      return announcement;
-    } catch (error) {
-      if (transactionStarted) {
-        try {
-          await connection.rollback();
-        } catch (rollbackError) {
-          console.error(`公告事务回滚失败：${rollbackError.message}`);
-        }
-      }
-      throw error;
-    } finally {
-      if (acquired) {
-        try {
-          await connection.execute("SELECT RELEASE_LOCK(?) AS released", [PUBLICATION_LOCK_NAME]);
-        } catch {
-          // 连接中断时 MySQL 会自动释放命名锁。
-        }
-      }
-      connection.release();
-    }
-  }
-
   return {
     getCurrent,
     initialize,
-    publish,
   };
 }
 

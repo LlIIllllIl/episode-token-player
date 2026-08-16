@@ -1,12 +1,13 @@
 import { ROUTES } from "./core/constants.js?v=auth-message-fix-20260705";
-import { renderAppShell } from "./templates/app-shell.js?v=announcement-db-20260805";
+import { renderAppShell } from "./templates/app-shell.js?v=mascot-chat-20260815";
 import { collectDom, dom } from "./core/dom.js?v=recent-plays-20260804";
 import { normalizePlaylist, normalizeResolvedEpisode, normalizeSourceDetail } from "./core/normalizers.js?v=auth-message-fix-20260705";
 import { mergeRecentPlay, normalizeRecentPlays } from "./core/recent-plays.js?v=recent-plays-20260804";
 import { createSerialTaskQueue } from "./core/serial-task-queue.js?v=recent-plays-20260804";
-import { state } from "./core/state.js?v=recent-plays-20260804";
-import { buildImportPath, createApiClient } from "./services/api-client.js?v=drama-name-param-20260807";
-import { mountMascotInteractions } from "./features/mascot-interactions.js?v=mascot-interactions-20260728";
+import { state } from "./core/state.js?v=mascot-chat-20260815";
+import { buildImportPath, createApiClient } from "./services/api-client.js?v=mascot-chat-20260815";
+import { mountMascotChat } from "./features/mascot-chat.js?v=mascot-chat-20260815";
+import { mountMascotInteractions } from "./features/mascot-interactions.js?v=mascot-chat-20260815";
 import { mountSceneEffects } from "./features/scene-effects.js?v=immersive-stage-20260728";
 import { mountUpdateAnnouncement } from "./features/update-announcement.js?v=announcement-db-20260805";
 import {
@@ -65,6 +66,7 @@ let recentClearGeneration = 0;
 let recentClearPending = false;
 let recentRemovalSerial = 0;
 let updateAnnouncement = null;
+let mascotChat = null;
 const pendingRecentRemovalUrls = new Map();
 const enqueueRecentMutation = createSerialTaskQueue();
 
@@ -467,6 +469,7 @@ async function login() {
     if (authSessionSerial !== sessionSerial || state.token !== token) {
       return;
     }
+    state.aiChatEnabled = Boolean(data.aiChatEnabled);
     saveToken(token);
     openSearchPage();
     updateAnnouncement?.showAfterAuth(data.announcement);
@@ -483,6 +486,7 @@ async function login() {
 }
 
 function logout() {
+  mascotChat?.reset();
   updateAnnouncement?.reset();
   authSessionSerial += 1;
   recentClearGeneration += 1;
@@ -497,6 +501,7 @@ function logout() {
   state.sourceDetail = null;
   state.currentSourceId = "";
   state.recentPlays = [];
+  state.aiChatEnabled = false;
   state.resolveSerial += 1;
   recentLoadSerial += 1;
   clearToken();
@@ -709,6 +714,7 @@ async function boot() {
       return;
     }
     state.sourceDetail = restoreSourceDetail(state.dramaName);
+    state.aiChatEnabled = Boolean(data.aiChatEnabled);
     const savedPlaylist = restorePlaylist();
 
     if (savedPlaylist && savedPlaylist.episodes.length > 0) {
@@ -731,8 +737,19 @@ export function mountApp() {
   renderAppShell();
   updateAnnouncement = mountUpdateAnnouncement(document);
   collectDom(document);
+  mascotChat = mountMascotChat({
+    root: document,
+    apiRequest,
+    canOpen: () => Boolean(state.token),
+  });
   mountMascotInteractions(document);
   mountSceneEffects(document);
+  document.addEventListener("mascot:chat-request", (event) => {
+    if (!state.token || !state.aiChatEnabled) {
+      return;
+    }
+    mascotChat.open(event.detail?.mascot);
+  });
   dom.playerSourceList.addEventListener("wheel", lockSourceListToHorizontalScroll, { passive: false });
   dom.loginButton.addEventListener("click", login);
   dom.logoutButton.addEventListener("click", logout);

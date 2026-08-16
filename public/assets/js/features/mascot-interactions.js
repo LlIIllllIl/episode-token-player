@@ -37,6 +37,12 @@ function showMascotReaction(button) {
 
 export function mountMascotInteractions(root = document) {
   root.querySelectorAll("[data-mascot]").forEach((button) => {
-    button.addEventListener("click", () => showMascotReaction(button));
+    button.addEventListener("click", () => {
+      showMascotReaction(button);
+      button.dispatchEvent(new CustomEvent("mascot:chat-request", {
+        bubbles: true,
+        detail: { mascot: button.dataset.mascot },
+      }));
+    });
   });
 }

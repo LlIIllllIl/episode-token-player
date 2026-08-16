@@ -121,6 +121,79 @@ test("访问日志文件和数据库写入可以统一或单独关闭", () => {
   assert.equal(fileOnly.accessLogDbEnabled, false);
 });
 
+test("OpenAI 兼容 AI 配置必须成套提供", () => {
+  const disabled = loadConfig({ PLAYER_TOKEN: "test-token" });
+  const partial = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    AI_BASE_URL: "https://ai.example/v1/",
+  });
+  const enabled = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    AI_BASE_URL: "https://ai.example/v1/",
+    AI_API_KEY: "secret",
+    AI_MODEL: "model-name",
+    AI_REQUEST_TIMEOUT_MS: "45000",
+    AI_RATE_LIMIT_MAX: "12",
+    AI_RATE_LIMIT_WINDOW_MS: "30000",
+  });
+
+  assert.equal(disabled.aiBaseUrl, "");
+  assert.doesNotThrow(() => assertConfig(disabled));
+  assert.throws(() => assertConfig(partial), /必须同时设置/);
+  assert.equal(enabled.aiBaseUrl, "https://ai.example/v1");
+  assert.equal(
+    loadConfig({
+      PLAYER_TOKEN: "test-token",
+      AI_BASE_URL: "https://ai.example/v1/?tenant=foo",
+      AI_API_KEY: "secret",
+      AI_MODEL: "model-name",
+    }).aiBaseUrl,
+    "https://ai.example/v1?tenant=foo",
+  );
+  assert.equal(enabled.aiApiKey, "secret");
+  assert.equal(enabled.aiModel, "model-name");
+  assert.equal(enabled.aiRequestTimeoutMs, 45000);
+  assert.equal(enabled.aiRateLimitMax, 12);
+  assert.equal(enabled.aiRateLimitWindowMs, 30000);
+  assert.doesNotThrow(() => assertConfig(enabled));
+  assert.throws(() => assertConfig({ ...enabled, aiBaseUrl: "file:///tmp/model" }), /AI_BASE_URL/);
+  assert.throws(() => assertConfig({ ...enabled, aiBaseUrl: "http://[::1" }), /AI_BASE_URL/);
+  assert.throws(() => assertConfig({ ...enabled, aiBaseUrl: "https://ai.example/v1#fragment" }), /AI_BASE_URL/);
+});
+
+test("AI_TOOLS 默认两个内置工具并拒绝未知名称", () => {
+  const defaults = loadConfig({ PLAYER_TOKEN: "test-token" });
+  assert.deepEqual(defaults.aiTools, ["web_search", "image_generation"]);
+  assert.doesNotThrow(() => assertConfig(defaults));
+
+  const custom = loadConfig({ PLAYER_TOKEN: "test-token", AI_TOOLS: "web_search" });
+  assert.deepEqual(custom.aiTools, ["web_search"]);
+  assert.doesNotThrow(() => assertConfig(custom));
+
+  const invalid = loadConfig({ PLAYER_TOKEN: "test-token", AI_TOOLS: "web_search,file_reader" });
+  assert.throws(() => assertConfig(invalid), /AI_TOOLS/);
+
+  const cleared = loadConfig({ PLAYER_TOKEN: "test-token", AI_TOOLS: "" });
+  assert.deepEqual(cleared.aiTools, []);
+  assert.doesNotThrow(() => assertConfig(cleared));
+});
+
+test("AI_REASONING_EFFORT 默认 xhigh 并校验官方枚举", () => {
+  const defaults = loadConfig({ PLAYER_TOKEN: "test-token" });
+  assert.equal(defaults.aiReasoningEffort, "xhigh");
+
+  const low = loadConfig({ PLAYER_TOKEN: "test-token", AI_REASONING_EFFORT: "low" });
+  assert.equal(low.aiReasoningEffort, "low");
+  assert.doesNotThrow(() => assertConfig(low));
+
+  const unset = loadConfig({ PLAYER_TOKEN: "test-token", AI_REASONING_EFFORT: "" });
+  assert.equal(unset.aiReasoningEffort, "");
+  assert.doesNotThrow(() => assertConfig(unset));
+
+  const invalid = loadConfig({ PLAYER_TOKEN: "test-token", AI_REASONING_EFFORT: "turbo" });
+  assert.throws(() => assertConfig(invalid), /AI_REASONING_EFFORT/);
+});
+
 test("访问日志可信代理支持精确 IP 列表并拒绝非法值", () => {
   const config = loadConfig({
     PLAYER_TOKEN: "test-token",

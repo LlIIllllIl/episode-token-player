@@ -8,6 +8,7 @@ const { createAccessLogStore } = require("./services/access-log-store");
 const { createAnnouncementStore } = require("./services/announcement-store");
 const { createMysqlPool } = require("./services/mysql-pool");
 const { createRecentPlayStore } = require("./services/recent-play-store");
+const { createAiChatService } = require("./services/ai-chat-service");
 const { createTskscnService } = require("./services/tskscn-service");
 const { createUpstreamFetcher } = require("./services/upstream-fetcher");
 const { getLanUrls } = require("./utils/lan");
@@ -24,12 +25,13 @@ function createApp(config, dependencies = {}) {
     pool: mysqlPool,
     searchOrigin: config.searchOrigin,
   });
+  const aiChatService = dependencies.aiChatService || createAiChatService(config);
   const announcementStore = dependencies.announcementStore || createAnnouncementStore({ pool: mysqlPool });
   const accessLogStore = hasAccessLogStore
     ? dependencies.accessLogStore
     : (needsDefaultAccessLogStore ? createAccessLogStore({ pool: mysqlPool }) : null);
   const logAccess = createAccessLogger(config, { accessLogStore });
-  const handleApi = createApiHandler({ config, recentPlayStore, announcementStore, tskscnService });
+  const handleApi = createApiHandler({ config, recentPlayStore, announcementStore, aiChatService, tskscnService });
   const sendStatic = createStaticHandler(config);
 
   const server = http.createServer((req, res) => {

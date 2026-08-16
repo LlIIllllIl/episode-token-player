@@ -2,6 +2,7 @@
 
 const { readJsonBody } = require("./json-body");
 const { sendJson } = require("./response");
+const { getClientIp } = require("./access-logger");
 const { getBearerToken, safeCompare } = require("../utils/auth");
 
 function sendMethodNotAllowed(res, methods) {
@@ -20,6 +21,127 @@ function sendRecentPlayError(res, error) {
   });
 }
 
+function waitForDrain(res, signal) {
+  if (res.destroyed || res.writableEnded || signal?.aborted) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const cleanup = () => {
+      res.removeListener("drain", handleDrain);
+      res.removeListener("close", handleClose);
+      res.removeListener("error", handleClose);
+      signal?.removeEventListener("abort", handleClose);
+    };
+    const settle = (value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const handleDrain = () => settle(true);
+    const handleClose = () => settle(false);
+
+    res.once("drain", handleDrain);
+    res.once("close", handleClose);
+    res.once("error", handleClose);
+    signal?.addEventListener("abort", handleClose, { once: true });
+
+    if (res.destroyed || res.writableEnded || signal?.aborted) {
+      handleClose();
+    }
+  });
+}
+
+async function sendSse(res, event, payload, signal) {
+  if (res.destroyed || res.writableEnded || signal?.aborted) {
+    return false;
+  }
+
+  try {
+    const writable = res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    return writable ? true : waitForDrain(res, signal);
+  } catch {
+    return false;
+  }
+}
+
+function sendChatError(res, error) {
+  const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 502;
+  if (statusCode >= 500) {
+    const upstreamDetails = error?.upstreamStatus ? `（上游 HTTP ${error.upstreamStatus}）` : "";
+    console.error(`AI 对话失败：${error?.message || "unknown error"}${upstreamDetails}`);
+  }
+  if (error?.retryAfterSeconds) {
+    res.setHeader("retry-after", String(error.retryAfterSeconds));
+  }
+  sendJson(res, statusCode, { ok: false, message: error?.message || "AI 对话暂时不可用" });
+}
+
+async function handleChatRequest(req, res, { config, aiChatService }) {
+  if (!aiChatService || typeof aiChatService.openStream !== "function") {
+    sendJson(res, 503, { ok: false, message: "AI 对话暂未配置" });
+    return;
+  }
+
+  let streamStarted = false;
+  try {
+    const input = await readJsonBody(req, { maxBytes: 64 * 1024 });
+    const controller = new AbortController();
+    req.once("aborted", () => controller.abort());
+    res.once("close", () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    });
+
+    const stream = await aiChatService.openStream(input, {
+      clientKey: getClientIp(req, config.accessLogTrustedProxies),
+      signal: controller.signal,
+    });
+
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+      "x-content-type-options": "nosniff",
+    });
+    streamStarted = true;
+
+    for await (const event of stream) {
+      const payload = event?.type === "activity"
+        ? { action: event.action, query: event.query || "" }
+        : event?.type === "image"
+          ? { result: event.result }
+          : { content: event?.content ?? "" };
+      if (!await sendSse(res, event?.type === "delta" ? "delta" : event?.type || "delta", payload, controller.signal)) {
+        controller.abort();
+        return;
+      }
+    }
+    if (await sendSse(res, "done", {}, controller.signal)) {
+      res.end();
+    }
+  } catch (error) {
+    if (error?.name === "AbortError" || res.destroyed) {
+      return;
+    }
+    if (!streamStarted) {
+      sendChatError(res, error);
+      return;
+    }
+
+    console.error(`AI 对话流中断：${error?.message || "unknown error"}`);
+    if (await sendSse(res, "error", { message: error?.message || "AI 回应中断，请重试" })) {
+      res.end();
+    }
+  }
+}
+
 // 优先读取校验层标注的 statusCode；正则只兜底识别旧格式错误（如“分页链接与搜索关键词不匹配”）。
 function errorStatus(error, fallbackMessage) {
   if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode <= 499) {
@@ -29,7 +151,11 @@ function errorStatus(error, fallbackMessage) {
   return /URL|只允许|分页链接/.test(error?.message || "") ? 400 : 502;
 }
 
-function createApiHandler({ config, recentPlayStore, announcementStore, tskscnService }) {
+function createApiHandler({ config, recentPlayStore, announcementStore, aiChatService, tskscnService }) {
+  const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
+    ? Boolean(aiChatService.isConfigured())
+    : Boolean(aiChatService);
+
   return async function handleApi(req, res) {
     const parsed = new URL(req.url, "http://127.0.0.1");
     const readMethod = req.method === "GET" || req.method === "HEAD";
@@ -47,6 +173,15 @@ function createApiHandler({ config, recentPlayStore, announcementStore, tskscnSe
 
     if (!safeCompare(token, config.playerToken)) {
       sendJson(res, 401, { ok: false, message: "暗号错误, 拒绝接收！" });
+      return;
+    }
+
+    if (parsed.pathname === "/api/chat") {
+      if (req.method !== "POST") {
+        sendMethodNotAllowed(res, ["POST"]);
+        return;
+      }
+      await handleChatRequest(req, res, { config, aiChatService });
       return;
     }
 
@@ -106,7 +241,7 @@ function createApiHandler({ config, recentPlayStore, announcementStore, tskscnSe
       } catch (error) {
         console.error(`更新公告数据库查询失败：${error.message}`);
       }
-      sendJson(res, 200, { ok: true, announcement });
+      sendJson(res, 200, { ok: true, announcement, aiChatEnabled });
       return;
     }
 

@@ -6,7 +6,7 @@ export function createHeroTemplate() {
           <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
         </div>
         <figure class="hero-mascot hero-mascot-sulong">
-          <button class="mascot-trigger" type="button" data-mascot="sulong" aria-label="和素龙互动">
+          <button class="mascot-trigger" type="button" data-mascot="sulong" aria-label="打开素龙 AI 对话">
             <img src="/assets/img/decor/sulong-mascot-v3.webp" alt="粉色小恐龙素龙" />
             <span class="mascot-speech" aria-live="polite"></span>
             <span class="mascot-burst" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -18,7 +18,7 @@ export function createHeroTemplate() {
           <p id="heroHint" class="hint hidden"></p>
         </div>
         <figure class="hero-mascot hero-mascot-pangbao">
-          <button class="mascot-trigger" type="button" data-mascot="pangbao" aria-label="和胖宝互动">
+          <button class="mascot-trigger" type="button" data-mascot="pangbao" aria-label="打开胖宝 AI 对话">
             <img src="/assets/img/decor/pangbao-mascot-v4.webp" alt="坐着的紫色小熊胖宝" />
             <span class="mascot-speech" aria-live="polite"></span>
             <span class="mascot-burst" aria-hidden="true"><i></i><i></i><i></i></span>

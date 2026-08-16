@@ -20,6 +20,10 @@ export function createApiClient(getToken) {
       signal: options.signal,
     });
 
+    if (options.rawResponse) {
+      return response;
+    }
+
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok || data.ok === false) {

@@ -11,4 +11,5 @@ export const state = {
   currentSourceId: "",
   recentPlays: [],
   resolveSerial: 0,
+  aiChatEnabled: false,
 };

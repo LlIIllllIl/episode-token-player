@@ -1,6 +1,7 @@
 import { createAuthTemplate } from "./auth-template.js?v=auth-message-fix-20260705";
-import { createHeroTemplate } from "./hero-template.js?v=immersive-stage-20260728";
-import { createPlayerTemplate } from "./player-template.js?v=immersive-stage-20260728";
+import { createHeroTemplate } from "./hero-template.js?v=mascot-chat-20260815";
+import { createMascotChatTemplate } from "./mascot-chat-template.js?v=mascot-chat-20260815";
+import { createPlayerTemplate } from "./player-template.js?v=mascot-chat-20260815";
 import { createSearchTemplate } from "./search-template.js?v=recent-plays-20260804";
 import { createUpdateAnnouncementTemplate } from "./update-announcement-template.js?v=announcement-db-20260805";
 
@@ -33,5 +34,6 @@ export function renderAppShell(root = document.querySelector("#app")) {
       ${createPlayerTemplate()}
     </main>
     ${createUpdateAnnouncementTemplate()}
+    ${createMascotChatTemplate()}
   `;
 }

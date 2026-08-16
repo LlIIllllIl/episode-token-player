@@ -85,7 +85,7 @@ test("鉴权成功后返回数据库中的当前公告", async () => {
     const response = await fetch(`${origin}/api/verify`, { headers: authHeaders() });
     const data = await response.json();
     assert.equal(response.status, 200);
-    assert.deepEqual(data, { ok: true, announcement: ANNOUNCEMENT });
+    assert.deepEqual(data, { ok: true, announcement: ANNOUNCEMENT, aiChatEnabled: false });
   });
 });
 
@@ -100,8 +100,11 @@ test("公告查询失败不会阻断鉴权", async (t) => {
 
   await withApiServer(store, async (origin) => {
     const response = await fetch(`${origin}/api/verify`, { headers: authHeaders() });
+    const data = await response.json();
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true, announcement: null });
+    assert.equal(data.ok, true);
+    assert.equal(data.announcement, null);
+    assert.equal(data.aiChatEnabled, false);
   }, announcementStore);
 });
 

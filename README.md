@@ -32,29 +32,66 @@ MySQL 在其他服务器时，把授权主机和 `MYSQL_HOST` 改成实际内网
 
 ## 更新公告
 
-公告内容以 MySQL 为唯一运行时数据源。用户鉴权成功后，`/api/verify` 会返回当前
-活动公告；浏览器 Cookie 只记录本设备已读的公告编号，不保存公告正文。
+公告内容以 MySQL `update_announcements` 表为唯一数据源，直接用 SQL 维护：
+`is_active=1` 的最新一条会在用户鉴权成功后由 `/api/verify` 返回；浏览器 Cookie
+只记录本设备已读的公告编号，不保存公告正文。应用不会在启动时覆盖已发布内容。
 
-发布公告时准备一个 JSON 文件，并确保每次公告使用新的 `id`：
+## 角色 AI 对话
 
-```json
-{
-  "id": "release-20260805",
-  "label": "更新公告 · 2026.08",
-  "title": "功能更新",
-  "summary": "本次更新内容。",
-  "items": ["第一项", "第二项"],
-  "publishedAt": 1785859200000
-}
+鉴权后点击搜索页顶部的素龙或胖宝，可以打开对应角色的 AI 对话框：
+
+- 素龙使用受汪苏泷公开舞台形象启发的角色设定；
+- 胖宝使用受林俊杰公开舞台形象启发的角色设定；
+- 两者都是 AI 角色扮演，不是艺人本人，也不代表本人或其团队；
+- 两个角色的对话分别保存在页面内存中：关闭再打开对话框、切换角色都会保留（含生成的图片），刷新页面或关闭标签页即清空；
+- 浏览器只请求本服务的 `/api/chat`，不会接触 AI API Key。
+
+后端调用 OpenAI **Responses API**：
+
+```text
+POST {AI_BASE_URL}/responses
+Authorization: Bearer <AI_API_KEY>
 ```
 
-加载部署环境变量后执行：
+`AI_BASE_URL` 可以配置到版本前缀（例如 `https://api.example.com/v1`），也可以直接配置完整的
+`.../responses` 地址。模型由 `AI_MODEL` 指定。环境变量示例：
 
-```bash
-node --env-file=.runtime.env scripts/publish-announcement.js deploy/announcements/recent-plays-20260805.json
+```dotenv
+AI_BASE_URL=https://api.example.com/v1
+AI_API_KEY=换成服务端密钥
+AI_MODEL=换成兼容服务提供的模型名
+AI_TIME_ZONE=Asia/Shanghai
+AI_TOOLS=web_search,image_generation
+AI_REASONING_EFFORT=xhigh
+AI_REQUEST_TIMEOUT_MS=60000
+AI_RATE_LIMIT_MAX=20
+AI_RATE_LIMIT_WINDOW_MS=60000
 ```
 
-发布操作使用事务停用旧公告并激活新公告。应用不会在启动时覆盖已发布内容。
+每次请求都会把 `AI_TIME_ZONE`（默认 `Asia/Shanghai`）下的当前时间写进 `instructions`，模型因此能
+正确回答"今天几号"。
+
+`AI_TOOLS` 控制内置工具，全部由**上游服务端执行**，本服务不抓网页、不跑代码，也不需要额外的
+服务密钥：
+
+- `web_search` — 联网检索，回答训练截止日期之后的事实
+- `image_generation` — 让角色画图，生成的图片直接显示在对话里
+
+默认两个全开（`tool_choice: auto`，模型按需自行决定是否调用）；留空（`AI_TOOLS=`）关闭全部。
+代价是单次调用的 token 消耗和首字延迟明显增加，且能否生效取决于 `AI_BASE_URL` 背后的账号类型。
+
+`AI_REASONING_EFFORT` 控制思考深度，取值 `none|minimal|low|medium|high|xhigh|max`，默认
+`xhigh`（思考更深但更慢更贵）；留空则不下发 `reasoning` 字段，交给上游用模型默认值。
+
+**注意**：Responses 是 OpenAI 系专有协议。`AI_BASE_URL` 必须指向支持 `/v1/responses` 的端点
+（各类中转站通常支持）；DeepSeek、智谱、通义等厂商的官方 API 只提供 Chat Completions，不能直接
+指向它们。
+
+`AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 三项全部不填时，播放器可正常启动，`/api/verify` 会返回
+`aiChatEnabled: false`，点击头像只保留原有互动气泡，不会弹出对话框；只填写一部分会阻止服务
+启动，以免部署后静默失败。默认按客户端 IP 每分钟最多发起 20 次 AI 请求，可通过后两项限流
+变量调整。上游返回的错误正文不会写入日志，只记录 HTTP 状态码。真实密钥只放在权限为 `600`
+的 `.runtime.env` 中，不要写入前端文件或提交到 Git。
 
 ## 本地启动
 
@@ -149,6 +186,7 @@ LIMIT 100;
 ```text
 GET /api/verify
 GET /api/health
+POST /api/chat
 GET /api/search?wd=剧名
 GET /api/search?wd=剧名&page=2&pageUrl=上一次响应中的分页链接
 GET /api/detail?detailUrl=详情页URL
