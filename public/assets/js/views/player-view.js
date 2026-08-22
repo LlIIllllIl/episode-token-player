@@ -1,6 +1,15 @@
+import {
+  attachHlsPlayback,
+  destroyHlsPlayback,
+  getHlsMediaUrl,
+} from "../services/hls-playback.js?v=hls-buffer-120s-20260817";
+
 function resetPlaybackSurface(dom) {
+  destroyHlsPlayback(dom.player);
   dom.player.pause();
   dom.player.removeAttribute("src");
+  dom.player.preload = "metadata";
+  delete dom.player.dataset.playbackUrl;
   dom.player.load();
   dom.player.classList.remove("hidden");
   dom.webPlayer.classList.add("hidden");
@@ -20,13 +29,14 @@ export function renderEpisodes(dom, state, onPlayEpisode) {
 
     button.type = "button";
     button.className = "episode-button";
-    button.dataset.resolved = episode.url ? "true" : "false";
+    button.setAttribute("role", "option");
     number.textContent = String(episode.number || index + 1).padStart(
       Math.max(2, String(state.episodes.length).length),
       "0",
     );
     title.textContent = episode.title;
     button.append(number, title);
+    updateEpisodeButton(button, episode, index, episode.url ? "ready" : "idle");
     button.addEventListener("click", () => onPlayEpisode(index, true));
     dom.episodeList.appendChild(button);
   });
@@ -57,14 +67,48 @@ export function renderEpisodesLoading(dom, message = "正在加载选集…") {
 }
 
 export function refreshActiveEpisode(dom, state) {
-  document.querySelectorAll(".episode-button").forEach((button, index) => {
+  dom.episodeList.querySelectorAll(".episode-button").forEach((button, index) => {
     const isActive = index === state.currentIndex;
+    const episode = state.episodes[index];
+    if (episode && !isActive && button.dataset.state === "resolving") {
+      updateEpisodeButton(button, episode, index, episode.url ? "ready" : "idle");
+    }
     button.classList.toggle("is-active", isActive);
-    button.setAttribute("aria-current", isActive ? "true" : "false");
+    button.setAttribute("aria-selected", String(isActive));
+    if (isActive) {
+      button.setAttribute("aria-current", "true");
+    } else {
+      button.removeAttribute("aria-current");
+    }
   });
 
   dom.prevButton.disabled = state.currentIndex <= 0;
   dom.nextButton.disabled = state.currentIndex >= state.episodes.length - 1;
+}
+
+function updateEpisodeButton(button, episode, index, status) {
+  const episodeNumber = episode.number || index + 1;
+  const statusLabel = status === "resolving" ? "，正在解析" : status === "error" ? "，解析失败" : "";
+  button.dataset.resolved = episode.url ? "true" : "false";
+  button.dataset.state = status;
+  button.classList.toggle("is-resolving", status === "resolving");
+  button.classList.toggle("error", status === "error");
+  button.setAttribute("aria-label", `第 ${episodeNumber} 集 ${episode.title}${statusLabel}`);
+  button.title = `第 ${episodeNumber} 集：${episode.title}`;
+}
+
+function updateEpisodeState(dom, state, index, status) {
+  const episode = state.episodes[index];
+  const button = dom.episodeList.querySelectorAll(".episode-button")[index];
+
+  if (episode && button) {
+    updateEpisodeButton(button, episode, index, status);
+  }
+}
+
+function setPlayerStatus(dom, text, status = "idle") {
+  dom.playerStatus.textContent = text;
+  dom.playerStatus.dataset.state = status;
 }
 
 function isDirectVideoUrl(rawUrl) {
@@ -77,18 +121,35 @@ function isDirectVideoUrl(rawUrl) {
 }
 
 function useNativeVideo(dom, url) {
-  dom.webPlayer.classList.add("hidden");
-  dom.webPlayer.src = "about:blank";
+  // 每次切集都先卸载旧媒体，避免旧解码器或 iframe 继续保留缓冲。
+  resetPlaybackSurface(dom);
 
   dom.player.classList.remove("hidden");
+  dom.player.dataset.playbackUrl = url;
   dom.player.src = url;
   dom.player.load();
 }
 
+function useHlsVideo(dom, url, episodeTitle, shouldAutoplay) {
+  resetPlaybackSurface(dom);
+  dom.player.classList.remove("hidden");
+  dom.player.dataset.playbackUrl = url;
+
+  attachHlsPlayback(dom.player, url, {
+    autoplay: shouldAutoplay,
+    onError(error) {
+      if (dom.player.dataset.playbackUrl !== url) {
+        return;
+      }
+      dom.nowTitle.textContent = `${episodeTitle} · ${error.message || "播放失败"}`;
+      dom.playerStatus.textContent = error.message || "播放失败";
+      dom.playerStatus.dataset.state = "error";
+    },
+  });
+}
+
 function useWebPlayer(dom, url) {
-  dom.player.pause();
-  dom.player.removeAttribute("src");
-  dom.player.load();
+  resetPlaybackSurface(dom);
   dom.player.classList.add("hidden");
 
   dom.webPlayer.classList.remove("hidden");
@@ -104,6 +165,8 @@ export function setPlaybackResolving(dom, state, index) {
 
   resetPlaybackSurface(dom);
   dom.nowTitle.textContent = `${episode.title} · 正在解析`;
+  setPlayerStatus(dom, "正在解析播放地址…", "resolving");
+  updateEpisodeState(dom, state, index, "resolving");
   refreshActiveEpisode(dom, state);
 }
 
@@ -116,6 +179,8 @@ export function setPlaybackError(dom, state, index, message) {
 
   resetPlaybackSurface(dom);
   dom.nowTitle.textContent = `${episode.title} · ${message || "解析失败"}`;
+  setPlayerStatus(dom, message || "解析失败", "error");
+  updateEpisodeState(dom, state, index, "error");
   refreshActiveEpisode(dom, state);
 }
 
@@ -130,16 +195,21 @@ export function playEpisode(dom, state, saveCurrentEpisode, index, shouldAutopla
   saveCurrentEpisode(index);
 
   dom.nowTitle.textContent = episode.title;
+  setPlayerStatus(dom, "已就绪", "ready");
+  updateEpisodeState(dom, state, index, "ready");
+  const hlsMediaUrl = getHlsMediaUrl(episode);
   const shouldUseNativeVideo = isDirectVideoUrl(episode.url);
 
-  if (shouldUseNativeVideo) {
+  if (hlsMediaUrl) {
+    useHlsVideo(dom, hlsMediaUrl, episode.title, shouldAutoplay);
+  } else if (shouldUseNativeVideo) {
     useNativeVideo(dom, episode.url);
   } else {
     // 第三方解析页或 share 地址本质是网页播放器，不能直接塞给 <video>。
     useWebPlayer(dom, episode.url);
   }
 
-  if (shouldAutoplay && shouldUseNativeVideo) {
+  if (shouldAutoplay && shouldUseNativeVideo && !hlsMediaUrl) {
     dom.player.play().catch(() => {
       // 浏览器可能阻止自动播放，这是正常行为。
     });
@@ -163,9 +233,11 @@ export function renderPlayerSources(dom, state, onSwitchSource, setPlayerSourceS
 
     button.type = "button";
     button.className = "source-switch";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(isActive));
     button.classList.toggle("is-active", isActive);
     button.textContent = `${source.sourceName || `播放${source.sourceId}`} · ${source.count} 集`;
-    button.disabled = isActive;
+    button.title = isActive ? "当前播放源" : `切换到${source.sourceName || `播放${source.sourceId}`}`;
     button.addEventListener("click", () => onSwitchSource(source.sourceId, button));
     dom.playerSourceList.appendChild(button);
   });

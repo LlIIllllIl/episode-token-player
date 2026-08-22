@@ -25,6 +25,7 @@
 
   .quick-controls button {
     flex: none;
+    min-width: 126px;
   }
 }
 
@@ -178,7 +179,7 @@
   }
 
   .episode-list {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 9px;
   }
 }

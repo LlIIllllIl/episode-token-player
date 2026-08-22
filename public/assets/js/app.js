@@ -27,7 +27,7 @@ import {
   showLogin,
   showPlayerPage,
   showSearchPage,
-} from "./views/ui-view.js?v=auth-message-fix-20260705";
+} from "./views/ui-view.js?v=hls-buffer-120s-20260817";
 import {
   animateRecentRemoval,
   renderRecentError,
@@ -53,10 +53,11 @@ import {
   setPlaybackError,
   setPlaybackResolving,
   setSourceButtonsBusy,
-} from "./views/player-view.js?v=auth-message-fix-20260705";
+} from "./views/player-view.js?v=hls-buffer-120s-20260817";
 
 const apiRequest = createApiClient(() => state.token);
 const pendingEpisodeResolves = new Map();
+let activeEpisodeResolveController = null;
 let searchController = null;
 let activeSearchKey = "";
 let selectionController = null;
@@ -70,16 +71,21 @@ let mascotChat = null;
 const pendingRecentRemovalUrls = new Map();
 const enqueueRecentMutation = createSerialTaskQueue();
 
-function requestEpisodeResolve(playUrl) {
-  if (pendingEpisodeResolves.has(playUrl)) {
-    return pendingEpisodeResolves.get(playUrl);
+function requestEpisodeResolve(playUrl, signal) {
+  const pending = pendingEpisodeResolves.get(playUrl);
+  if (pending && !pending.signal?.aborted) {
+    return pending.promise;
   }
+  pendingEpisodeResolves.delete(playUrl);
 
-  const request = apiRequest(`/api/resolve?playUrl=${encodeURIComponent(playUrl)}`).finally(() => {
-    pendingEpisodeResolves.delete(playUrl);
+  const entry = { promise: null, signal };
+  entry.promise = apiRequest(`/api/resolve?playUrl=${encodeURIComponent(playUrl)}`, { signal }).finally(() => {
+    if (pendingEpisodeResolves.get(playUrl) === entry) {
+      pendingEpisodeResolves.delete(playUrl);
+    }
   });
-  pendingEpisodeResolves.set(playUrl, request);
-  return request;
+  pendingEpisodeResolves.set(playUrl, entry);
+  return entry.promise;
 }
 
 function setSearch(text, type) {
@@ -293,6 +299,11 @@ async function clearRecentPlays() {
 }
 
 function openSearchPage(options = {}) {
+  if (options.stop !== false) {
+    state.resolveSerial += 1;
+    activeEpisodeResolveController?.abort();
+    activeEpisodeResolveController = null;
+  }
   showSearchPage(dom, options);
   void loadRecentPlays({ loading: state.recentPlays.length === 0 });
 }
@@ -334,6 +345,16 @@ function lockSourceListToHorizontalScroll(event) {
   dom.playerSourceList.scrollLeft = Math.max(0, Math.min(nextScrollLeft, maxScrollLeft));
 }
 
+function scrollSourceListByKeyboard(event) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+    return;
+  }
+
+  event.preventDefault();
+  const delta = event.key === "ArrowLeft" ? -180 : 180;
+  dom.playerSourceList.scrollBy({ left: delta, behavior: "smooth" });
+}
+
 function hydratePlaylist(data, options = {}) {
   const playlist = normalizePlaylist(data);
 
@@ -361,7 +382,7 @@ function hydratePlaylist(data, options = {}) {
   }
 }
 
-async function resolveEpisodeIfNeeded(index, requestSerial) {
+async function resolveEpisodeIfNeeded(index, requestSerial, signal) {
   const episode = state.episodes[index];
 
   if (!episode) {
@@ -376,7 +397,7 @@ async function resolveEpisodeIfNeeded(index, requestSerial) {
     throw new Error("本集缺少播放页地址");
   }
 
-  const data = await requestEpisodeResolve(episode.playUrl);
+  const data = await requestEpisodeResolve(episode.playUrl, signal);
 
   if (requestSerial !== state.resolveSerial || state.episodes[index] !== episode) {
     return null;
@@ -398,6 +419,9 @@ async function playEpisode(index, shouldAutoplay) {
 
   const requestSerial = state.resolveSerial + 1;
   state.resolveSerial = requestSerial;
+  activeEpisodeResolveController?.abort();
+  const resolveController = new AbortController();
+  activeEpisodeResolveController = resolveController;
   markCurrentEpisode(index);
 
   if (!episode.url) {
@@ -406,7 +430,7 @@ async function playEpisode(index, shouldAutoplay) {
   }
 
   try {
-    const resolvedEpisode = await resolveEpisodeIfNeeded(index, requestSerial);
+    const resolvedEpisode = await resolveEpisodeIfNeeded(index, requestSerial, resolveController.signal);
 
     if (!resolvedEpisode || requestSerial !== state.resolveSerial) {
       return;
@@ -423,6 +447,10 @@ async function playEpisode(index, shouldAutoplay) {
     const message = error.message || "解析失败";
     setPlaybackError(dom, state, index, message);
     setSourceStatus(message, "warn");
+  } finally {
+    if (activeEpisodeResolveController === resolveController) {
+      activeEpisodeResolveController = null;
+    }
   }
 }
 
@@ -436,6 +464,51 @@ function playNext() {
   if (state.currentIndex < state.episodes.length - 1) {
     playEpisode(state.currentIndex + 1, true);
   }
+}
+
+function isEditableTarget(target) {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+
+  return Boolean(target.closest("input, textarea, select, [contenteditable=\"true\"], dialog[open]"));
+}
+
+function handlePlayerKeydown(event) {
+  const targetNode = event.target instanceof Node ? event.target : null;
+
+  if (
+    dom.playerPanel.classList.contains("hidden") ||
+    event.defaultPrevented ||
+    event.repeat ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    isEditableTarget(event.target) ||
+    event.target === dom.player ||
+    event.target === dom.webPlayer ||
+    (targetNode && dom.playerSourceList.contains(targetNode))
+  ) {
+    return;
+  }
+
+  const actions = {
+    ArrowLeft: playPrev,
+    "[": playPrev,
+    ArrowRight: playNext,
+    "]": playNext,
+    Home: () => playEpisode(0, true),
+    End: () => playEpisode(Math.max(state.episodes.length - 1, 0), true),
+  };
+  const action = actions[event.key];
+
+  if (!action || state.episodes.length === 0) {
+    return;
+  }
+
+  event.preventDefault();
+  action();
 }
 
 function openPlayer(options = {}) {
@@ -494,6 +567,8 @@ function logout() {
   pendingRecentRemovalUrls.clear();
   searchController?.abort();
   selectionController?.abort();
+  activeEpisodeResolveController?.abort();
+  activeEpisodeResolveController = null;
   searchController = null;
   selectionController = null;
   state.token = "";
@@ -609,8 +684,14 @@ async function switchSource(sourceId, activeButton) {
     return;
   }
 
+  if (String(sourceId) === String(state.currentSourceId)) {
+    return;
+  }
+
   const currentEpisode = state.currentIndex;
   state.resolveSerial += 1;
+  activeEpisodeResolveController?.abort();
+  activeEpisodeResolveController = null;
   setSourceButtonsBusy(activeButton);
   renderEpisodesLoading(dom, "正在加载新播放源选集…");
   setSourceStatus("正在切换播放源，会保留当前集数…");
@@ -760,11 +841,13 @@ export function mountApp() {
     void selectSearchResult({ detailUrl, title });
   });
   dom.playerSourceList.addEventListener("wheel", lockSourceListToHorizontalScroll, { passive: false });
+  dom.playerSourceList.addEventListener("keydown", scrollSourceListByKeyboard);
   dom.loginButton.addEventListener("click", login);
   dom.logoutButton.addEventListener("click", logout);
   dom.backSearchButton.addEventListener("click", () => openSearchPage());
   dom.prevButton.addEventListener("click", playPrev);
   dom.nextButton.addEventListener("click", playNext);
+  window.addEventListener("keydown", handlePlayerKeydown);
   dom.searchButton.addEventListener("click", () => searchDrama());
   dom.retryRecentButton.addEventListener("click", () => loadRecentPlays());
   dom.clearRecentButton.addEventListener("click", clearRecentPlays);

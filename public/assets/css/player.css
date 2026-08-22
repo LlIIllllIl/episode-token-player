@@ -115,6 +115,25 @@
   overflow-wrap: anywhere;
 }
 
+.player-status {
+  min-height: 1.25em;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.player-status[data-state="resolving"] {
+  color: var(--accent-purple);
+}
+
+.player-status[data-state="error"] {
+  color: var(--color-error);
+}
+
+.player-status[data-state="ready"] {
+  color: #4f8d3d;
+}
+
 .quick-controls {
   width: 100%;
   display: flex;
@@ -123,6 +142,14 @@
 
 .quick-controls button {
   flex: 1;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.control-icon {
+  font-size: 1.15em;
+  line-height: 1;
 }
 
 .playlist-card {
@@ -141,6 +168,7 @@
 
 .player-source-list {
   width: 100%;
+  min-height: 56px;
   overflow-x: auto;
   overflow-y: hidden;
   display: flex;
@@ -191,15 +219,29 @@
   opacity: 0.5;
 }
 
+.source-switch:focus-visible,
+.player-source-list:focus-visible {
+  outline: 3px solid var(--accent-secondary);
+  outline-offset: -3px;
+}
+
 .episode-body {
   padding: var(--spacing-md);
   background: var(--card-bg);
+  max-height: min(52vh, 560px);
+  overflow-y: auto;
 }
 
 .episode-head {
   margin-bottom: var(--spacing-sm);
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
+}
+
+.episode-nav-hint {
+  color: var(--text-muted);
+  font-size: 0.74rem;
 }
 
 .episode-list {
@@ -240,7 +282,7 @@
 
 .episode-button {
   min-width: 0;
-  min-height: 60px;
+  min-height: 72px;
   padding: 8px 4px;
   border: 2px solid var(--element-border);
   border-radius: var(--radius-sm);
@@ -268,7 +310,10 @@
   font-size: 0.7rem;
   line-height: 1.1;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .episode-button:hover,
@@ -314,4 +359,26 @@
 .episode-button.error small {
   color: var(--color-error);
   text-decoration: line-through;
+}
+
+.episode-button.is-resolving {
+  border-color: var(--accent-purple);
+  background: var(--sticky-purple);
+}
+
+.episode-button.is-resolving::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--element-border);
+  border-top-color: var(--accent-purple);
+  border-radius: 50%;
+  animation: episode-loading-spin 0.8s linear infinite;
+}
+
+.episode-button:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 3px solid var(--accent-secondary);
+  outline-offset: 2px;
 }

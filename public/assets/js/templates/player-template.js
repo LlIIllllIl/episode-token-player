@@ -1,6 +1,6 @@
 export function createPlayerTemplate() {
   return `
-    <section id="playerPanel" class="player-grid hidden">
+    <section id="playerPanel" class="player-grid hidden" aria-labelledby="playerDramaTitle">
       <header class="player-heading">
         <button class="player-heading-mascot mascot-trigger is-sulong" type="button" data-mascot="sulong" aria-label="打开素龙 AI 对话">
           <img src="/assets/img/decor/sulong-mascot-v3.webp" alt="" />
@@ -18,7 +18,7 @@ export function createPlayerTemplate() {
         </button>
       </header>
 
-      <article class="card player-card">
+      <article class="card player-card" aria-labelledby="nowTitle">
         <span class="player-tape" aria-hidden="true"></span>
         <div class="video-frame">
           <video id="player" controls preload="metadata" playsinline></video>
@@ -35,10 +35,24 @@ export function createPlayerTemplate() {
           <div>
             <p class="muted">正在播放 · 胖宝陪看中</p>
             <h2 id="nowTitle">未选择</h2>
+            <p id="playerStatus" class="player-status" role="status" aria-live="polite" aria-atomic="true">等待播放</p>
           </div>
           <div class="quick-controls" aria-label="快捷控制">
-            <button id="prevButton" class="ghost-button" type="button">向钱看</button>
-            <button id="nextButton" type="button">向厚看</button>
+            <button
+              id="prevButton"
+              class="ghost-button"
+              type="button"
+              aria-label="上一集"
+              aria-keyshortcuts="ArrowLeft ["
+              title="上一集（← 或 [）"
+            ><span class="control-icon" aria-hidden="true">←</span><span>向钱看</span></button>
+            <button
+              id="nextButton"
+              type="button"
+              aria-label="下一集"
+              aria-keyshortcuts="ArrowRight ]"
+              title="下一集（→ 或 ]）"
+            ><span class="control-icon" aria-hidden="true">→</span><span>向厚看</span></button>
           </div>
         </div>
       </article>
@@ -46,13 +60,14 @@ export function createPlayerTemplate() {
       <aside class="card playlist-card">
         <div class="source-header">
           <span id="playerSourceStatus" class="source-status muted hidden"></span>
-          <div id="playerSourceList" class="player-source-list"></div>
+          <div id="playerSourceList" class="player-source-list" role="tablist" aria-label="播放源" tabindex="0"></div>
         </div>
         <div class="episode-body">
           <div class="episode-head">
             <h3 id="episodeCount" class="muted">0 集</h3>
+            <span class="episode-nav-hint" aria-hidden="true">集数目录</span>
           </div>
-          <div id="episodeList" class="episode-list"></div>
+          <div id="episodeList" class="episode-list" role="listbox" aria-label="选集"></div>
         </div>
       </aside>
     </section>

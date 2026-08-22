@@ -1,4 +1,5 @@
 import { PAGE_COPY, ROUTES } from "../core/constants.js?v=auth-message-fix-20260705";
+import { destroyHlsPlayback } from "../services/hls-playback.js?v=hls-buffer-120s-20260817";
 
 const MESSAGE_TYPES = ["warn", "error", "ok", "success"];
 
@@ -39,8 +40,11 @@ export function setHero(dom, title, hint) {
 }
 
 export function stopPlayback(dom) {
+  destroyHlsPlayback(dom.player);
   dom.player.pause();
   dom.player.removeAttribute("src");
+  dom.player.preload = "metadata";
+  delete dom.player.dataset.playbackUrl;
   dom.player.load();
   dom.webPlayer.src = "about:blank";
 }

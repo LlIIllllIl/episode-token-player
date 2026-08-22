@@ -15,6 +15,7 @@ const SELECTORS = {
   player: "#player",
   webPlayer: "#webPlayer",
   nowTitle: "#nowTitle",
+  playerStatus: "#playerStatus",
   episodeList: "#episodeList",
   episodeCount: "#episodeCount",
   searchInput: "#searchInput",
