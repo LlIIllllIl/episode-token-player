@@ -94,6 +94,7 @@ export function mountSceneEffects(root = document) {
   let height = 0;
   let animationFrame = 0;
   let previousTime = 0;
+  let isChatOpen = Boolean(root.body?.classList.contains("mascot-chat-open"));
 
   function resizeCanvas() {
     width = window.innerWidth;
@@ -154,6 +155,11 @@ export function mountSceneEffects(root = document) {
   }
 
   function renderScene(time = 0) {
+    if (isChatOpen) {
+      animationFrame = 0;
+      return;
+    }
+
     const delta = previousTime ? time - previousTime : 16.67;
     previousTime = time;
     context.clearRect(0, 0, width, height);
@@ -164,7 +170,7 @@ export function mountSceneEffects(root = document) {
 
     particles.forEach((particle) => drawParticle(context, particle));
 
-    if (!reducedMotion.matches && !document.hidden) {
+    if (!reducedMotion.matches && !document.hidden && !isChatOpen) {
       animationFrame = window.requestAnimationFrame(renderScene);
     }
   }
@@ -197,8 +203,20 @@ export function mountSceneEffects(root = document) {
 
   function handleVisibilityChange() {
     window.cancelAnimationFrame(animationFrame);
+    animationFrame = 0;
 
-    if (!document.hidden && !reducedMotion.matches) {
+    if (!document.hidden && !reducedMotion.matches && !isChatOpen) {
+      previousTime = 0;
+      animationFrame = window.requestAnimationFrame(renderScene);
+    }
+  }
+
+  function handleChatVisibility(event) {
+    isChatOpen = Boolean(event.detail?.open);
+    window.cancelAnimationFrame(animationFrame);
+    animationFrame = 0;
+
+    if (!isChatOpen && !document.hidden && !reducedMotion.matches) {
       previousTime = 0;
       animationFrame = window.requestAnimationFrame(renderScene);
     }
@@ -206,6 +224,7 @@ export function mountSceneEffects(root = document) {
 
   function handleMotionPreferenceChange() {
     window.cancelAnimationFrame(animationFrame);
+    animationFrame = 0;
     previousTime = 0;
     renderScene();
   }
@@ -216,5 +235,6 @@ export function mountSceneEffects(root = document) {
   window.addEventListener("pointermove", handlePointerMove, { passive: true });
   document.addEventListener("mascot:react", handleMascotReaction);
   document.addEventListener("visibilitychange", handleVisibilityChange);
+  root.addEventListener("mascot:chat-visibility", handleChatVisibility);
   reducedMotion.addEventListener("change", handleMotionPreferenceChange);
 }

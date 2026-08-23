@@ -1,14 +1,21 @@
 import { ROUTES } from "./core/constants.js?v=auth-message-fix-20260705";
-import { renderAppShell } from "./templates/app-shell.js?v=chat-result-scroll-20260816";
-import { collectDom, dom } from "./core/dom.js?v=recent-plays-20260804";
+import { renderAppShell } from "./templates/app-shell.js?v=library-drawer-20260823";
+import { collectDom, dom } from "./core/dom.js?v=library-drawer-20260823";
 import { normalizePlaylist, normalizeResolvedEpisode, normalizeSourceDetail } from "./core/normalizers.js?v=auth-message-fix-20260705";
-import { mergeRecentPlay, normalizeRecentPlays } from "./core/recent-plays.js?v=recent-plays-20260804";
+import { mergeRecentPlay, normalizeRecentPlays } from "./core/recent-plays.js?v=library-layout-20260823";
+import {
+  canonicalWatchlistUrl,
+  findWatchlistItem,
+  mergeWatchlistItem,
+  normalizeWatchlistItems,
+} from "./core/watchlist.js?v=library-layout-20260823";
 import { createSerialTaskQueue } from "./core/serial-task-queue.js?v=recent-plays-20260804";
-import { state } from "./core/state.js?v=chat-result-scroll-20260816";
+import { state } from "./core/state.js?v=watchlist-20260823";
 import { buildImportPath, createApiClient } from "./services/api-client.js?v=chat-result-scroll-20260816";
-import { mountMascotChat } from "./features/mascot-chat.js?v=chat-result-scroll-20260816";
+import { mountMascotChat } from "./features/mascot-chat.js?v=memory-guards-20260816";
+import { mountLibraryDrawer } from "./features/library-drawer.js?v=library-drawer-20260823";
 import { mountMascotInteractions } from "./features/mascot-interactions.js?v=chat-result-scroll-20260816";
-import { mountSceneEffects } from "./features/scene-effects.js?v=immersive-stage-20260728";
+import { mountSceneEffects } from "./features/scene-effects.js?v=chat-scene-pause-20260817";
 import { mountUpdateAnnouncement } from "./features/update-announcement.js?v=announcement-db-20260805";
 import {
   clearPlaybackCache,
@@ -27,7 +34,7 @@ import {
   showLogin,
   showPlayerPage,
   showSearchPage,
-} from "./views/ui-view.js?v=hls-buffer-120s-20260817";
+} from "./views/ui-view.js?v=library-layout-20260823";
 import {
   animateRecentRemoval,
   renderRecentError,
@@ -36,14 +43,24 @@ import {
   setRecentBusy,
   setRecentStatus,
   unlockRecent,
-} from "./views/recent-view.js?v=recent-remove-motion-20260805";
+} from "./views/recent-view.js?v=library-layout-20260823";
 import {
   renderSearchResults,
   resetSearchUi,
   setResultButtonsBusy,
   setSearchResultsBusy,
   unlockResultButtons,
-} from "./views/search-view.js?v=search-pagination-20260728";
+} from "./views/search-view.js?v=watchlist-20260823";
+import {
+  animateWatchlistRemoval,
+  renderWatchlistError,
+  renderWatchlistItems,
+  renderWatchlistLoading,
+  renderWatchlistToggle,
+  setWatchlistBusy,
+  setWatchlistStatus,
+  unlockWatchlist,
+} from "./views/watchlist-view.js?v=library-layout-20260823";
 import {
   playEpisode as renderPlayback,
   refreshActiveEpisode,
@@ -53,7 +70,7 @@ import {
   setPlaybackError,
   setPlaybackResolving,
   setSourceButtonsBusy,
-} from "./views/player-view.js?v=hls-buffer-120s-20260817";
+} from "./views/player-view.js?v=vidstack-1.15.6-20260823";
 
 const apiRequest = createApiClient(() => state.token);
 const pendingEpisodeResolves = new Map();
@@ -62,14 +79,28 @@ let searchController = null;
 let activeSearchKey = "";
 let selectionController = null;
 let recentLoadSerial = 0;
+let watchlistLoadSerial = 0;
 let authSessionSerial = 0;
 let recentClearGeneration = 0;
 let recentClearPending = false;
 let recentRemovalSerial = 0;
+let watchlistRemovalSerial = 0;
+let watchlistClearGeneration = 0;
+let watchlistClearPending = false;
+let activeLibraryTab = "recent";
+let libraryTabSelectedByUser = false;
+let recentLibraryLoadSettled = false;
+let watchlistLibraryLoadSettled = false;
+let initialLibraryTabResolved = false;
 let updateAnnouncement = null;
 let mascotChat = null;
+let libraryDrawer = null;
 const pendingRecentRemovalUrls = new Map();
+const pendingWatchlistRemovalUrls = new Map();
 const enqueueRecentMutation = createSerialTaskQueue();
+// 待看写入独立排队，避免收藏操作拖慢播放进度同步。
+const enqueueWatchlistMutation = createSerialTaskQueue();
+const LIBRARY_TABS = ["recent", "watchlist"];
 
 function requestEpisodeResolve(playUrl, signal) {
   const pending = pendingEpisodeResolves.get(playUrl);
@@ -96,8 +127,359 @@ function setSourceStatus(text, type) {
   setPlayerSourceStatus(dom, text, type);
 }
 
+function syncLibraryTabs({ preferPopulated = false } = {}) {
+  if (
+    preferPopulated
+    && !libraryTabSelectedByUser
+    && initialLibraryTabResolved
+    && state.recentPlays.length > 0
+  ) {
+    activeLibraryTab = "recent";
+  }
+
+  if (
+    preferPopulated
+    && !libraryTabSelectedByUser
+    && !initialLibraryTabResolved
+    && recentLibraryLoadSettled
+    && watchlistLibraryLoadSettled
+  ) {
+    activeLibraryTab = state.recentPlays.length > 0 || state.watchlist.length === 0
+      ? "recent"
+      : "watchlist";
+    initialLibraryTabResolved = true;
+  }
+
+  const recentActive = activeLibraryTab === "recent";
+  const libraryTotal = state.recentPlays.length + state.watchlist.length;
+  dom.recentCount.textContent = String(state.recentPlays.length);
+  dom.watchlistCount.textContent = String(state.watchlist.length);
+  dom.libraryTotalCount.textContent = String(libraryTotal);
+  dom.libraryTotalCount.hidden = libraryTotal === 0;
+  dom.openLibraryButton.setAttribute(
+    "aria-label",
+    libraryTotal > 0
+      ? `打开我的片单，继续观看 ${state.recentPlays.length} 部，待看 ${state.watchlist.length} 部`
+      : "打开我的片单",
+  );
+  dom.recentTab.classList.toggle("is-active", recentActive);
+  dom.recentTab.setAttribute("aria-selected", String(recentActive));
+  dom.recentTab.tabIndex = recentActive ? 0 : -1;
+  dom.recentSection.classList.toggle("is-tab-hidden", !recentActive);
+  dom.recentSection.setAttribute("aria-hidden", String(!recentActive));
+  dom.watchlistTab.classList.toggle("is-active", !recentActive);
+  dom.watchlistTab.setAttribute("aria-selected", String(!recentActive));
+  dom.watchlistTab.tabIndex = recentActive ? -1 : 0;
+  dom.watchlistSection.classList.toggle("is-tab-hidden", recentActive);
+  dom.watchlistSection.setAttribute("aria-hidden", String(recentActive));
+}
+
+function setLibraryTab(tab, { userInitiated = false, focus = false } = {}) {
+  activeLibraryTab = tab === "watchlist" ? "watchlist" : "recent";
+  libraryTabSelectedByUser ||= userInitiated;
+  syncLibraryTabs();
+
+  if (focus) {
+    (activeLibraryTab === "recent" ? dom.recentTab : dom.watchlistTab).focus();
+  }
+}
+
+function handleLibraryTabKeydown(event) {
+  const currentIndex = LIBRARY_TABS.indexOf(activeLibraryTab);
+  let nextIndex = currentIndex;
+
+  if (event.key === "ArrowLeft") {
+    nextIndex = (currentIndex - 1 + LIBRARY_TABS.length) % LIBRARY_TABS.length;
+  } else if (event.key === "ArrowRight") {
+    nextIndex = (currentIndex + 1) % LIBRARY_TABS.length;
+  } else if (event.key === "Home") {
+    nextIndex = 0;
+  } else if (event.key === "End") {
+    nextIndex = LIBRARY_TABS.length - 1;
+  } else {
+    return;
+  }
+
+  event.preventDefault();
+  setLibraryTab(LIBRARY_TABS[nextIndex], { userInitiated: true, focus: true });
+}
+
 function renderRecent() {
   renderRecentPlays(dom, state.recentPlays, selectRecentPlay, removeRecentPlay);
+  syncLibraryTabs({ preferPopulated: true });
+}
+
+function getWatchlistCandidate(item = {}) {
+  return {
+    detailUrl: String(item.detailUrl || state.sourceDetail?.detailUrl || "").trim(),
+    dramaName: String(item.dramaName || item.title || state.dramaName || "").trim(),
+    cover: String(item.cover || "").trim(),
+    remark: String(item.remark || "").trim(),
+    meta: String(item.meta || "").trim(),
+    actors: String(item.actors || "").trim(),
+  };
+}
+
+function isWatchlisted(detailUrl) {
+  return Boolean(findWatchlistItem(state.watchlist, detailUrl));
+}
+
+function renderPlayerWatchlistButton() {
+  const detailUrl = String(state.sourceDetail?.detailUrl || "").trim();
+  const button = dom.watchlistButton;
+  button.classList.toggle("hidden", !detailUrl);
+  if (!detailUrl) {
+    return;
+  }
+  renderWatchlistToggle(button, isWatchlisted(detailUrl), button.dataset.watchlistBusy === "true");
+}
+
+function refreshWatchlistButtons() {
+  document.querySelectorAll(".result-watchlist-toggle").forEach((button) => {
+    renderWatchlistToggle(
+      button,
+      isWatchlisted(button.dataset.watchlistUrl),
+      button.dataset.watchlistBusy === "true",
+    );
+  });
+  renderPlayerWatchlistButton();
+}
+
+function renderWatchlist() {
+  renderWatchlistItems(dom, state.watchlist, selectWatchlistItem, removeWatchlistItem);
+  syncLibraryTabs({ preferPopulated: true });
+  refreshWatchlistButtons();
+}
+
+async function loadWatchlist({ loading = state.watchlist.length === 0 } = {}) {
+  const requestSerial = watchlistLoadSerial + 1;
+  watchlistLoadSerial = requestSerial;
+  const sessionToken = state.token;
+  const sessionSerial = authSessionSerial;
+
+  if (loading) {
+    renderWatchlistLoading(dom);
+    syncLibraryTabs();
+  }
+
+  try {
+    const data = await apiRequest("/api/watchlist");
+    if (
+      requestSerial !== watchlistLoadSerial
+      || state.token !== sessionToken
+      || authSessionSerial !== sessionSerial
+    ) {
+      return;
+    }
+    state.watchlist = normalizeWatchlistItems(data.items);
+    watchlistLibraryLoadSettled = true;
+    renderWatchlist();
+  } catch (error) {
+    if (
+      requestSerial !== watchlistLoadSerial
+      || state.token !== sessionToken
+      || authSessionSerial !== sessionSerial
+    ) {
+      return;
+    }
+    if (state.watchlist.length > 0) {
+      watchlistLibraryLoadSettled = true;
+      renderWatchlist();
+      setWatchlistStatus(dom, error.message || "待看清单暂时没同步上", "warn");
+    } else {
+      watchlistLibraryLoadSettled = true;
+      renderWatchlistError(dom, error.message || "待看清单暂时没同步上");
+      syncLibraryTabs({ preferPopulated: true });
+    }
+  }
+}
+
+async function toggleWatchlist(item, activeButton = null) {
+  const candidate = getWatchlistCandidate(item);
+  const detailUrl = canonicalWatchlistUrl(candidate.detailUrl);
+  const button = activeButton || dom.watchlistButton;
+  const sessionToken = state.token;
+  const sessionSerial = authSessionSerial;
+
+  if (!detailUrl || !candidate.dramaName || !sessionToken || !button) {
+    return;
+  }
+
+  button.dataset.watchlistBusy = "true";
+  renderWatchlistToggle(button, isWatchlisted(detailUrl), true);
+
+  try {
+    const result = await enqueueWatchlistMutation(async () => {
+      if (
+        state.token !== sessionToken
+        || authSessionSerial !== sessionSerial
+        || watchlistClearPending
+        || pendingWatchlistRemovalUrls.has(detailUrl)
+      ) {
+        return null;
+      }
+
+      const existing = findWatchlistItem(state.watchlist, detailUrl);
+      if (existing) {
+        await apiRequest(`/api/watchlist/${encodeURIComponent(existing.id)}`, { method: "DELETE" });
+        return { removed: true };
+      }
+
+      const data = await apiRequest("/api/watchlist", {
+        method: "PUT",
+        body: { ...candidate, detailUrl },
+      });
+      if (!data.item) {
+        throw new Error("待看响应缺少条目");
+      }
+      return { removed: false, item: data.item };
+    });
+
+    if (
+      !result
+      || state.token !== sessionToken
+      || authSessionSerial !== sessionSerial
+    ) {
+      return;
+    }
+
+    watchlistLoadSerial += 1;
+    if (result.removed) {
+      state.watchlist = state.watchlist.filter((current) => current.detailUrl !== detailUrl);
+    } else if (result.item) {
+      state.watchlist = mergeWatchlistItem(state.watchlist, result.item);
+    }
+    renderWatchlist();
+    const message = result.removed ? "已移出待看" : "已加入待看";
+    if (button === dom.watchlistButton) {
+      setSourceStatus(message, "ok");
+    } else {
+      setSearch(message, "ok");
+    }
+  } catch (error) {
+    if (state.token === sessionToken && authSessionSerial === sessionSerial) {
+      if (button === dom.watchlistButton) {
+        setSourceStatus(error.message || "待看操作失败", "warn");
+      } else {
+        setSearch(error.message || "待看操作失败", "warn");
+      }
+    }
+  } finally {
+    if (state.token === sessionToken && authSessionSerial === sessionSerial) {
+      delete button.dataset.watchlistBusy;
+      renderWatchlistToggle(button, isWatchlisted(detailUrl), false);
+    }
+  }
+}
+
+async function selectWatchlistItem(item, activeRow) {
+  let controller = null;
+  setWatchlistBusy(dom, activeRow);
+  setWatchlistStatus(dom, `正在打开 ${item.dramaName}…`);
+  libraryDrawer?.close({ restoreFocus: false, immediate: true });
+
+  try {
+    selectionController?.abort();
+    controller = new AbortController();
+    selectionController = controller;
+    await importSource(item.detailUrl, "", {
+      autoplay: true,
+      dramaName: item.dramaName,
+      fromWatchlist: true,
+      resetEpisode: true,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      setWatchlistStatus(dom, error.message || "打开待看失败", "warn");
+    }
+  } finally {
+    if (selectionController === controller) {
+      selectionController = null;
+      unlockWatchlist(dom);
+    }
+  }
+}
+
+async function removeWatchlistItem(item, activeRow) {
+  const sessionToken = state.token;
+  const sessionSerial = authSessionSerial;
+  const removalId = watchlistRemovalSerial + 1;
+  watchlistRemovalSerial = removalId;
+  watchlistLoadSerial += 1;
+  pendingWatchlistRemovalUrls.set(item.detailUrl, removalId);
+  setWatchlistBusy(dom, activeRow);
+
+  try {
+    const completed = await enqueueWatchlistMutation(async () => {
+      if (state.token !== sessionToken || authSessionSerial !== sessionSerial) {
+        return false;
+      }
+      await apiRequest(`/api/watchlist/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      return true;
+    });
+
+    if (!completed || state.token !== sessionToken || authSessionSerial !== sessionSerial) {
+      return;
+    }
+
+    await animateWatchlistRemoval(activeRow);
+    if (state.token !== sessionToken || authSessionSerial !== sessionSerial) {
+      return;
+    }
+    watchlistLoadSerial += 1;
+    state.watchlist = state.watchlist.filter((current) => current.id !== item.id);
+    renderWatchlist();
+  } catch (error) {
+    if (state.token === sessionToken && authSessionSerial === sessionSerial) {
+      setWatchlistStatus(dom, error.message || "移除失败", "warn");
+      unlockWatchlist(dom);
+    }
+  } finally {
+    if (pendingWatchlistRemovalUrls.get(item.detailUrl) === removalId) {
+      pendingWatchlistRemovalUrls.delete(item.detailUrl);
+    }
+  }
+}
+
+async function clearWatchlist() {
+  if (!window.confirm("清空所有设备同步的待看清单？")) {
+    return;
+  }
+
+  const sessionToken = state.token;
+  const sessionSerial = authSessionSerial;
+  watchlistLoadSerial += 1;
+  watchlistClearGeneration += 1;
+  const clearGeneration = watchlistClearGeneration;
+  watchlistClearPending = true;
+  setWatchlistBusy(dom);
+
+  try {
+    const completed = await enqueueWatchlistMutation(async () => {
+      if (state.token !== sessionToken || authSessionSerial !== sessionSerial) {
+        return false;
+      }
+      await apiRequest("/api/watchlist", { method: "DELETE" });
+      return true;
+    });
+
+    if (!completed || state.token !== sessionToken || authSessionSerial !== sessionSerial) {
+      return;
+    }
+    watchlistLoadSerial += 1;
+    state.watchlist = [];
+    renderWatchlist();
+  } catch (error) {
+    if (state.token === sessionToken && authSessionSerial === sessionSerial) {
+      setWatchlistStatus(dom, error.message || "清空失败", "warn");
+      unlockWatchlist(dom);
+    }
+  } finally {
+    if (watchlistClearGeneration === clearGeneration) {
+      watchlistClearPending = false;
+    }
+  }
 }
 
 async function loadRecentPlays({ loading = state.recentPlays.length === 0 } = {}) {
@@ -106,6 +488,7 @@ async function loadRecentPlays({ loading = state.recentPlays.length === 0 } = {}
 
   if (loading) {
     renderRecentLoading(dom);
+    syncLibraryTabs();
   }
 
   try {
@@ -114,16 +497,20 @@ async function loadRecentPlays({ loading = state.recentPlays.length === 0 } = {}
       return;
     }
     state.recentPlays = normalizeRecentPlays(data.items);
+    recentLibraryLoadSettled = true;
     renderRecent();
   } catch (error) {
     if (requestSerial !== recentLoadSerial) {
       return;
     }
     if (state.recentPlays.length > 0) {
+      recentLibraryLoadSettled = true;
       renderRecent();
       setRecentStatus(dom, error.message || "最近播放暂时没同步上", "warn");
     } else {
+      recentLibraryLoadSettled = true;
       renderRecentError(dom, error.message || "最近播放暂时没同步上");
+      syncLibraryTabs({ preferPopulated: true });
     }
   }
 }
@@ -188,6 +575,7 @@ async function selectRecentPlay(item, activeRow) {
   let controller = null;
   setRecentBusy(dom, activeRow);
   setRecentStatus(dom, `正在接上 ${item.dramaName}…`);
+  libraryDrawer?.close({ restoreFocus: false, immediate: true });
 
   try {
     selectionController?.abort();
@@ -299,12 +687,14 @@ async function clearRecentPlays() {
 }
 
 function openSearchPage(options = {}) {
+  libraryDrawer?.close({ restoreFocus: false, immediate: true });
   if (options.stop !== false) {
     state.resolveSerial += 1;
     activeEpisodeResolveController?.abort();
     activeEpisodeResolveController = null;
   }
   showSearchPage(dom, options);
+  void loadWatchlist({ loading: state.watchlist.length === 0 });
   void loadRecentPlays({ loading: state.recentPlays.length === 0 });
 }
 
@@ -488,6 +878,7 @@ function handlePlayerKeydown(event) {
     isEditableTarget(event.target) ||
     event.target === dom.player ||
     event.target === dom.webPlayer ||
+    (targetNode && dom.player.contains(targetNode)) ||
     (targetNode && dom.playerSourceList.contains(targetNode))
   ) {
     return;
@@ -512,9 +903,11 @@ function handlePlayerKeydown(event) {
 }
 
 function openPlayer(options = {}) {
+  libraryDrawer?.close({ restoreFocus: false, immediate: true });
   renderEpisodes(dom, state, playEpisode);
   renderSources();
   showPlayerPage(dom, state.dramaName, { updateHash: options.updateHash !== false });
+  renderPlayerWatchlistButton();
   playEpisode(state.currentIndex, Boolean(options.autoplay));
 }
 
@@ -561,10 +954,14 @@ async function login() {
 function logout() {
   mascotChat?.reset();
   updateAnnouncement?.reset();
+  libraryDrawer?.reset();
   authSessionSerial += 1;
   recentClearGeneration += 1;
   recentClearPending = false;
+  watchlistClearGeneration += 1;
+  watchlistClearPending = false;
   pendingRecentRemovalUrls.clear();
+  pendingWatchlistRemovalUrls.clear();
   searchController?.abort();
   selectionController?.abort();
   activeEpisodeResolveController?.abort();
@@ -576,9 +973,23 @@ function logout() {
   state.sourceDetail = null;
   state.currentSourceId = "";
   state.recentPlays = [];
+  state.watchlist = [];
+  activeLibraryTab = "recent";
+  libraryTabSelectedByUser = false;
+  recentLibraryLoadSettled = false;
+  watchlistLibraryLoadSettled = false;
+  initialLibraryTabResolved = false;
   state.aiChatEnabled = false;
+  delete dom.watchlistButton.dataset.watchlistBusy;
+  dom.watchlistButton.disabled = false;
+  document.querySelectorAll(".result-watchlist-toggle").forEach((button) => {
+    delete button.dataset.watchlistBusy;
+    button.disabled = false;
+  });
   state.resolveSerial += 1;
   recentLoadSerial += 1;
+  watchlistLoadSerial += 1;
+  syncLibraryTabs();
   clearToken();
   clearPlaybackCache();
   showLogin(dom);
@@ -631,6 +1042,10 @@ async function searchDrama(options = {}) {
       selectSearchResult,
       (target) => searchDrama({ keyword, ...target }),
       setSearch,
+      {
+        isWatchlisted,
+        onToggleWatchlist: toggleWatchlist,
+      },
     );
   } catch (error) {
     if (error.name === "AbortError") {
@@ -725,6 +1140,8 @@ async function importSource(detailUrl, sourceId, options = {}) {
     setSourceStatus("正在载入播放源目录…");
   } else if (options.fromRecent) {
     setRecentStatus(dom, "正在载入选集…");
+  } else if (options.fromWatchlist) {
+    setWatchlistStatus(dom, "正在载入选集…");
   } else {
     setSearch("正在解析详情与播放源目录，不会预解析全集…");
   }
@@ -756,6 +1173,8 @@ async function importSource(detailUrl, sourceId, options = {}) {
       setSourceStatus("已切换，正在解析当前集…", "ok");
     } else if (options.fromRecent) {
       setRecentStatus(dom, "已接上，正在播放", "ok");
+    } else if (options.fromWatchlist) {
+      setWatchlistStatus(dom, "已打开，正在播放", "ok");
     } else {
       setSearch(`已载入 ${data.dramaName} ${data.episodeCountText || ""}，正在解析当前集…`, "ok");
     }
@@ -764,6 +1183,8 @@ async function importSource(detailUrl, sourceId, options = {}) {
       setSourceStatus(error.message || "切换失败", "warn");
     } else if (options.fromRecent) {
       setRecentStatus(dom, error.message || "续播失败", "warn");
+    } else if (options.fromWatchlist) {
+      setWatchlistStatus(dom, error.message || "打开待看失败", "warn");
     } else {
       setSearch(error.message || "导入失败", "warn");
     }
@@ -818,6 +1239,8 @@ export function mountApp() {
   renderAppShell();
   updateAnnouncement = mountUpdateAnnouncement(document);
   collectDom(document);
+  libraryDrawer = mountLibraryDrawer(document);
+  syncLibraryTabs();
   mascotChat = mountMascotChat({
     root: document,
     apiRequest,
@@ -847,8 +1270,15 @@ export function mountApp() {
   dom.backSearchButton.addEventListener("click", () => openSearchPage());
   dom.prevButton.addEventListener("click", playPrev);
   dom.nextButton.addEventListener("click", playNext);
+  dom.watchlistButton.addEventListener("click", () => toggleWatchlist(getWatchlistCandidate()));
   window.addEventListener("keydown", handlePlayerKeydown);
   dom.searchButton.addEventListener("click", () => searchDrama());
+  dom.recentTab.addEventListener("click", () => setLibraryTab("recent", { userInitiated: true }));
+  dom.watchlistTab.addEventListener("click", () => setLibraryTab("watchlist", { userInitiated: true }));
+  dom.recentTab.addEventListener("keydown", handleLibraryTabKeydown);
+  dom.watchlistTab.addEventListener("keydown", handleLibraryTabKeydown);
+  dom.retryWatchlistButton.addEventListener("click", () => loadWatchlist());
+  dom.clearWatchlistButton.addEventListener("click", clearWatchlist);
   dom.retryRecentButton.addEventListener("click", () => loadRecentPlays());
   dom.clearRecentButton.addEventListener("click", clearRecentPlays);
   dom.clearSearchButton.addEventListener("click", () => {

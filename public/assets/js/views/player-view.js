@@ -1,16 +1,11 @@
+import { getHlsMediaUrl } from "../services/hls-playback.js?v=vidstack-1.15.6-20260823";
 import {
-  attachHlsPlayback,
-  destroyHlsPlayback,
-  getHlsMediaUrl,
-} from "../services/hls-playback.js?v=hls-buffer-120s-20260817";
+  clearUnifiedMediaSource,
+  setUnifiedMediaSource,
+} from "../services/unified-media-player.js?v=vidstack-1.15.6-20260823";
 
 function resetPlaybackSurface(dom) {
-  destroyHlsPlayback(dom.player);
-  dom.player.pause();
-  dom.player.removeAttribute("src");
-  dom.player.preload = "metadata";
-  delete dom.player.dataset.playbackUrl;
-  dom.player.load();
+  clearUnifiedMediaSource(dom.player);
   dom.player.classList.remove("hidden");
   dom.webPlayer.classList.add("hidden");
   dom.webPlayer.src = "about:blank";
@@ -120,22 +115,12 @@ function isDirectVideoUrl(rawUrl) {
   }
 }
 
-function useNativeVideo(dom, url) {
-  // 每次切集都先卸载旧媒体，避免旧解码器或 iframe 继续保留缓冲。
+function useUnifiedVideo(dom, url, episodeTitle, shouldAutoplay) {
+  // MP4 与 HLS 都进入同一个 Vidstack surface，切集前清理旧 provider。
   resetPlaybackSurface(dom);
 
   dom.player.classList.remove("hidden");
-  dom.player.dataset.playbackUrl = url;
-  dom.player.src = url;
-  dom.player.load();
-}
-
-function useHlsVideo(dom, url, episodeTitle, shouldAutoplay) {
-  resetPlaybackSurface(dom);
-  dom.player.classList.remove("hidden");
-  dom.player.dataset.playbackUrl = url;
-
-  attachHlsPlayback(dom.player, url, {
+  setUnifiedMediaSource(dom.player, url, {
     autoplay: shouldAutoplay,
     onError(error) {
       if (dom.player.dataset.playbackUrl !== url) {
@@ -198,21 +183,13 @@ export function playEpisode(dom, state, saveCurrentEpisode, index, shouldAutopla
   setPlayerStatus(dom, "已就绪", "ready");
   updateEpisodeState(dom, state, index, "ready");
   const hlsMediaUrl = getHlsMediaUrl(episode);
-  const shouldUseNativeVideo = isDirectVideoUrl(episode.url);
+  const directVideoUrl = hlsMediaUrl || (isDirectVideoUrl(episode.url) ? episode.url : "");
 
-  if (hlsMediaUrl) {
-    useHlsVideo(dom, hlsMediaUrl, episode.title, shouldAutoplay);
-  } else if (shouldUseNativeVideo) {
-    useNativeVideo(dom, episode.url);
+  if (directVideoUrl) {
+    useUnifiedVideo(dom, directVideoUrl, episode.title, shouldAutoplay);
   } else {
     // 第三方解析页或 share 地址本质是网页播放器，不能直接塞给 <video>。
     useWebPlayer(dom, episode.url);
-  }
-
-  if (shouldAutoplay && shouldUseNativeVideo && !hlsMediaUrl) {
-    dom.player.play().catch(() => {
-      // 浏览器可能阻止自动播放，这是正常行为。
-    });
   }
 
   refreshActiveEpisode(dom, state);

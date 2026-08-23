@@ -5,19 +5,33 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 
-test("HLS 播放限制为两分钟前向缓冲并在离开页面时销毁", async () => {
-  const [hlsSource, playerSource, uiSource] = await Promise.all([
+test("统一播放器复用 HLS 缓冲配置并在离开页面时清理", async () => {
+  const [hlsSource, playerSource, unifiedSource, uiSource, templateSource, indexSource] = await Promise.all([
     fs.readFile(path.join(__dirname, "../public/assets/js/services/hls-playback.js"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/js/views/player-view.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/services/unified-media-player.js"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/js/views/ui-view.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/templates/player-template.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/index.html"), "utf8"),
   ]);
 
   assert.match(hlsSource, /backBufferLength: 30/);
   assert.match(hlsSource, /maxBufferLength: 120/);
   assert.match(hlsSource, /maxMaxBufferLength: 120/);
   assert.match(hlsSource, /maxBufferSize: 128 \* 1024 \* 1024/);
-  assert.match(hlsSource, /hls\.destroy\(\)/);
+  assert.match(hlsSource, /export const HLS_CONSTRUCTOR = Hls/);
+  assert.match(unifiedSource, /provider\.library = HLS_CONSTRUCTOR/);
+  assert.match(unifiedSource, /provider\.config = \{ \.\.\.HLS_BUFFER_CONFIG \}/);
+  assert.match(unifiedSource, /Play: "播放"/);
+  assert.match(unifiedSource, /applyPlayerTranslations\(player\)/);
+  assert.match(unifiedSource, /player\.provider\?\.destroy\?\.\(\)/);
+  assert.match(unifiedSource, /player\.src = ""/);
   assert.match(playerSource, /getHlsMediaUrl\(episode\)/);
-  assert.match(playerSource, /useHlsVideo\(dom, hlsMediaUrl/);
-  assert.match(uiSource, /destroyHlsPlayback\(dom\.player\)/);
+  assert.match(playerSource, /useUnifiedVideo\(dom, directVideoUrl/);
+  assert.match(uiSource, /clearUnifiedMediaSource\(dom\.player\)/);
+  assert.match(templateSource, /<media-player[\s\S]*<media-provider>/);
+  assert.match(indexSource, /<script type="importmap">[\s\S]*"fscreen"/);
+  assert.match(indexSource, /"lit-html\/"/);
+  assert.match(indexSource, /"@floating-ui\/utils\/dom"/);
+  assert.match(indexSource, /vidstack-1\.15\.6\/default\/layouts\/video\.css/);
 });

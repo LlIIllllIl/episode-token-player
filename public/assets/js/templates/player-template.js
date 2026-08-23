@@ -7,9 +7,12 @@ export function createPlayerTemplate() {
           <span class="mascot-speech" aria-live="polite"></span>
           <span class="mascot-burst" aria-hidden="true"><i></i><i></i><i></i></span>
         </button>
-        <div>
+        <div class="player-heading-copy">
           <span class="player-kicker">NOW SHOWING</span>
           <h1 id="playerDramaTitle" class="player-drama-title">SANCTUARY</h1>
+          <button id="watchlistButton" class="watchlist-toggle player-watchlist-toggle" type="button" aria-pressed="false">
+            <span class="watchlist-icon" aria-hidden="true">☆</span><span class="watchlist-label">加入待看</span>
+          </button>
         </div>
         <button class="player-heading-mascot mascot-trigger is-pangbao" type="button" data-mascot="pangbao" aria-label="打开胖宝 AI 对话">
           <img src="/assets/img/decor/pangbao-mascot-v4.webp" alt="" />
@@ -21,7 +24,19 @@ export function createPlayerTemplate() {
       <article class="card player-card" aria-labelledby="nowTitle">
         <span class="player-tape" aria-hidden="true"></span>
         <div class="video-frame">
-          <video id="player" controls preload="metadata" playsinline></video>
+          <media-player
+            id="player"
+            class="vidstack-player"
+            title="视频播放器"
+            aria-label="视频播放器"
+            controls
+            preload="metadata"
+            load="eager"
+            playsinline
+          >
+            <media-provider></media-provider>
+            <media-video-layout></media-video-layout>
+          </media-player>
           <iframe
             id="webPlayer"
             class="web-player hidden"

@@ -195,6 +195,9 @@ const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARS = 3000;
 const MAX_TOTAL_CHARS = 16000;
 const MAX_RATE_LIMIT_CLIENTS = 1000;
+const MAX_UPSTREAM_SSE_BUFFER_CHARS = 10 * 1024 * 1024;
+const MAX_UPSTREAM_IMAGE_CHARS = 8 * 1024 * 1024;
+const MAX_UPSTREAM_TURN_TEXT_CHARS = 3000;
 // function-call 往返轮数上限：超过视为模型陷入循环调用。
 const MAX_TOOL_ROUNDS = 3;
 // 搜索接口本身已按页返回；这里仅限制异常响应体，正常单页结果不再被截成 6 条。
@@ -439,6 +442,9 @@ function parseStreamPayload(rawData) {
     case "response.output_item.done": {
       const item = payload.item;
       if (item?.type === "image_generation_call" && typeof item.result === "string" && item.result) {
+        if (item.result.length > MAX_UPSTREAM_IMAGE_CHARS) {
+          throw createHttpError(502, "AI 生成的图片过大，请重试");
+        }
         // 最终图片 base64 只出现在 output_item.done，completed 事件本身不带数据。
         return { type: "image", result: item.result };
       }
@@ -529,6 +535,9 @@ async function* parseResponsesStream(body, { onChunk } = {}) {
       const { done, value } = await reader.read();
       onChunk?.();
       buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      if (buffer.length > MAX_UPSTREAM_SSE_BUFFER_CHARS) {
+        throw createHttpError(502, "AI 服务返回的数据过大，请重试");
+      }
 
       let boundary = findSseBoundary(buffer, done);
       while (boundary) {
@@ -815,6 +824,9 @@ function createAiChatService(config, dependencies = {}) {
             }
             const content = extractResponseText(payload);
             if (content) {
+              if (content.length > MAX_UPSTREAM_TURN_TEXT_CHARS) {
+                throw createHttpError(502, "AI 回答过长，请缩小问题范围后重试");
+              }
               yield { type: "delta", content };
             }
             return;
@@ -829,6 +841,9 @@ function createAiChatService(config, dependencies = {}) {
               continue;
             }
             if (event.type === "delta") {
+              if (turnText.length + event.content.length > MAX_UPSTREAM_TURN_TEXT_CHARS) {
+                throw createHttpError(502, "AI 回答过长，请缩小问题范围后重试");
+              }
               turnText += event.content;
             }
             yield event;

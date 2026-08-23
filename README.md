@@ -5,17 +5,22 @@
 当前播放流程已经统一为：
 
 ```text
-鉴权 -> 最近播放续播 / 搜索剧名 -> 选择播放源 -> 按集懒解析播放 -> MySQL 同步进度
+鉴权 -> 待看清单 / 最近播放续播 / 搜索剧名 -> 选择播放源 -> 按集懒解析播放 -> MySQL 同步
 ```
 
+浏览器端使用自托管 Vidstack 1.15.6 统一承载 MP4 与 HLS 播放，并复用项目内的 hls.js
+缓冲配置；第三方解析页仍保留 iframe 回退。Vidstack 及其运行时依赖通过 import map
+自托管，不依赖播放器 CDN。
+
 同一服务实例使用一个 `PLAYER_TOKEN`，因此持有该口令的设备共享最近 10 部剧的
-播放进度。最近记录只保存剧名、播放源和集数定位信息，不保存容易过期的视频直链。
-单条移除、全部清空以及超过 10 条后的自动裁剪都采用软删除：记录保留在数据库中，
+播放进度和待看清单。待看条目按剧保存详情地址、剧名和展示元数据，不保存容易过期的视频直链。
+搜索结果和播放页都可以一键加入/移出待看，搜索页会显示可直接打开的待看清单。
+最近播放的单条移除、全部清空以及超过 10 条后的自动裁剪都采用软删除：记录保留在数据库中，
 `status` 更新为 `deleted` 并写入 `deleted_at`；再次播放同一部剧会恢复为 `active`。
 
 ## MySQL 准备
 
-应用启动时会自动创建 `recent_plays`、`update_announcements` 和 `access_logs` 表，
+应用启动时会自动创建 `recent_plays`、`watchlist_items`、`update_announcements` 和 `access_logs` 表，
 并为旧版 `recent_plays` 表补齐软删除字段和索引，但不会自动创建数据库或账号。
 首次部署先用管理员账号执行：
 
@@ -204,6 +209,10 @@ GET /api/recent-plays
 PUT /api/recent-plays
 DELETE /api/recent-plays/:id
 DELETE /api/recent-plays
+GET /api/watchlist
+PUT /api/watchlist
+DELETE /api/watchlist/:id
+DELETE /api/watchlist
 ```
 
 所有 API 都需要请求头：

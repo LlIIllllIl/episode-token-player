@@ -27,6 +27,15 @@ body {
   perspective: 1200px;
 }
 
+/* 对话输入时暂停背景动画，避免键盘输入与全屏合成层争抢主线程和 GPU。 */
+body.mascot-chat-open .shell * {
+  animation-play-state: paused;
+}
+
+body.mascot-chat-open #ambientCanvas {
+  visibility: hidden;
+}
+
 .shell::before,
 .shell::after {
   content: "";
@@ -510,13 +519,13 @@ body {
 }
 
 .result-item:nth-child(odd) {
-  border-left: 5px solid var(--wang-pink);
-  background: #fff8fb;
+  border-left: 5px solid var(--wang-pink-deep);
+  background: var(--stage-paper);
 }
 
 .result-item:nth-child(even) {
-  border-left: 5px solid var(--jj-purple);
-  background: #faf7ff;
+  border-left: 5px solid var(--jj-purple-deep);
+  background: var(--stage-paper);
 }
 
 .result-item:hover,

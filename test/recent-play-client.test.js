@@ -18,10 +18,16 @@ const ITEM = {
 
 test("前端最近播放会过滤坏数据、去重并把最新项置顶", async () => {
   const { mergeRecentPlay, normalizeRecentPlays } = await import("../public/assets/js/core/recent-plays.js");
-  const second = { ...ITEM, id: "b".repeat(64), detailUrl: "https://tskscn.com/mobile/ob/102.html", dramaName: "漫长的季节" };
+  const second = {
+    ...ITEM,
+    id: "b".repeat(64),
+    detailUrl: "https://tskscn.com/mobile/ob/102.html",
+    dramaName: "漫长的季节",
+    updatedAt: ITEM.updatedAt + 1,
+  };
 
-  const normalized = normalizeRecentPlays([ITEM, ITEM, { broken: true }, second]);
-  assert.deepEqual(normalized.map((item) => item.id), [ITEM.id, second.id]);
+  const normalized = normalizeRecentPlays([ITEM, second, ITEM, { broken: true }]);
+  assert.deepEqual(normalized.map((item) => item.id), [second.id, ITEM.id]);
 
   const merged = mergeRecentPlay(normalized, { ...second, episodeIndex: 5, episodeNumber: 6, episodeTitle: "第 06 集" });
   assert.deepEqual(merged.map((item) => item.id), [second.id, ITEM.id]);
@@ -91,6 +97,7 @@ test("最近播放重新渲染后会解除清空按钮忙碌态", async () => {
 
   assert.equal(dom.clearRecentButton.disabled, false);
   assert.equal(dom.retryRecentButton.disabled, false);
+  assert.equal(dom.recentList.textContent, "还没有播放记录");
 });
 
 test("最近播放写入与删除任务严格按触发顺序执行", async () => {
@@ -123,18 +130,24 @@ test("最近播放写入与删除任务严格按触发顺序执行", async () =>
   assert.deepEqual(events, ["write:start", "write:end", "remove"]);
 });
 
-test("最近播放卡片不再包含跳转箭头，并提供紧凑布局与移除动效", async () => {
-  const [viewSource, styleSource, responsiveSource] = await Promise.all([
+test("最近播放卡片使用纵向片单布局，并提供移除动效", async () => {
+  const [viewSource, styleSource, templateSource, appSource] = await Promise.all([
     fs.readFile(path.join(__dirname, "../public/assets/js/views/recent-view.js"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/css/search.css"), "utf8"),
-    fs.readFile(path.join(__dirname, "../public/assets/css/responsive.css"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/templates/search-template.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/app.js"), "utf8"),
   ]);
 
   assert.doesNotMatch(viewSource, /recent-arrow|arrow\.textContent\s*=\s*["']→["']/);
   assert.match(styleSource, /\.recent-item\.is-removing/);
-  assert.match(styleSource, /@keyframes recent-item-remove/);
-  assert.match(responsiveSource, /grid-auto-columns: minmax\(175px, 58%\)/);
-  assert.match(responsiveSource, /grid-auto-columns: minmax\(175px, 61%\)/);
+  assert.match(styleSource, /@keyframes collection-item-remove/);
+  assert.match(styleSource, /grid-template-columns: minmax\(0, 1fr\) 44px/);
+  assert.doesNotMatch(styleSource, /grid-auto-flow: column/);
+  assert.match(templateSource, /role="tablist"/);
+  assert.match(templateSource, /id="recentTab"/);
+  assert.match(templateSource, /id="watchlistTab"/);
+  assert.match(appSource, /function handleLibraryTabKeydown/);
+  assert.match(appSource, /ArrowLeft/);
 });
 
 test("最近播放移除动效会等待当前卡片动画结束", async () => {

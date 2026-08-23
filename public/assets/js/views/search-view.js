@@ -146,7 +146,38 @@ function buildPagination(pagination, onPage) {
   return nav;
 }
 
-export function renderSearchResults(dom, results, pagination, onSelect, onPage, setSearchMessage) {
+function buildWatchlistButton(item, active, onToggle) {
+  const button = document.createElement("button");
+  const icon = document.createElement("span");
+  const label = document.createElement("span");
+
+  button.type = "button";
+  button.className = "watchlist-toggle result-watchlist-toggle";
+  button.dataset.watchlistUrl = item.detailUrl || "";
+  button.setAttribute("aria-pressed", String(active));
+  button.title = active ? "移出待看" : "加入待看";
+  icon.className = "watchlist-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = active ? "★" : "☆";
+  label.className = "watchlist-label";
+  label.textContent = active ? "已加入" : "待看";
+  button.append(icon, label);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onToggle(item, button);
+  });
+  return button;
+}
+
+export function renderSearchResults(
+  dom,
+  results,
+  pagination,
+  onSelect,
+  onPage,
+  setSearchMessage,
+  options = {},
+) {
   dom.searchResults.innerHTML = "";
 
   if (!results.length) {
@@ -159,15 +190,17 @@ export function renderSearchResults(dom, results, pagination, onSelect, onPage, 
   list.className = "result-list";
 
   results.forEach((item) => {
-    const button = document.createElement("button");
+    const article = document.createElement("article");
+    const playButton = document.createElement("button");
     const body = document.createElement("span");
     const title = document.createElement("span");
     const meta = document.createElement("span");
     const actors = buildActors(item.actors);
     const desc = document.createElement("span");
 
-    button.type = "button";
-    button.className = "result-item";
+    article.className = "result-item";
+    playButton.type = "button";
+    playButton.className = "result-play";
     body.className = "result-body";
     title.className = "result-title";
     meta.className = "result-meta";
@@ -180,9 +213,17 @@ export function renderSearchResults(dom, results, pagination, onSelect, onPage, 
     if (meta.textContent) body.append(meta);
     if (actors) body.append(actors);
     if (desc.textContent) body.append(desc);
-    button.append(buildCover(item), body);
-    button.addEventListener("click", () => onSelect(item, button));
-    list.appendChild(button);
+    playButton.append(buildCover(item), body);
+    playButton.addEventListener("click", () => onSelect(item, playButton));
+    article.append(
+      playButton,
+      buildWatchlistButton(
+        item,
+        options.isWatchlisted?.(item.detailUrl) || false,
+        options.onToggleWatchlist || (() => {}),
+      ),
+    );
+    list.appendChild(article);
   });
 
   dom.searchResults.appendChild(list);
@@ -201,19 +242,24 @@ export function setSearchResultsBusy(dom, busy) {
   dom.searchResults.classList.toggle("is-loading", busy);
   dom.searchResults.setAttribute("aria-busy", String(busy));
   dom.searchResults.querySelectorAll("button").forEach((button) => {
-    button.disabled = busy || button.classList.contains("is-current");
+    button.disabled = busy || button.classList.contains("is-current") || button.dataset.watchlistBusy === "true";
   });
 }
 
 export function setResultButtonsBusy(activeButton) {
-  document.querySelectorAll(".result-item").forEach((button) => {
-    button.disabled = true;
-    button.classList.toggle("is-selected", button === activeButton);
+  document.querySelectorAll(".result-item").forEach((item) => {
+    item.classList.toggle("is-selected", item.querySelector(".result-play") === activeButton);
+    item.querySelectorAll("button").forEach((button) => {
+      button.disabled = true;
+    });
   });
 }
 
 export function unlockResultButtons() {
-  document.querySelectorAll(".result-item").forEach((button) => {
-    button.disabled = false;
+  document.querySelectorAll(".result-item").forEach((item) => {
+    item.classList.remove("is-selected");
+    item.querySelectorAll("button").forEach((button) => {
+      button.disabled = button.dataset.watchlistBusy === "true";
+    });
   });
 }

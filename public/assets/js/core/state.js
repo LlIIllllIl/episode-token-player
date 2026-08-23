@@ -10,6 +10,7 @@ export const state = {
   sourceDetail: null,
   currentSourceId: "",
   recentPlays: [],
+  watchlist: [],
   resolveSerial: 0,
   aiChatEnabled: false,
 };

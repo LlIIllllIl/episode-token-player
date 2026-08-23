@@ -4,6 +4,10 @@ function cleanString(value) {
   return String(value || "").trim();
 }
 
+function sortRecentPlays(left, right) {
+  return right.updatedAt - left.updatedAt || left.id.localeCompare(right.id);
+}
+
 export function normalizeRecentPlay(item = {}) {
   const id = cleanString(item.id).toLowerCase();
   const detailUrl = cleanString(item.detailUrl);
@@ -19,6 +23,8 @@ export function normalizeRecentPlay(item = {}) {
     ? rawEpisodeNumber
     : episodeIndex + 1;
 
+  const updatedAt = Number(item.updatedAt);
+
   return {
     id,
     detailUrl,
@@ -27,7 +33,7 @@ export function normalizeRecentPlay(item = {}) {
     episodeIndex,
     episodeNumber,
     episodeTitle: cleanString(item.episodeTitle) || `第 ${episodeNumber} 集`,
-    updatedAt: Number(item.updatedAt || 0),
+    updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
   };
 }
 
@@ -44,7 +50,7 @@ export function normalizeRecentPlays(items) {
     }
     seen.add(normalized.id);
     return [normalized];
-  });
+  }).sort(sortRecentPlays);
 }
 
 export function mergeRecentPlay(items, item, maxItems = 10) {
@@ -53,5 +59,7 @@ export function mergeRecentPlay(items, item, maxItems = 10) {
     return normalizeRecentPlays(items).slice(0, maxItems);
   }
 
-  return [normalized, ...normalizeRecentPlays(items).filter((current) => current.id !== normalized.id)].slice(0, maxItems);
+  return [normalized, ...normalizeRecentPlays(items).filter((current) => current.id !== normalized.id)]
+    .sort(sortRecentPlays)
+    .slice(0, maxItems);
 }

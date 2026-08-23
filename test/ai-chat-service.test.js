@@ -171,6 +171,25 @@ test("Responses 流解析累积正文并在 completed 结束", async () => {
   ]);
 });
 
+test("AI 单轮正文超过上限时中止，避免服务端持续累积", async () => {
+  const service = createAiChatService(createConfig({ aiTools: [] }), {
+    async fetchImpl() {
+      return createSseResponse([
+        sseEvent({ type: "response.output_text.delta", delta: "x".repeat(3001) }),
+        sseEvent({ type: "response.completed" }),
+      ]);
+    },
+  });
+
+  await assert.rejects(
+    service.openStream({
+      persona: "sulong",
+      messages: [{ role: "user", content: "你好" }],
+    }).then(collect),
+    (error) => error.statusCode === 502 && /回答过长/.test(error.message),
+  );
+});
+
 test("web_search_call 产出 activity 事件", async () => {
   const stream = createSseResponse([
     sseEvent({

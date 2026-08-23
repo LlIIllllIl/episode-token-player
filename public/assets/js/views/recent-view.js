@@ -3,6 +3,20 @@ function setMessage(dom, text, type = "") {
   dom.recentMessage.dataset.type = type;
 }
 
+function renderEmptyState(list, text, type = "") {
+  const documentRef = list.ownerDocument || globalThis.document;
+
+  if (!documentRef?.createElement || typeof list.appendChild !== "function") {
+    list.textContent = text;
+    return;
+  }
+
+  const empty = documentRef.createElement("p");
+  empty.className = `collection-empty${type ? ` is-${type}` : ""}`;
+  empty.textContent = text;
+  list.appendChild(empty);
+}
+
 const RECENT_REMOVE_FALLBACK_MS = 320;
 
 function buildRecentItem(item, onSelect, onRemove) {
@@ -16,9 +30,11 @@ function buildRecentItem(item, onSelect, onRemove) {
 
   row.className = "recent-item";
   row.dataset.recentId = item.id;
+  row.setAttribute("role", "listitem");
   jumpButton.type = "button";
   jumpButton.className = "recent-jump";
   jumpButton.title = `继续播放 ${item.dramaName} ${item.episodeTitle}`;
+  jumpButton.setAttribute("aria-label", `继续观看：${item.dramaName}，${item.episodeTitle}`);
   playMark.className = "recent-play-mark";
   playMark.textContent = "▶";
   playMark.setAttribute("aria-hidden", "true");
@@ -70,6 +86,7 @@ export async function animateRecentRemoval(row) {
 export function renderRecentLoading(dom) {
   dom.recentSection.classList.remove("hidden");
   dom.recentList.innerHTML = "";
+  dom.recentList.removeAttribute("role");
   dom.recentList.classList.add("is-loading");
   dom.recentList.setAttribute("aria-busy", "true");
   dom.clearRecentButton.classList.add("hidden");
@@ -87,11 +104,13 @@ export function renderRecentLoading(dom) {
 export function renderRecentError(dom, message = "最近播放暂时没同步上") {
   dom.recentSection.classList.remove("hidden");
   dom.recentList.innerHTML = "";
+  dom.recentList.removeAttribute("role");
   dom.recentList.classList.remove("is-loading");
   dom.recentList.removeAttribute("aria-busy");
   dom.clearRecentButton.classList.add("hidden");
   dom.retryRecentButton.classList.remove("hidden");
   dom.retryRecentButton.disabled = false;
+  renderEmptyState(dom.recentList, "暂时无法同步继续观看记录", "warn");
   setMessage(dom, message, "warn");
 }
 
@@ -104,12 +123,15 @@ export function renderRecentPlays(dom, items, onSelect, onRemove) {
   dom.clearRecentButton.disabled = false;
 
   if (items.length === 0) {
-    dom.recentSection.classList.add("hidden");
+    dom.recentList.removeAttribute("role");
     dom.clearRecentButton.classList.add("hidden");
-    setMessage(dom, "");
+    dom.recentSection.classList.remove("hidden");
+    renderEmptyState(dom.recentList, "还没有播放记录");
+    setMessage(dom, "播放任意一集后会出现在这里", "");
     return;
   }
 
+  dom.recentList.setAttribute("role", "list");
   items.forEach((item) => dom.recentList.appendChild(buildRecentItem(item, onSelect, onRemove)));
   dom.recentSection.classList.remove("hidden");
   dom.clearRecentButton.classList.remove("hidden");

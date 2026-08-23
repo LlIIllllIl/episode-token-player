@@ -20,6 +20,11 @@ import { renderMarkdownInto } from "./mascot-markdown.js";
 const MAX_MESSAGES = 24;
 const MAX_HISTORY_CHARS = 15000;
 const MAX_HISTORY_IMAGES = 4;
+const MAX_HISTORY_IMAGE_CHARS = 12 * 1024 * 1024;
+const MAX_RESPONSE_IMAGE_CHARS = 8 * 1024 * 1024;
+const MAX_IMAGE_DATA_CHARS = 8 * 1024 * 1024;
+const MAX_RESPONSE_CHARS = 3000;
+const MAX_SSE_BUFFER_CHARS = 10 * 1024 * 1024;
 // 搜索接口本身已按页返回；这里仅保留一个异常响应保护值，避免超大响应撑爆内存。
 const MAX_HISTORY_RESULTS = 50;
 const FOCUSABLE_SELECTOR = [
@@ -52,9 +57,6 @@ function normalizeHistory(input) {
     .map((message) => ({
       role: message.role,
       content: message.content.trim(),
-      ...(Array.isArray(message.images) && message.images.length > 0
-        ? { images: message.images.filter((src) => typeof src === "string" && src).slice(0, MAX_HISTORY_IMAGES) }
-        : {}),
     }));
 }
 
@@ -66,6 +68,38 @@ function trimHistoryToBudget(history) {
     totalCharacters -= history[0].content.length;
     history.shift();
   }
+  return history;
+}
+
+// 图片不是文本预算的一部分，单独限制每个角色的 Base64 总量，避免聊天历史
+// 在页面内存中长期累积大图。优先保留最近的图片。
+function trimHistoryImages(history) {
+  let remaining = MAX_HISTORY_IMAGE_CHARS;
+
+  for (let messageIndex = history.length - 1; messageIndex >= 0; messageIndex -= 1) {
+    const message = history[messageIndex];
+    if (!Array.isArray(message?.images)) {
+      continue;
+    }
+
+    const candidates = message.images.slice(-MAX_HISTORY_IMAGES);
+    const kept = [];
+    for (let imageIndex = candidates.length - 1; imageIndex >= 0; imageIndex -= 1) {
+      const src = candidates[imageIndex];
+      if (typeof src !== "string" || !src || src.length > remaining) {
+        continue;
+      }
+      kept.unshift(src);
+      remaining -= src.length;
+    }
+
+    if (kept.length > 0) {
+      message.images = kept.slice(-MAX_HISTORY_IMAGES);
+    } else {
+      delete message.images;
+    }
+  }
+
   return history;
 }
 
@@ -253,6 +287,9 @@ async function consumeSse(response, handlers) {
     while (true) {
       const { done, value } = await reader.read();
       buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+        throw new Error("AI 回应过大，已停止接收");
+      }
       buffer = buffer.replace(/\r\n/g, "\n");
 
       let boundary = buffer.indexOf("\n\n");
@@ -323,10 +360,25 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   let pageController = null;
   let revealFrame = 0;
   let focusTimer = null;
+  let inputUiFrame = 0;
+  let isComposing = false;
+  const usesCompactComposer = Boolean(windowRef.matchMedia?.("(max-width: 640px)").matches);
 
   function setStatus(text, type = "") {
     status.textContent = text || "";
     status.dataset.type = type;
+  }
+
+  function pruneRenderedHistoryImages(history) {
+    const retainedSources = new Set(
+      history.flatMap((message) => (Array.isArray(message.images) ? message.images : [])),
+    );
+    messagesElement.querySelectorAll(".mascot-chat-image img").forEach((image) => {
+      const src = image.getAttribute("src") || "";
+      if (!retainedSources.has(src)) {
+        image.closest(".mascot-chat-image")?.remove();
+      }
+    });
   }
 
   function setChatPaginationBusy(section, busy) {
@@ -366,6 +418,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     updateComposerState();
     setChatPaginationBusy(currentSection, true);
     setStatus(`正在捞第 ${target.page} 页…`);
+    let nextSection = null;
     try {
       const params = new URLSearchParams({
         wd: keyword,
@@ -380,7 +433,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
 
       message.results = items;
       message.pagination = data.pagination || null;
-      const nextSection = createHistoryResults(message);
+      nextSection = createHistoryResults(message);
       currentSection.replaceWith(nextSection);
       setStatus(`已显示第 ${message.pagination?.currentPage || target.page} / ${message.pagination?.totalPages || target.page} 页`, "ok");
       scrollToLatest(messagesElement, "auto");
@@ -397,13 +450,19 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         updateComposerState();
       }
     }
+
+    return nextSection;
   }
 
   function createHistoryResults(message, preserveHistory) {
     let section = null;
-    const onPage = (target) => {
+    const onPage = async (target) => {
       preserveHistory?.();
-      return loadChatSearchPage(message, section, target);
+      const nextSection = await loadChatSearchPage(message, section, target);
+      if (nextSection) {
+        section = nextSection;
+      }
+      return nextSection;
     };
     section = createResultsElement(
       root,
@@ -416,19 +475,60 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   }
 
   function updateComposerState() {
-    const hasText = Boolean(input.value.trim());
+    const hasText = /\S/.test(input.value);
     const isPageBusy = Boolean(pageController);
-    sendButton.disabled = isBusy || isPageBusy || !hasText;
-    sendButton.hidden = isBusy;
-    stopButton.hidden = !isBusy;
-    input.disabled = isBusy || isPageBusy;
-    newButton.disabled = isBusy || isPageBusy;
-    closeButton.disabled = false;
+    const composerDisabled = isBusy || isPageBusy;
+    const sendDisabled = composerDisabled || !hasText;
+
+    if (sendButton.disabled !== sendDisabled) {
+      sendButton.disabled = sendDisabled;
+    }
+    if (sendButton.hidden !== isBusy) {
+      sendButton.hidden = isBusy;
+    }
+    if (stopButton.hidden === isBusy) {
+      stopButton.hidden = !isBusy;
+    }
+    if (input.disabled !== composerDisabled) {
+      input.disabled = composerDisabled;
+    }
+    if (newButton.disabled !== composerDisabled) {
+      newButton.disabled = composerDisabled;
+    }
+    if (closeButton.disabled) {
+      closeButton.disabled = false;
+    }
+  }
+
+  function resizeInputNow() {
+    if (usesCompactComposer) {
+      input.style.removeProperty("height");
+      return;
+    }
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
+  }
+
+  function scheduleInputUi() {
+    if (inputUiFrame) {
+      return;
+    }
+
+    const requestFrame = windowRef.requestAnimationFrame || ((callback) => windowRef.setTimeout(callback, 0));
+    inputUiFrame = requestFrame(() => {
+      inputUiFrame = 0;
+      if (!isComposing && !usesCompactComposer) {
+        resizeInputNow();
+      }
+      updateComposerState();
+    });
   }
 
   function resizeInput() {
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
+    if (isComposing) {
+      return;
+    }
+    resizeInputNow();
   }
 
   function renderHistory() {
@@ -502,6 +602,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     overlay.hidden = false;
     shell.inert = true;
     root.body?.classList.add("mascot-chat-open");
+    root.dispatchEvent(new CustomEvent("mascot:chat-visibility", { detail: { open: true } }));
     windowRef.cancelAnimationFrame?.(revealFrame);
     revealFrame = windowRef.requestAnimationFrame?.(() => overlay.classList.add("is-open")) || 0;
     windowRef.clearTimeout(focusTimer);
@@ -524,6 +625,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     overlay.classList.remove("is-open");
     shell.inert = false;
     root.body?.classList.remove("mascot-chat-open");
+    root.dispatchEvent(new CustomEvent("mascot:chat-visibility", { detail: { open: false } }));
     windowRef.clearTimeout(focusTimer);
     focusTimer = null;
 
@@ -569,7 +671,9 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   function appendUserMessage(content) {
     const history = trimHistoryToBudget(histories.get(activePersona) || []);
     history.push({ role: "user", content });
-    histories.set(activePersona, history.slice(-MAX_MESSAGES));
+    const limitedHistory = trimHistoryImages(history.slice(-MAX_MESSAGES));
+    histories.set(activePersona, limitedHistory);
+    pruneRenderedHistoryImages(limitedHistory);
 
     if (messagesElement.querySelector(".mascot-chat-welcome")) {
       messagesElement.replaceChildren();
@@ -609,6 +713,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     let receivedDone = false;
     let streamError = null;
     let historyCommitted = false;
+    let resultsSection = null;
 
     // 状态提示写在气泡里，首个正文增量到达前被替换；
     // 正文开始后再次出现的活动（如先写字再画图）也回到气泡内提示。
@@ -635,7 +740,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       }
       const history = trimHistoryToBudget(histories.get(requestPersona) || []);
       history.push(assistantMessage);
-      histories.set(requestPersona, history.slice(-MAX_MESSAGES));
+      const limitedHistory = trimHistoryImages(history.slice(-MAX_MESSAGES));
+      histories.set(requestPersona, limitedHistory);
+      if (requestPersona === activePersona) {
+        pruneRenderedHistoryImages(limitedHistory);
+      }
       historyCommitted = true;
     }
 
@@ -657,7 +766,8 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         method: "POST",
         body: {
           persona: requestPersona,
-          messages: histories.get(requestPersona),
+          // 图片和搜片卡片只用于当前页面展示，不能随下一轮请求重复上传。
+          messages: normalizeHistory(histories.get(requestPersona)),
         },
         signal: controller.signal,
         rawResponse: true,
@@ -673,7 +783,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           if (!delta || requestController !== controller) {
             return;
           }
-          assistantMessage.content += delta;
+          const nextContent = assistantMessage.content + delta;
+          if (nextContent.length > MAX_RESPONSE_CHARS) {
+            throw new Error("AI 回应过长，已自动停止");
+          }
+          assistantMessage.content = nextContent;
           commitAssistantMessage();
           renderMarkdownInto(rendered.bubble, assistantMessage.content);
           scrollToLatest(messagesElement, "auto");
@@ -700,6 +814,16 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
             return;
           }
           const src = `data:image/png;base64,${data.result}`;
+          const currentImages = assistantMessage.images || [];
+          const currentImageChars = currentImages.reduce((total, image) => total + image.length, 0);
+          if (
+            data.result.length > MAX_IMAGE_DATA_CHARS
+            || currentImages.length >= MAX_HISTORY_IMAGES
+            || currentImageChars + src.length > MAX_RESPONSE_IMAGE_CHARS
+          ) {
+            setStatus("图片过大或过多，已跳过", "warn");
+            return;
+          }
           const figure = root.createElement("figure");
           figure.className = "mascot-chat-image";
           const img = root.createElement("img");
@@ -708,8 +832,16 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           img.loading = "lazy";
           figure.append(img);
           rendered.item.append(figure);
-          assistantMessage.images = [...(assistantMessage.images || []), src].slice(-MAX_HISTORY_IMAGES);
+          assistantMessage.images = [...currentImages, src];
+          while (rendered.item.querySelectorAll(".mascot-chat-image").length > MAX_HISTORY_IMAGES) {
+            rendered.item.querySelector(".mascot-chat-image")?.remove();
+          }
           commitAssistantMessage();
+          const limitedHistory = trimHistoryImages(histories.get(requestPersona) || []);
+          histories.set(requestPersona, limitedHistory);
+          if (requestPersona === activePersona) {
+            pruneRenderedHistoryImages(limitedHistory);
+          }
           scrollToLatest(messagesElement, "auto");
         },
         results(data) {
@@ -723,7 +855,13 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
             .filter((entry) => entry && typeof entry.title === "string" && entry.title.trim())
             .slice(-MAX_HISTORY_RESULTS);
           commitAssistantMessage();
-          rendered.item.append(createHistoryResults(assistantMessage, commitAssistantMessage));
+          const nextSection = createHistoryResults(assistantMessage, commitAssistantMessage);
+          if (resultsSection?.parentNode === rendered.item) {
+            resultsSection.replaceWith(nextSection);
+          } else {
+            rendered.item.append(nextSection);
+          }
+          resultsSection = nextSection;
           scrollToLatest(messagesElement, "auto");
         },
         done() {
@@ -813,8 +951,14 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     void sendMessage();
   });
   input.addEventListener("input", () => {
-    resizeInput();
-    updateComposerState();
+    scheduleInputUi();
+  });
+  input.addEventListener("compositionstart", () => {
+    isComposing = true;
+  });
+  input.addEventListener("compositionend", () => {
+    isComposing = false;
+    scheduleInputUi();
   });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

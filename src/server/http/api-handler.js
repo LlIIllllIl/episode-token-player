@@ -21,6 +21,17 @@ function sendRecentPlayError(res, error) {
   });
 }
 
+function sendWatchlistError(res, error) {
+  const statusCode = Number(error.statusCode || 503);
+  if (statusCode >= 500) {
+    console.error(`待看清单数据库操作失败：${error.message}`);
+  }
+  sendJson(res, statusCode, {
+    ok: false,
+    message: statusCode >= 500 ? "待看清单暂时不可用" : error.message,
+  });
+}
+
 function waitForDrain(res, signal) {
   if (res.destroyed || res.writableEnded || signal?.aborted) {
     return Promise.resolve(false);
@@ -187,7 +198,7 @@ function errorStatus(error, fallbackMessage) {
   return /URL|只允许|分页链接/.test(error?.message || "") ? 400 : 502;
 }
 
-function createApiHandler({ config, recentPlayStore, announcementStore, aiChatService, tskscnService }) {
+function createApiHandler({ config, recentPlayStore, watchlistStore, announcementStore, aiChatService, tskscnService }) {
   const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
     ? Boolean(aiChatService.isConfigured())
     : Boolean(aiChatService);
@@ -245,6 +256,50 @@ function createApiHandler({ config, recentPlayStore, announcementStore, aiChatSe
         sendMethodNotAllowed(res, ["GET", "HEAD", "PUT", "DELETE"]);
       } catch (error) {
         sendRecentPlayError(res, error);
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/watchlist") {
+      try {
+        if (readMethod) {
+          const items = await watchlistStore.list();
+          sendJson(res, 200, { ok: true, items });
+          return;
+        }
+
+        if (req.method === "PUT") {
+          const input = await readJsonBody(req);
+          const item = await watchlistStore.upsert(input);
+          sendJson(res, 200, { ok: true, item });
+          return;
+        }
+
+        if (req.method === "DELETE") {
+          const deletedCount = await watchlistStore.clear();
+          sendJson(res, 200, { ok: true, deletedCount });
+          return;
+        }
+
+        sendMethodNotAllowed(res, ["GET", "HEAD", "PUT", "DELETE"]);
+      } catch (error) {
+        sendWatchlistError(res, error);
+      }
+      return;
+    }
+
+    if (parsed.pathname.startsWith("/api/watchlist/")) {
+      if (req.method !== "DELETE") {
+        sendMethodNotAllowed(res, ["DELETE"]);
+        return;
+      }
+
+      try {
+        const id = parsed.pathname.slice("/api/watchlist/".length);
+        const removed = await watchlistStore.remove(id);
+        sendJson(res, 200, { ok: true, removed });
+      } catch (error) {
+        sendWatchlistError(res, error);
       }
       return;
     }

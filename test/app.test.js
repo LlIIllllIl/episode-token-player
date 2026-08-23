@@ -27,6 +27,7 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
       },
       tskscnService: {},
       recentPlayStore: createStore("recent_plays"),
+      watchlistStore: createStore("watchlist_items"),
       announcementStore: createStore("update_announcements"),
       accessLogStore,
     },
@@ -37,6 +38,7 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
 
   assert.deepEqual(initialized, [
     "recent_plays",
+    "watchlist_items",
     "update_announcements",
     "access_logs",
     "access_logs:flush",

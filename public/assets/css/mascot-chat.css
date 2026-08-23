@@ -699,10 +699,20 @@ button.mascot-chat-stop[hidden] {
 }
 
 @media (max-width: 640px) {
+  /* iOS Chrome 对带 transform 的全屏弹窗输入合成较慢，聊天期间保持原生层。 */
+  .mascot-chat.is-open .mascot-chat-dialog,
+  .mascot-chat.is-open .mascot-chat-dialog[data-persona="pangbao"] {
+    transform: none;
+    transition: none;
+  }
+
   .mascot-chat {
     align-items: end;
     /* 顶部不留缝：底部卡片自身有圆角，缝隙会透出未压暗的页面 */
     padding: 0 0 max(8px, env(safe-area-inset-bottom));
+    /* 移动 Chrome 键盘弹出时会频繁重算视口，避免全屏模糊层同步重绘。 */
+    backdrop-filter: none;
+    background: rgba(59, 43, 52, 0.84);
   }
 
   .mascot-chat-dialog,
@@ -766,6 +776,12 @@ button.mascot-chat-stop[hidden] {
   .mascot-chat-composer {
     gap: 8px;
     padding: 12px 10px max(11px, env(safe-area-inset-bottom));
+  }
+
+  .mascot-chat-composer textarea {
+    height: 48px;
+    min-height: 48px;
+    max-height: 48px;
   }
 
   button.mascot-chat-send,

@@ -1,5 +1,5 @@
 import { PAGE_COPY, ROUTES } from "../core/constants.js?v=auth-message-fix-20260705";
-import { destroyHlsPlayback } from "../services/hls-playback.js?v=hls-buffer-120s-20260817";
+import { clearUnifiedMediaSource } from "../services/unified-media-player.js?v=vidstack-1.15.6-20260823";
 
 const MESSAGE_TYPES = ["warn", "error", "ok", "success"];
 
@@ -40,12 +40,7 @@ export function setHero(dom, title, hint) {
 }
 
 export function stopPlayback(dom) {
-  destroyHlsPlayback(dom.player);
-  dom.player.pause();
-  dom.player.removeAttribute("src");
-  dom.player.preload = "metadata";
-  delete dom.player.dataset.playbackUrl;
-  dom.player.load();
+  clearUnifiedMediaSource(dom.player);
   dom.webPlayer.src = "about:blank";
 }
 
@@ -101,7 +96,7 @@ export function showPlayerPage(dom, dramaName, { updateHash = true } = {}) {
 export function unlockSearchActions(dom) {
   dom.searchButton.disabled = false;
   dom.clearSearchButton.disabled = false;
-  document.querySelectorAll(".result-item, .source-switch").forEach((button) => {
-    button.disabled = false;
+  document.querySelectorAll(".result-item button, .source-switch").forEach((button) => {
+    button.disabled = button.dataset.watchlistBusy === "true";
   });
 }

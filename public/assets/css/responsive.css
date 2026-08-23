@@ -124,8 +124,56 @@
     max-width: 190px;
   }
 
-  .recent-list {
-    grid-auto-columns: minmax(175px, 58%);
+  .library-drawer {
+    padding:
+      max(0px, env(safe-area-inset-top, 0px))
+      0
+      0
+      0;
+    backdrop-filter: blur(1px);
+  }
+
+  .library-drawer-panel {
+    width: 100%;
+    max-height: min(80dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 12px));
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 -5px 0 rgba(71, 52, 63, 0.26);
+    grid-template-rows: 22px auto minmax(0, 1fr);
+    transform: translateY(28px);
+  }
+
+  .library-drawer-handle {
+    width: 46px;
+    height: 4px;
+    margin: 9px auto;
+    border-radius: 4px;
+    background: rgba(71, 52, 63, 0.34);
+    display: block;
+    pointer-events: none;
+  }
+
+  .library-drawer-head {
+    padding: 0 14px 12px 18px;
+  }
+
+  .library-drawer-scroll {
+    max-height: min(60dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 156px));
+    padding: 0 14px max(14px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .collection-panel-head {
+    align-items: flex-start;
+  }
+
+  .collection-message {
+    padding-top: 9px;
+  }
+
+  .collection-list {
+    gap: 9px;
   }
 
   .result-item {
@@ -160,6 +208,12 @@
 
   .player-drama-title {
     font-size: 1.65rem;
+  }
+
+  .player-watchlist-toggle {
+    min-height: 40px;
+    padding: 5px 7px;
+    font-size: 0.76rem;
   }
 
   .player-card {
@@ -206,12 +260,12 @@
     display: none;
   }
 
-  .recent-head {
+  .collection-panel-head {
     align-items: flex-start;
   }
 
-  .recent-list {
-    grid-auto-columns: minmax(175px, 61%);
+  .collection-actions {
+    justify-content: flex-end;
   }
 
   .episode-list {
@@ -243,23 +297,39 @@
     transform: none;
   }
 
+  .watchlist-item:hover,
   .recent-item:hover {
-    box-shadow: 2px 2px 0 rgba(71, 52, 63, 0.78);
+    box-shadow: 2px 2px 0 rgba(41, 31, 41, 0.78);
     transform: none;
   }
 
+  button.watchlist-play:hover,
   button.recent-jump:hover {
     color: var(--text-primary);
     background: transparent;
     box-shadow: none;
   }
 
+  button.watchlist-remove:hover,
   button.recent-remove:hover {
-    border-style: dashed;
+    border-left-style: dashed;
     color: var(--text-secondary);
-    background: var(--card-bg);
+    background: rgba(255, 255, 255, 0.2);
     box-shadow: none;
-    transform: translateY(-50%);
+    transform: none;
+  }
+
+  button.library-tab:hover {
+    color: var(--text-secondary);
+    background: transparent;
+    box-shadow: none;
+  }
+
+  button.library-tab.is-active:hover {
+    border-color: var(--wang-pink-deep, var(--card-border));
+    color: var(--stage-ink, var(--text-primary));
+    background: var(--wang-pink-soft, var(--sticky-pink));
+    box-shadow: 2px 2px 0 rgba(41, 31, 41, 0.62);
   }
 
   .episode-button:hover {
