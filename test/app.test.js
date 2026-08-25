@@ -29,6 +29,7 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
       recentPlayStore: createStore("recent_plays"),
       watchlistStore: createStore("watchlist_items"),
       announcementStore: createStore("update_announcements"),
+      chatUserMessageStore: createStore("chat_user_messages"),
       accessLogStore,
     },
   );
@@ -40,6 +41,7 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
     "recent_plays",
     "watchlist_items",
     "update_announcements",
+    "chat_user_messages",
     "access_logs",
     "access_logs:flush",
   ]);

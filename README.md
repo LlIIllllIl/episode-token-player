@@ -20,7 +20,8 @@
 
 ## MySQL 准备
 
-应用启动时会自动创建 `recent_plays`、`watchlist_items`、`update_announcements` 和 `access_logs` 表，
+应用启动时会自动创建 `recent_plays`、`watchlist_items`、`update_announcements`、
+`chat_user_messages` 和 `access_logs` 表，
 并为旧版 `recent_plays` 表补齐软删除字段和索引，但不会自动创建数据库或账号。
 首次部署先用管理员账号执行：
 
@@ -50,6 +51,9 @@ MySQL 在其他服务器时，把授权主机和 `MYSQL_HOST` 改成实际内网
 - 两者都是 AI 角色扮演，不是艺人本人，也不代表本人或其团队；
 - 两个角色的对话分别保存在页面内存中：关闭再打开对话框、切换角色都会保留（含生成的图片），刷新页面或关闭标签页即清空；
 - 浏览器只请求本服务的 `/api/chat`，不会接触 AI API Key。
+- 服务端会把每个通过校验和限流的请求中新追加的用户文本写入 MySQL
+  `chat_user_messages`，同时记录按可信代理规则解析的客户端 IP；不会保存 AI 输出，
+  也不会重复保存请求携带的历史消息。
 
 后端调用 OpenAI **Responses API**：
 

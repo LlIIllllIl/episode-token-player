@@ -298,6 +298,61 @@ test("AI 服务按 Responses 格式发送 Bearer 请求", async () => {
   assert.equal(JSON.stringify(request).includes("secret-key"), false);
 });
 
+test("AI 服务通过校验和限流后只提交本次用户输入", async () => {
+  const sequence = [];
+  const accepted = [];
+  const service = createAiChatService(createConfig({ aiTools: [] }), {
+    async fetchImpl() {
+      sequence.push("fetch");
+      return createSseResponse([sseEvent({ type: "response.completed" })]);
+    },
+  });
+
+  await collect(await service.openStream({
+    persona: "pangbao",
+    messages: [
+      { role: "user", content: "历史输入" },
+      { role: "assistant", content: "历史输出" },
+      { role: "user", content: "  本次输入  " },
+    ],
+  }, {
+    clientKey: "client-a",
+    async onUserInputAccepted(message) {
+      sequence.push("record");
+      accepted.push(message);
+    },
+  }));
+
+  assert.deepEqual(sequence, ["record", "fetch"]);
+  assert.deepEqual(accepted, [{ persona: "pangbao", content: "本次输入" }]);
+});
+
+test("无效或被限流的 AI 请求不会提交用户输入", async () => {
+  const accepted = [];
+  const service = createAiChatService(createConfig({ aiRateLimitMax: 1, aiRateLimitWindowMs: 1000 }), {
+    async fetchImpl() {
+      return createSseResponse([sseEvent({ type: "response.completed" })]);
+    },
+  });
+  const onUserInputAccepted = async (message) => accepted.push(message);
+  const validInput = { persona: "sulong", messages: [{ role: "user", content: "你好" }] };
+
+  await assert.rejects(
+    service.openStream({
+      persona: "sulong",
+      messages: [{ role: "assistant", content: "不是用户输入" }],
+    }, { clientKey: "client-a", onUserInputAccepted }),
+    (error) => error.statusCode === 400,
+  );
+  await collect(await service.openStream(validInput, { clientKey: "client-a", onUserInputAccepted }));
+  await assert.rejects(
+    service.openStream(validInput, { clientKey: "client-a", onUserInputAccepted }),
+    (error) => error.statusCode === 429,
+  );
+
+  assert.deepEqual(accepted, [{ persona: "sulong", content: "你好" }]);
+});
+
 test("AI_TOOLS 驱动工具下发，默认两个内置工具全开", async () => {
   const calls = [];
   const makeService = (config) => createAiChatService(config, {

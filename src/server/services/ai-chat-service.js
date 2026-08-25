@@ -655,7 +655,7 @@ function createAiChatService(config, dependencies = {}) {
     now,
   });
 
-  async function openStream(input, { clientKey, signal } = {}) {
+  async function openStream(input, { clientKey, signal, onUserInputAccepted } = {}) {
     if (!isConfigured()) {
       throw createHttpError(503, "AI 对话暂未配置");
     }
@@ -670,6 +670,13 @@ function createAiChatService(config, dependencies = {}) {
     const retryAfterSeconds = takeRateLimit(clientKey);
     if (retryAfterSeconds > 0) {
       throw createHttpError(429, "聊得太快啦，稍等一下再继续", { retryAfterSeconds });
+    }
+    if (typeof onUserInputAccepted === "function") {
+      // 请求包含完整历史，持久化边界只暴露当前新增的最后一条用户消息。
+      await onUserInputAccepted({
+        persona: normalized.persona,
+        content: normalized.messages.at(-1).content,
+      });
     }
 
     const controller = new AbortController();

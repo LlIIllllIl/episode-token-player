@@ -6,6 +6,7 @@ const http = require("node:http");
 const { Readable } = require("node:stream");
 const test = require("node:test");
 const { createApiHandler } = require("../src/server/http/api-handler");
+const { createAiChatService } = require("../src/server/services/ai-chat-service");
 
 const TOKEN = "test-token";
 
@@ -13,21 +14,22 @@ function authHeaders(extra = {}) {
   return { authorization: `Bearer ${TOKEN}`, ...extra };
 }
 
-function createHandler(aiChatService) {
+function createHandler(aiChatService, chatUserMessageStore) {
   return createApiHandler({
     config: {
       playerToken: TOKEN,
       accessLogTrustedProxies: ["127.0.0.1", "::1"],
     },
     aiChatService,
+    chatUserMessageStore,
     recentPlayStore: {},
     announcementStore: {},
     tskscnService: {},
   });
 }
 
-async function withServer(aiChatService, callback) {
-  const handler = createHandler(aiChatService);
+async function withServer(aiChatService, callback, chatUserMessageStore) {
+  const handler = createHandler(aiChatService, chatUserMessageStore);
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch((error) => {
       res.writeHead(500);
@@ -97,6 +99,94 @@ test("AI 对话接口转发产品 SSE 事件并传入可信客户端 IP", async 
     assert.equal(calls[0].options.clientKey, "203.0.113.8");
     assert.equal(calls[0].options.signal instanceof AbortSignal, true);
   });
+});
+
+test("AI 对话接口只保存本次用户输入，不保存历史和 AI 输出", async () => {
+  const storedMessages = [];
+  const chatUserMessageStore = {
+    async append(message) {
+      storedMessages.push(message);
+    },
+  };
+  const aiChatService = {
+    async openStream(input, options) {
+      await options.onUserInputAccepted({
+        persona: input.persona,
+        content: input.messages.at(-1).content.trim(),
+      });
+      return (async function* stream() {
+        yield { type: "delta", content: "这是本次 AI 输出" };
+      }());
+    },
+  };
+
+  await withServer(aiChatService, async (origin) => {
+    const response = await fetch(`${origin}/api/chat`, {
+      method: "POST",
+      headers: authHeaders({
+        "content-type": "application/json",
+        "x-real-ip": "203.0.113.8",
+      }),
+      body: JSON.stringify({
+        persona: "pangbao",
+        messages: [
+          { role: "user", content: "历史用户输入" },
+          { role: "assistant", content: "历史 AI 输出" },
+          { role: "user", content: "  本次用户输入  " },
+        ],
+      }),
+    });
+    const body = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.match(body, /这是本次 AI 输出/);
+  }, chatUserMessageStore);
+
+  assert.deepEqual(storedMessages, [{
+    ip: "203.0.113.8",
+    persona: "pangbao",
+    content: "本次用户输入",
+  }]);
+  assert.doesNotMatch(JSON.stringify(storedMessages), /历史用户输入|历史 AI 输出|本次 AI 输出/);
+});
+
+test("用户输入写库失败时不调用 AI 服务", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let aiCalled = false;
+  const aiChatService = createAiChatService({
+    aiBaseUrl: "https://ai.example.test/v1",
+    aiApiKey: "test-key",
+    aiModel: "test-model",
+    aiTimeZone: "Asia/Shanghai",
+    aiTools: [],
+    aiReasoningEffort: "",
+    aiRequestTimeoutMs: 60000,
+    aiRateLimitMax: 20,
+    aiRateLimitWindowMs: 60000,
+  }, {
+    async fetchImpl() {
+      aiCalled = true;
+      throw new Error("upstream should not run");
+    },
+  });
+  const chatUserMessageStore = {
+    async append() {
+      throw new Error("database unavailable");
+    },
+  };
+
+  await withServer(aiChatService, async (origin) => {
+    const response = await fetch(`${origin}/api/chat`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ persona: "sulong", messages: [{ role: "user", content: "你好" }] }),
+    });
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { ok: false, message: "对话记录服务暂时不可用" });
+  }, chatUserMessageStore);
+
+  assert.equal(aiCalled, false);
 });
 
 test("AI SSE 转发遇到背压时等待 drain 再读取下一段", async () => {

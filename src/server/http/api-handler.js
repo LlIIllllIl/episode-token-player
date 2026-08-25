@@ -82,7 +82,9 @@ async function sendSse(res, event, payload, signal) {
 
 function sendChatError(res, error) {
   const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 502;
-  if (statusCode >= 500) {
+  if (error?.chatUserMessageWriteFailed) {
+    console.error(`用户输入数据库写入失败：${error.cause?.message || "unknown error"}`);
+  } else if (statusCode >= 500) {
     const upstreamDetails = error?.upstreamStatus ? `（上游 HTTP ${error.upstreamStatus}）` : "";
     console.error(`AI 对话失败：${error?.message || "unknown error"}${upstreamDetails}`);
   }
@@ -92,7 +94,7 @@ function sendChatError(res, error) {
   sendJson(res, statusCode, { ok: false, message: error?.message || "AI 对话暂时不可用" });
 }
 
-async function handleChatRequest(req, res, { config, aiChatService }) {
+async function handleChatRequest(req, res, { config, aiChatService, chatUserMessageStore }) {
   if (!aiChatService || typeof aiChatService.openStream !== "function") {
     sendJson(res, 503, { ok: false, message: "AI 对话暂未配置" });
     return;
@@ -109,6 +111,7 @@ async function handleChatRequest(req, res, { config, aiChatService }) {
   };
   try {
     const input = await readJsonBody(req, { maxBytes: 64 * 1024 });
+    const clientIp = getClientIp(req, config.accessLogTrustedProxies);
     const controller = new AbortController();
     req.once("aborted", () => controller.abort());
     res.once("close", () => {
@@ -118,8 +121,20 @@ async function handleChatRequest(req, res, { config, aiChatService }) {
     });
 
     const stream = await aiChatService.openStream(input, {
-      clientKey: getClientIp(req, config.accessLogTrustedProxies),
+      clientKey: clientIp,
       signal: controller.signal,
+      onUserInputAccepted: typeof chatUserMessageStore?.append === "function"
+        ? async (message) => {
+          try {
+            await chatUserMessageStore.append({ ...message, ip: clientIp });
+          } catch (cause) {
+            const error = new Error("对话记录服务暂时不可用", { cause });
+            error.statusCode = 503;
+            error.chatUserMessageWriteFailed = true;
+            throw error;
+          }
+        }
+        : undefined,
     });
 
     res.writeHead(200, {
@@ -198,7 +213,15 @@ function errorStatus(error, fallbackMessage) {
   return /URL|只允许|分页链接/.test(error?.message || "") ? 400 : 502;
 }
 
-function createApiHandler({ config, recentPlayStore, watchlistStore, announcementStore, aiChatService, tskscnService }) {
+function createApiHandler({
+  config,
+  recentPlayStore,
+  watchlistStore,
+  announcementStore,
+  chatUserMessageStore,
+  aiChatService,
+  tskscnService,
+}) {
   const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
     ? Boolean(aiChatService.isConfigured())
     : Boolean(aiChatService);
@@ -228,7 +251,7 @@ function createApiHandler({ config, recentPlayStore, watchlistStore, announcemen
         sendMethodNotAllowed(res, ["POST"]);
         return;
       }
-      await handleChatRequest(req, res, { config, aiChatService });
+      await handleChatRequest(req, res, { config, aiChatService, chatUserMessageStore });
       return;
     }
 

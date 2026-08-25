@@ -6,6 +6,7 @@ const { createApiHandler } = require("./http/api-handler");
 const { createStaticHandler } = require("./http/static-handler");
 const { createAccessLogStore } = require("./services/access-log-store");
 const { createAnnouncementStore } = require("./services/announcement-store");
+const { createChatUserMessageStore } = require("./services/chat-user-message-store");
 const { createMysqlPool } = require("./services/mysql-pool");
 const { createRecentPlayStore } = require("./services/recent-play-store");
 const { createWatchlistStore } = require("./services/watchlist-store");
@@ -22,6 +23,7 @@ function createApp(config, dependencies = {}) {
   const needsMysqlPool = !dependencies.recentPlayStore
     || !dependencies.watchlistStore
     || !dependencies.announcementStore
+    || !dependencies.chatUserMessageStore
     || needsDefaultAccessLogStore;
   const mysqlPool = dependencies.mysqlPool || (needsMysqlPool ? createMysqlPool(config) : null);
   const ownsMysqlPool = Boolean(mysqlPool && !dependencies.mysqlPool);
@@ -37,6 +39,7 @@ function createApp(config, dependencies = {}) {
     searchDramas: (keyword) => tskscnService.search(keyword),
   });
   const announcementStore = dependencies.announcementStore || createAnnouncementStore({ pool: mysqlPool });
+  const chatUserMessageStore = dependencies.chatUserMessageStore || createChatUserMessageStore({ pool: mysqlPool });
   const accessLogStore = hasAccessLogStore
     ? dependencies.accessLogStore
     : (needsDefaultAccessLogStore ? createAccessLogStore({ pool: mysqlPool }) : null);
@@ -46,6 +49,7 @@ function createApp(config, dependencies = {}) {
     recentPlayStore,
     watchlistStore,
     announcementStore,
+    chatUserMessageStore,
     aiChatService,
     tskscnService,
   });
@@ -99,6 +103,7 @@ function createApp(config, dependencies = {}) {
     await recentPlayStore.initialize?.();
     await watchlistStore.initialize?.();
     await announcementStore.initialize?.();
+    await chatUserMessageStore.initialize?.();
     await accessLogStore?.initialize?.();
   };
   server.dispose = dispose;
