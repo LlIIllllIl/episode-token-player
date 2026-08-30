@@ -1,3 +1,3 @@
-import { mountApp } from "./app.js?v=hls-seek-recovery-20260830";
+import { mountApp } from "./app.js?v=provider-rebind-20260831";
 
 mountApp();

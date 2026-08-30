@@ -197,6 +197,88 @@ test("无 waiting 事件且 seek 持续未完成时也会恢复", async () => {
   assert.equal(harness.calls.restart[0].time, 40, "应从 seek 前时间恢复，而不是卡死目标点");
 });
 
+test("慢而活的源：目标位置分片持续返回时不误杀，seek 完成即结束", async () => {
+  const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
+  const harness = createHarness(createHlsSeekRecoveryMonitor);
+
+  beginStalledSeek(harness);
+  dispatch(harness.target, "media-seek-request", 90);
+  harness.state.currentTime = 90;
+  dispatch(harness.target, "seeking");
+
+  // 每次都差一点点到 8s 看门狗期限，但每次目标位置分片都成功返回：
+  // 冷 CDN 的正常慢 seek，不该被 restartLoad 中止在途分片、从零重下。
+  for (let round = 0; round < harness.policy.fragGrantLimit + 2; round += 1) {
+    harness.clock.tick(harness.policy.initialStallMs - 500);
+    dispatch(harness.target, "hls-frag-loaded", {
+      frag: { start: 90, duration: 6 },
+    });
+  }
+  assert.equal(harness.calls.restart.length, 0, "分片在返回的慢 seek 不应触发 restartLoad");
+
+  // 分片到齐，播放头终于推进：周期正常结束，此后看门狗不再计时。
+  harness.state.currentTime = 90.5;
+  dispatch(harness.target, "seeked");
+  dispatch(harness.target, "time-update", { currentTime: 90.5 });
+  harness.clock.tick(120_000);
+  assert.equal(harness.calls.restart.length, 0);
+  assert.equal(harness.calls.reload.length, 0);
+  assert.equal(harness.calls.errors.length, 0);
+});
+
+test("半死源：分片续期有上限，额度耗尽后按原预算恢复", async () => {
+  const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
+  const harness = createHarness(createHlsSeekRecoveryMonitor);
+
+  beginStalledSeek(harness);
+  dispatch(harness.target, "media-seek-request", 90);
+  harness.state.currentTime = 90;
+  dispatch(harness.target, "seeking");
+
+  for (let round = 0; round < harness.policy.fragGrantLimit; round += 1) {
+    harness.clock.tick(harness.policy.initialStallMs - 500);
+    dispatch(harness.target, "hls-frag-loaded", {
+      frag: { start: 90, duration: 6 },
+    });
+  }
+  assert.equal(harness.calls.restart.length, 0, "额度内分片返回持续续命");
+
+  // 额度耗尽：即使分片仍在慢速返回，也要按完整初始宽限期触发恢复。
+  harness.clock.tick(harness.policy.initialStallMs);
+  dispatch(harness.target, "hls-frag-loaded", { frag: { start: 90, duration: 6 } });
+  assert.equal(harness.calls.restart.length, 1, "超出续期上限后必须恢复");
+  assert.equal(harness.calls.restart[0].time, 40);
+});
+
+test("旧位置的在途分片完成不构成存活证据，也不消耗续期额度", async () => {
+  const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
+  const harness = createHarness(createHlsSeekRecoveryMonitor);
+
+  beginStalledSeek(harness);
+  dispatch(harness.target, "media-seek-request", 90);
+  harness.state.currentTime = 90;
+  dispatch(harness.target, "seeking");
+
+  // seek 前旧播放头（40s 附近）的分片完成：不能证明目标位置（90s）可加载。
+  harness.clock.tick(harness.policy.initialStallMs - 500);
+  dispatch(harness.target, "hls-frag-loaded", { frag: { start: 34, duration: 6 } });
+  harness.clock.tick(500);
+  assert.equal(harness.calls.restart.length, 1, "旧位置分片返回不能推迟恢复");
+
+  // 没有消耗过额度的目标位置分片：后续一次真实慢 seek 仍可全额续期。
+  const slow = createHarness(createHlsSeekRecoveryMonitor);
+  beginStalledSeek(slow);
+  slow.state.currentTime = 90;
+  dispatch(slow.target, "seeking");
+  slow.clock.tick(slow.policy.initialStallMs - 500);
+  dispatch(slow.target, "hls-frag-loaded", { frag: { start: 34, duration: 6 } });
+  slow.clock.tick(300);
+  dispatch(slow.target, "hls-frag-loaded", { frag: { start: 90, duration: 6 } });
+  slow.clock.tick(slow.policy.initialStallMs - 500);
+  assert.equal(slow.calls.restart.length, 0, "旧位置分片未占用目标位置分片的续期额度");
+});
+
+
 test("底层 media seeking 可在缺失 seeked 事件时提供停滞证据", async () => {
   const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
   const harness = createHarness(createHlsSeekRecoveryMonitor);

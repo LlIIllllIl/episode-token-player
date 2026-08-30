@@ -40,7 +40,7 @@ import {
   showLogin,
   showPlayerPage,
   showSearchPage,
-} from "./views/ui-view.js?v=hls-seek-recovery-20260830";
+} from "./views/ui-view.js?v=provider-rebind-20260831";
 import {
   animateRecentRemoval,
   renderRecentError,
@@ -76,7 +76,7 @@ import {
   setPlaybackError,
   setPlaybackResolving,
   setSourceButtonsBusy,
-} from "./views/player-view.js?v=hls-seek-recovery-20260830";
+} from "./views/player-view.js?v=provider-rebind-20260831";
 
 const apiRequest = createApiClient(() => state.token);
 const pendingEpisodeResolves = new Map();

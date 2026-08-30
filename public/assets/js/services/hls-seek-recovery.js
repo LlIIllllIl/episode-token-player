@@ -9,6 +9,9 @@ export const HLS_SEEK_RECOVERY_POLICY = Object.freeze({
   // iOS WebKit 的 ManagedMediaSource 在 endstreaming 后由 hls.js pauseBuffering()，
   // 停滞时往往既无 waiting 事件也无 hls-error；用低频轮询补状态证据。
   stallProbeMs: 1_000,
+  // 分片成功返回说明源与加载管线仍活着（慢但没死），允许重挂当前阶段宽限期。
+  // 没有上限的话，一个“半死”源（分片能回来但都超时失败）会无限续命。
+  fragGrantLimit: 3,
 });
 
 const SEEK_STALL_HLS_ERRORS = new Set([
@@ -16,6 +19,10 @@ const SEEK_STALL_HLS_ERRORS = new Set([
   "fragLoadError",
   "fragLoadTimeOut",
 ]);
+
+// Vidstack 会把 hls.js 全部事件以 kebab-case 转发到 player 元素上；
+// FRAG_LOADED 枚举值为 "hlsFragLoaded"，camelToKebabCase 后即此名。
+const FRAG_LOADED_EVENT = "hls-frag-loaded";
 
 function readMediaTime(event, readState) {
   const detail = event?.detail;
@@ -188,6 +195,7 @@ export function createHlsSeekRecoveryMonitor({
   let probeStallCount = 0;
   let isVisible = Boolean(visible);
   let disposed = false;
+  let fragGrantsUsed = 0;
 
   const clearSettleTimer = () => {
     if (settleTimerId !== null) {
@@ -236,6 +244,7 @@ export function createHlsSeekRecoveryMonitor({
     playbackIntended = false;
     reloadInFlight = false;
     maxMediaTime = phaseBaselineTime;
+    fragGrantsUsed = 0;
   };
 
   // 状态证据轮询：iOS WebKit 停滞时可能不派发 waiting/stalled/hls-error
@@ -512,6 +521,36 @@ export function createHlsSeekRecoveryMonitor({
       handleBuffering();
     }
   };
+  const handleFragLoaded = (event) => {
+    if (
+      !session
+      || !unresolved
+      || phase === "terminal"
+      || reloadInFlight
+      || fragGrantsUsed >= policy.fragGrantLimit
+      || watchdogTimerId === null
+    ) {
+      return;
+    }
+
+    const frag = event.detail?.frag;
+    const fragStart = Number(frag?.start);
+    const fragEnd = fragStart + (Number(frag?.duration) || 0);
+    const head = Number(readState().currentTime) || 0;
+    // 只有落在当前播放头或其前方的分片才有助于完成这次 seek；
+    // seek 之前旧位置的在途分片完成并不能证明目标位置加载得动。
+    if (!Number.isFinite(fragStart) || fragEnd < head) {
+      return;
+    }
+
+    // 分片成功返回：源是活的，只是慢。重挂当前阶段宽限期，避免把
+    // 移动端冷启动的正常慢 seek 误杀成 stopLoad/reload（restartLoad 会
+    // 中止在途分片请求并从零重下，反而把一次可自愈的 seek 拖成数秒卡死）。
+    fragGrantsUsed += 1;
+    debug(`frag-loaded grants watchdog relaunch #${fragGrantsUsed} phase=${phase} frag=[${fragStart},${fragEnd}] head=${head}`);
+    resetObservation();
+    armWatchdog({ fresh: true });
+  };
   const handleTimeUpdate = (event) => {
     if (!session || !unresolved || !settled || reloadInFlight) {
       return;
@@ -582,6 +621,7 @@ export function createHlsSeekRecoveryMonitor({
     ["end", handleEnded],
     ["ended", handleEnded],
     ["hls-error", handleHlsError],
+    [FRAG_LOADED_EVENT, handleFragLoaded],
   ];
   listeners.forEach(([type, listener]) => target.addEventListener(type, listener));
 
@@ -598,6 +638,7 @@ export function createHlsSeekRecoveryMonitor({
       playbackIntended = false;
       reloadInFlight = false;
       maxMediaTime = phaseBaselineTime;
+      fragGrantsUsed = 0;
     },
     deactivate() {
       clearTimers();
@@ -611,6 +652,7 @@ export function createHlsSeekRecoveryMonitor({
       playbackIntended = false;
       reloadInFlight = false;
       maxMediaTime = phaseBaselineTime;
+      fragGrantsUsed = 0;
     },
     setVisible(nextVisible) {
       const wasVisible = isVisible;

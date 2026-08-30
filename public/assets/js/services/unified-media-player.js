@@ -9,7 +9,7 @@ import {
 import {
   createHlsSeekRecoveryMonitor,
   forceReloadMediaSource,
-} from "./hls-seek-recovery.js?v=hls-seek-recovery-20260830c";
+} from "./hls-seek-recovery.js?v=provider-rebind-20260831";
 
 const HLS_MIME_TYPE = "application/x-mpegurl";
 const VIDEO_MIME_TYPES = Object.freeze({
@@ -266,7 +266,7 @@ function mountPlayer(player) {
     provider.library = HLS_CONSTRUCTOR;
     provider.config = { ...HLS_BUFFER_CONFIG };
     controller.providerInstanceCleanup = provider.onInstance?.((instance) => {
-      if (controller.acceptedProvider !== provider || !controller.awaitingHlsInstance) {
+      if (controller.acceptedProvider !== provider) {
         return;
       }
       controller.hlsInstance = instance;
@@ -274,14 +274,13 @@ function mountPlayer(player) {
     }) || null;
   };
   const handleHlsInstance = (event) => {
-    if (
-      !controller.session
-      || !isHlsUrl(controller.session.url)
-      || !controller.awaitingHlsInstance
-    ) {
+    if (!controller.session || !isHlsUrl(controller.session.url)) {
       return;
     }
 
+    // hls→hls 换源时 Vidstack 复用 provider 实例、不重跑 setup()，
+    // 也不会再发 provider-change；hls-instance 是唯一可靠的实例信号。
+    // 只要实例确实来自当前 provider 就接受，不再依赖 awaitingHlsInstance 标志。
     const instance = event.detail || null;
     if (controller.acceptedProvider?.instance === instance) {
       controller.hlsInstance = instance;
@@ -390,10 +389,40 @@ export function setUnifiedMediaSource(player, url, { autoplay = false, onError }
   }
 
   player.src = source;
+  rebindProviderInstance(player, controller);
   controller.onError = onError;
   if (isHlsUrl(url)) {
     controller.monitor.activate(session);
   }
+}
+
+// hls→hls 换源时 Vidstack 复用 provider 实例：不重跑 setup()、不发
+// provider-change，src setter 之后 provider.instance 仍是旧的活实例。
+// 此时必须在挂新 source 后同步把实例重新绑定到 controller，否则
+// hlsInstance 永久为 null，seek 恢复监控因 hasHls=false 整体失效，
+// 拖动卡死时既不恢复也不报错。provider-change（provider 真正更换）
+// 路径里已有等价逻辑，这里是复用路径的镜像。
+function rebindProviderInstance(player, controller) {
+  const provider = controller.session && isHlsUrl(controller.session.url)
+    ? player.provider
+    : null;
+
+  if (!provider || provider.type !== "hls") {
+    return;
+  }
+
+  controller.acceptedProvider = provider;
+  provider.library = HLS_CONSTRUCTOR;
+  provider.config = { ...HLS_BUFFER_CONFIG };
+  controller.hlsInstance = provider.instance || null;
+  controller.awaitingHlsInstance = !controller.hlsInstance;
+  controller.providerInstanceCleanup = provider.onInstance?.((instance) => {
+    if (controller.acceptedProvider !== provider) {
+      return;
+    }
+    controller.hlsInstance = instance;
+    controller.awaitingHlsInstance = false;
+  }) || null;
 }
 
 export function clearUnifiedMediaSource(player) {

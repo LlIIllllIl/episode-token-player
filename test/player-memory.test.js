@@ -38,6 +38,14 @@ test("统一播放器复用 HLS 缓冲配置并在离开页面时清理", async 
   assert.match(playerSource, /useUnifiedVideo\(dom, directVideoUrl/);
   assert.match(playerSource, /clearUnifiedMediaSource\(dom\.player\);\s*onPlaybackError\?\.\(payload\)/);
   assert.match(uiSource, /clearUnifiedMediaSource\(dom\.player\)/);
+  // hls→hls 换源时 Vidstack 复用 provider：不发 provider-change、不重跑 setup()，
+  // src setter 后必须主动把 provider.instance 重新绑定回 controller，
+  // 否则 hlsInstance 永久为 null，seek 恢复监控整体失效（切集往返后拖动卡死）。
+  assert.match(unifiedSource, /rebindProviderInstance\(player, controller\)/);
+  assert.match(unifiedSource, /controller\.hlsInstance = provider\.instance \|\| null/);
+  assert.match(unifiedSource, /provider\.onInstance\?\.\(\(instance\) => \{[\s\S]*?controller\.hlsInstance = instance/);
+  // hls-instance 事件守卫不能依赖 awaitingHlsInstance（复用路径下该标志永不满足）。
+  assert.doesNotMatch(unifiedSource, /\|\|\s*!controller\.awaitingHlsInstance\s*\)/);
   const playerImport = playerSource.match(/unified-media-player\.js\?v=([^";]+)/)?.[1];
   const uiImport = uiSource.match(/unified-media-player\.js\?v=([^";]+)/)?.[1];
   assert.equal(playerImport, uiImport);
