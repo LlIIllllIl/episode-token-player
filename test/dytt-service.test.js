@@ -1,0 +1,496 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { createVodApiService } = require("../src/server/services/dytt-service");
+
+const SEARCH_ORIGIN = "https://tskscn.com";
+const API_BASE_URL = "https://caiji.dyttzyapi.com/api.php/provide/vod/";
+
+function createService(fetchText, overrides = {}) {
+  return createVodApiService({
+    providerId: "dytt",
+    providerName: "电影天堂",
+    apiBaseUrl: API_BASE_URL,
+    canonicalOrigin: SEARCH_ORIGIN,
+    fetchText,
+    searchRequestTimeoutMs: 1000,
+    searchRetryLimit: 0,
+    searchCacheTtlMs: 60000,
+    detailRequestTimeoutMs: 1000,
+    detailRetryLimit: 0,
+    detailCacheTtlMs: 60000,
+    detailStaleTtlMs: 0,
+    publicSearchEnabled: true,
+    publicSearchOrigin: "https://dyttzyw.com",
+    publicSearchCacheTtlMs: 60000,
+    publicSearchMinIntervalMs: 0,
+    ...overrides,
+  });
+}
+
+test("DYTT API 无结果时通过公开站演员搜索提取 ID，并用 API 批量补全详情", async () => {
+  const requests = [];
+  const service = createService(async (url, options) => {
+    requests.push({ url, options });
+    const requestUrl = new URL(url);
+
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      return {
+        body: `
+          <a href="/index.php/vod/detail/id/83819.html" class="group">
+            <div class="overflow-hidden text-ellipsis group-hover:text-blue-500">演员命中影片</div>
+          </a>
+          <a href="https://evil.example/index.php/vod/detail/id/1.html">
+            <div class="group-hover:text-blue-500">伪造结果</div>
+          </a>
+          <div>共1条数据,当前1/1页</div>
+        `,
+        finalUrl: url,
+      };
+    }
+
+    if (requestUrl.searchParams.get("ac") === "detail") {
+      return {
+        body: JSON.stringify({
+          code: 1,
+          list: [{
+            vod_id: 83819,
+            vod_name: "演员命中影片",
+            vod_pic: "https://img.example/actor.webp",
+            vod_actor: "邱以太,刘育仁",
+            vod_blurb: "演员搜索剧情简介",
+            type_name: "台湾剧",
+            vod_year: "2025",
+            vod_play_from: "dyttm3u8",
+            vod_play_url: "第1集$https://media.example/actor-1.m3u8",
+          }],
+        }),
+        finalUrl: url,
+      };
+    }
+
+    return {
+      body: JSON.stringify({ code: 1, page: 1, pagecount: 1, total: 0, list: [] }),
+      finalUrl: url,
+    };
+  });
+
+  const result = await service.search("邱以太");
+
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].title, "演员命中影片");
+  assert.equal(result.results[0].actors, "邱以太,刘育仁");
+  assert.equal(result.results[0].cover, "https://img.example/actor.webp");
+  assert.equal(result.results[0].desc, "演员搜索剧情简介");
+  assert.equal(result.results[0].meta, "台湾剧 / 2025");
+  assert.equal(result.results[0].detailUrl, "/dytt/vod/83819.html");
+  assert.equal(result.pagination.totalPages, 1);
+  assert.equal(requests.length, 3);
+
+  const publicRequest = requests[1];
+  assert.equal(new URL(publicRequest.url).pathname, "/index.php/vod/search.html");
+  assert.equal(new URL(publicRequest.url).searchParams.get("wd"), "邱以太");
+  assert.equal(publicRequest.options.referer, "https://dyttzyw.com/");
+  assert.equal(publicRequest.options.attempts, 0);
+  assert.equal(new URL(requests[2].url).searchParams.get("ids"), "83819");
+
+  const detail = await service.getDetail(result.results[0].detailUrl);
+  assert.equal(detail.sources[0].episodes[0].url, "https://media.example/actor-1.m3u8");
+  assert.equal(requests.length, 3);
+});
+
+test("DYTT 公开演员搜索按需加载并缓存不同分页", async () => {
+  const requests = [];
+  const keyword = "刘德华";
+  const service = createService(async (url) => {
+    requests.push(url);
+    const requestUrl = new URL(url);
+
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      const pageMatch = decodeURIComponent(requestUrl.pathname).match(/\/page\/(\d+)\/wd\//);
+      const page = pageMatch ? Number(pageMatch[1]) : 1;
+      const anchors = Array.from({ length: 24 }, (_, index) => {
+        const vodId = 70000 + (page * 100) + index;
+        return `
+          <a href="/index.php/vod/detail/id/${vodId}.html">
+            <div class="group-hover:text-blue-500">演员影片第${page}页-${index + 1}</div>
+          </a>
+        `;
+      }).join("");
+      return {
+        body: `
+          ${anchors}
+          <div>共72条数据,当前${page}/3页</div>
+        `,
+        finalUrl: url,
+      };
+    }
+
+    if (requestUrl.searchParams.get("ac") === "detail") {
+      const vodIds = requestUrl.searchParams.get("ids").split(",").map(Number);
+      assert.ok(vodIds.length <= 20);
+      return {
+        body: JSON.stringify({
+          code: 1,
+          list: vodIds.map((vodId) => ({
+            vod_id: vodId,
+            vod_name: `演员影片第${Math.floor((vodId - 70000) / 100)}页-${((vodId - 70000) % 100) + 1}`,
+            vod_actor: keyword,
+          })),
+        }),
+        finalUrl: url,
+      };
+    }
+
+    const page = Number(requestUrl.searchParams.get("pg") || 1);
+    return {
+      body: JSON.stringify({ code: 1, page, pagecount: page, total: 0, list: [] }),
+      finalUrl: url,
+    };
+  });
+
+  const first = await service.search(keyword);
+  const second = await service.search(keyword, {
+    page: 2,
+    pageUrl: first.pagination.next.url,
+  });
+  const cachedSecond = await service.search(keyword, {
+    page: 2,
+    pageUrl: first.pagination.next.url,
+  });
+
+  assert.equal(first.results.length, 24);
+  assert.equal(first.results[0].title, "演员影片第1页-1");
+  assert.equal(first.pagination.currentPage, 1);
+  assert.equal(first.pagination.totalPages, 3);
+  assert.equal(first.pagination.next.page, 2);
+  assert.equal(first.pagination.next.url, `/dytt/search?wd=${encodeURIComponent(keyword)}&page=2`);
+  assert.equal(service.ownsSearchPageUrl(first.pagination.next.url), true);
+  assert.equal(second.results.length, 24);
+  assert.equal(second.results[0].title, "演员影片第2页-1");
+  assert.equal(second.pagination.currentPage, 2);
+  assert.equal(second.pagination.totalPages, 3);
+  assert.equal(second.pagination.previous.page, 1);
+  assert.equal(second.pagination.next.page, 3);
+  assert.equal(second.pagination.pages.find((page) => page.current).url, "");
+  assert.deepEqual(cachedSecond, second);
+  assert.equal(requests.length, 8);
+
+  const publicUrls = requests.filter((url) => new URL(url).origin === "https://dyttzyw.com");
+  assert.equal(publicUrls.length, 2);
+  assert.equal(new URL(publicUrls[0]).pathname, "/index.php/vod/search.html");
+  assert.equal(new URL(publicUrls[0]).searchParams.get("wd"), keyword);
+  assert.equal(
+    decodeURIComponent(new URL(publicUrls[1]).pathname),
+    `/index.php/vod/search/page/2/wd/${keyword}.html`,
+  );
+  const detailBatchSizes = requests
+    .filter((url) => new URL(url).searchParams.get("ac") === "detail")
+    .map((url) => new URL(url).searchParams.get("ids").split(",").length);
+  assert.deepEqual(detailBatchSizes, [20, 4, 20, 4]);
+});
+
+test("DYTT 公开搜索失败后下一次搜索仍会请求公开站", async () => {
+  let publicRequests = 0;
+  const service = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      publicRequests += 1;
+      throw new Error("公开站拒绝请求");
+    }
+    return {
+      body: JSON.stringify({ code: 1, page: 1, pagecount: 1, total: 0, list: [] }),
+      finalUrl: url,
+    };
+  });
+
+  await assert.rejects(service.search("演员甲"), /公开站拒绝请求/);
+  await assert.rejects(service.search("演员乙"), /公开站拒绝请求/);
+  assert.equal(publicRequests, 2);
+});
+
+test("DYTT 公开演员搜索失败不会缓存空结果，恢复后相同演员词可重试", async () => {
+  let publicRequests = 0;
+  let publicSearchAvailable = false;
+  const service = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      publicRequests += 1;
+      if (!publicSearchAvailable) {
+        throw new Error("公开站临时失败");
+      }
+      return {
+        body: `
+          <a href="/index.php/vod/detail/id/83819.html">
+            <div class="group-hover:text-blue-500">炎亚纶演员命中</div>
+          </a>
+          <div>共1条数据,当前1/1页</div>
+        `,
+        finalUrl: url,
+      };
+    }
+    if (requestUrl.searchParams.get("ac") === "detail") {
+      return {
+        body: JSON.stringify({
+          code: 1,
+          list: [{ vod_id: 83819, vod_name: "炎亚纶演员命中", vod_actor: "炎亚纶" }],
+        }),
+        finalUrl: url,
+      };
+    }
+    return {
+      body: JSON.stringify({ code: 1, page: 1, pagecount: 1, total: 0, list: [] }),
+      finalUrl: url,
+    };
+  });
+
+  await assert.rejects(service.search("炎亚纶"), /公开站临时失败/);
+  publicSearchAvailable = true;
+  const recovered = await service.search("炎亚纶");
+
+  assert.equal(publicRequests, 2);
+  assert.equal(recovered.results.length, 1);
+  assert.equal(recovered.results[0].actors, "炎亚纶");
+});
+
+test("DYTT 搜索映射结果并生成内部分页链接，不过滤 type_id=34", async () => {
+  const requests = [];
+  const service = createService(async (url, options) => {
+    requests.push({ url, options });
+    const requestUrl = new URL(url);
+    const page = Number(requestUrl.searchParams.get("pg") || 1);
+    if (requestUrl.searchParams.get("ac") === "detail") {
+      return {
+        body: JSON.stringify({
+          code: 1,
+          list: [
+            {
+              vod_id: 34,
+              vod_name: "测试影片",
+              vod_pic: "https://img.example/movie.webp",
+              vod_actor: "演员甲,演员乙",
+              vod_blurb: "影片剧情简介",
+              type_name: "伦理片",
+              vod_play_from: "dyttm3u8",
+              vod_play_url: "正片$https://media.example/movie.m3u8",
+            },
+            {
+              vod_id: 35,
+              vod_name: "测试剧集",
+              vod_pic: "https://img.example/show.webp",
+              vod_actor: "演员丙",
+              vod_content: "<p>剧集剧情简介</p>",
+              type_name: "国产剧",
+            },
+          ],
+        }),
+        finalUrl: url,
+        upstreamProxy: "direct",
+      };
+    }
+    return {
+      body: JSON.stringify({
+        code: 1,
+        page,
+        pagecount: 3,
+        total: 2,
+        list: [
+          {
+            vod_id: 34,
+            vod_name: "测试影片",
+            type_id: 34,
+            type_name: "伦理片",
+            vod_remarks: "HD",
+            vod_play_from: "dytt,dyttm3u8",
+          },
+          {
+            vod_id: 35,
+            vod_name: "测试剧集",
+            type_id: 13,
+            type_name: "国产剧",
+            vod_remarks: "更新至第2集",
+          },
+        ],
+      }),
+      finalUrl: url,
+      upstreamProxy: "direct",
+    };
+  });
+
+  const first = await service.search("测试");
+
+  assert.deepEqual(first.results.map((item) => item.title), ["测试影片", "测试剧集"]);
+  assert.equal(first.results[0].meta, "伦理片");
+  assert.equal(first.results[0].detailUrl, "/dytt/vod/34.html");
+  assert.equal(first.results[0].cover, "https://img.example/movie.webp");
+  assert.equal(first.results[0].actors, "演员甲,演员乙");
+  assert.equal(first.results[0].desc, "影片剧情简介");
+  assert.equal(first.results[1].cover, "https://img.example/show.webp");
+  assert.equal(first.results[1].desc, "剧集剧情简介");
+  assert.equal(first.searchUrl, "/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=1");
+  assert.equal(first.pagination.currentPage, 1);
+  assert.equal(first.pagination.totalPages, 3);
+  assert.equal(first.pagination.next.page, 2);
+  assert.equal(first.pagination.next.url, "/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=2");
+  assert.equal(service.ownsSearchPageUrl(first.pagination.next.url), true);
+  assert.equal(service.ownsSearchPageUrl(`${SEARCH_ORIGIN}/dytt/search?wd=x&page=2`), false);
+
+  const searchRequestUrl = new URL(requests[0].url);
+  assert.equal(searchRequestUrl.origin + searchRequestUrl.pathname, API_BASE_URL);
+  assert.equal(searchRequestUrl.searchParams.get("ac"), "list");
+  assert.equal(searchRequestUrl.searchParams.get("wd"), "测试");
+  assert.equal(searchRequestUrl.searchParams.get("pg"), "1");
+  assert.equal(requests[0].options.referer, API_BASE_URL);
+  const detailRequestUrl = new URL(requests[1].url);
+  assert.equal(detailRequestUrl.searchParams.get("ac"), "detail");
+  assert.equal(detailRequestUrl.searchParams.get("ids"), "34,35");
+  assert.equal(requests[1].options.referer, API_BASE_URL);
+
+  const cachedDetail = await service.getDetail("/dytt/vod/34.html");
+  assert.equal(cachedDetail.actors, "演员甲,演员乙");
+  assert.equal(requests.length, 2);
+
+  await service.search("测试", { page: 2, pageUrl: first.pagination.next.url });
+  assert.equal(new URL(requests[2].url).searchParams.get("pg"), "2");
+});
+
+test("DYTT 搜索详情补全失败时保留列表字段", async () => {
+  let detailRequests = 0;
+  const service = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.searchParams.get("ac") === "detail") {
+      detailRequests += 1;
+      throw new Error("详情接口暂时不可用");
+    }
+    return {
+      body: JSON.stringify({
+        code: 1,
+        page: 1,
+        pagecount: 1,
+        list: [{
+          vod_id: 88,
+          vod_name: "保底结果",
+          vod_pic: "https://img.example/list.webp",
+          vod_actor: "列表演员",
+          vod_blurb: "列表简介",
+        }],
+      }),
+      finalUrl: url,
+    };
+  });
+
+  const result = await service.search("保底");
+
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].cover, "https://img.example/list.webp");
+  assert.equal(result.results[0].actors, "列表演员");
+  assert.equal(result.results[0].desc, "列表简介");
+  assert.equal(detailRequests, 1);
+});
+
+test("DYTT 搜索拒绝伪造的分页链接", async () => {
+  let requested = false;
+  const service = createService(async () => {
+    requested = true;
+    throw new Error("不应发起请求");
+  });
+
+  await assert.rejects(
+    service.search("测试", {
+      page: 2,
+      pageUrl: "/dytt/search?wd=%E5%85%B6%E4%BB%96&page=2",
+    }),
+    /关键词不匹配/,
+  );
+  await assert.rejects(
+    service.search("测试", {
+      page: 2,
+      pageUrl: `${SEARCH_ORIGIN}/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=2`,
+    }),
+    /只允许/,
+  );
+  await assert.rejects(
+    service.search("测试", {
+      page: 2,
+      pageUrl: "https://evil.example/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=2",
+    }),
+    /只允许/,
+  );
+  assert.equal(requested, false);
+});
+
+test("DYTT 详情解析多播放源并默认优先 M3U8 直播", async () => {
+  const requests = [];
+  const service = createService(async (url) => {
+    requests.push(url);
+    return {
+      body: JSON.stringify({
+        code: 1,
+        page: 1,
+        pagecount: 1,
+        total: 1,
+        list: [{
+          vod_id: 83819,
+          vod_name: "《测试剧》",
+          vod_pic: "https://img.example/cover.webp",
+          vod_actor: "演员甲,演员乙",
+          vod_blurb: "剧情简介",
+          vod_play_from: "dytt$$$dyttm3u8",
+          vod_play_url:
+            "第1集$https://share.example/episode-1#坏链接$javascript:alert(1)" +
+            "$$$第1集$https://media.example/1/index.m3u8#第2集$https://media.example/2/index.m3u8?token=a%24b",
+        }],
+      }),
+      finalUrl: url,
+      upstreamProxy: "direct",
+    };
+  });
+  const detailUrl = "/dytt/vod/83819.html";
+
+  const detail = await service.getDetail(detailUrl);
+  const imported = await service.importSource(detailUrl, "", "《列表页剧名》");
+  const cloud = await service.importSource(detailUrl, "dytt");
+
+  assert.equal(requests.length, 1);
+  assert.equal(detail.dramaName, "测试剧");
+  assert.deepEqual(detail.sources.map((source) => source.sourceId), ["dyttm3u8", "dytt"]);
+  assert.deepEqual(detail.sources.map((source) => source.count), [2, 1]);
+  assert.equal(imported.dramaName, "列表页剧名");
+  assert.equal(imported.sourceId, "dyttm3u8");
+  assert.equal(imported.lazyResolve, false);
+  assert.deepEqual(imported.episodes[0], {
+    number: 1,
+    title: "第1集",
+    playUrl: "",
+    mediaUrl: "https://media.example/1/index.m3u8",
+    url: "https://media.example/1/index.m3u8",
+    resolved: true,
+  });
+  assert.equal(imported.episodes[1].url, "https://media.example/2/index.m3u8?token=a%24b");
+  assert.equal(cloud.sourceId, "dytt");
+  assert.equal(cloud.episodes[0].mediaUrl, "");
+  assert.equal(cloud.episodes[0].url, "https://share.example/episode-1");
+  assert.equal(service.ownsDetailUrl(detailUrl), true);
+  assert.equal(service.ownsDetailUrl(`${SEARCH_ORIGIN}${detailUrl}`), false);
+  assert.equal(service.ownsDetailUrl(`${SEARCH_ORIGIN}/mobile/ob/83819.html`), false);
+});
+
+test("DYTT 详情必须精确匹配 vod_id，并拒绝无效响应和跨域重定向", async () => {
+  const detailUrl = "/dytt/vod/83819.html";
+  const wrongId = createService(async (url) => ({
+    body: JSON.stringify({ code: 1, list: [{ vod_id: 1, vod_name: "其他影片" }] }),
+    finalUrl: url,
+  }));
+  const invalidJson = createService(async (url) => ({ body: "<html>error</html>", finalUrl: url }));
+  const redirected = createService(async () => ({
+    body: JSON.stringify({ code: 1, list: [] }),
+    finalUrl: "https://evil.example/api.php",
+  }));
+
+  await assert.rejects(wrongId.getDetail(detailUrl), /没有找到/);
+  await assert.rejects(invalidJson.getDetail(detailUrl), /无效 JSON/);
+  await assert.rejects(redirected.getDetail(detailUrl), /重定向/);
+  await assert.rejects(wrongId.getDetail("https://evil.example/dytt/vod/83819.html"), /只允许/);
+  await assert.rejects(wrongId.getDetail(`${detailUrl}?source=other`), /只允许/);
+});

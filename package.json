@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "access-logs:backfill": "node scripts/backfill-access-logs.js",
+    "detail-urls:migrate": "node scripts/migrate-detail-urls.js",
     "proxy:refresh": "bash scripts/refresh-mihomo-provider.sh",
     "proxy:select": "bash scripts/run-mihomo-selector.sh --require-verified",
     "proxy:maintain": "bash scripts/refresh-mihomo-provider.sh",

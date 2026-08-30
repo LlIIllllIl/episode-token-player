@@ -32,6 +32,17 @@ function sendWatchlistError(res, error) {
   });
 }
 
+function sendVodSourceError(res, error) {
+  const statusCode = Number(error?.statusCode || 503);
+  if (statusCode >= 500) {
+    console.error(`VOD 片源配置操作失败：${error?.message || "unknown error"}`);
+  }
+  sendJson(res, statusCode, {
+    ok: false,
+    message: statusCode >= 500 ? "片源配置服务暂时不可用" : error.message,
+  });
+}
+
 function waitForDrain(res, signal) {
   if (res.destroyed || res.writableEnded || signal?.aborted) {
     return Promise.resolve(false);
@@ -221,6 +232,7 @@ function createApiHandler({
   chatUserMessageStore,
   aiChatService,
   tskscnService,
+  vodSourceManager,
 }) {
   const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
     ? Boolean(aiChatService.isConfigured())
@@ -339,6 +351,48 @@ function createApiHandler({
         sendJson(res, 200, { ok: true, removed });
       } catch (error) {
         sendRecentPlayError(res, error);
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/vod-sources") {
+      try {
+        if (readMethod) {
+          const items = await vodSourceManager.listSources();
+          sendJson(res, 200, { ok: true, items });
+          return;
+        }
+
+        if (req.method === "PUT") {
+          const input = await readJsonBody(req);
+          const item = await vodSourceManager.upsertSource(input);
+          sendJson(res, 200, { ok: true, item });
+          return;
+        }
+
+        sendMethodNotAllowed(res, ["GET", "HEAD", "PUT"]);
+      } catch (error) {
+        sendVodSourceError(res, error);
+      }
+      return;
+    }
+
+    if (parsed.pathname.startsWith("/api/vod-sources/")) {
+      if (req.method !== "DELETE") {
+        sendMethodNotAllowed(res, ["DELETE"]);
+        return;
+      }
+
+      try {
+        const sourceId = parsed.pathname.slice("/api/vod-sources/".length);
+        const removed = await vodSourceManager.removeSource(sourceId);
+        if (!removed) {
+          sendJson(res, 404, { ok: false, message: "片源不存在" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, removed: true });
+      } catch (error) {
+        sendVodSourceError(res, error);
       }
       return;
     }

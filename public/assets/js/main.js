@@ -1,3 +1,3 @@
-import { mountApp } from "./app.js?v=library-drawer-20260823";
+import { mountApp } from "./app.js?v=hls-seek-recovery-20260830";
 
 mountApp();

@@ -132,6 +132,7 @@ test("片单抽屉模板提供独立入口、对话框和标签页", async () =>
 
   assert.match(searchTemplate, /id="openLibraryButton"/);
   assert.match(searchTemplate, /aria-controls="libraryDrawer"/);
+  assert.doesNotMatch(searchTemplate, /libraryTotalCount|library-trigger-count/);
   assert.match(drawerTemplate, /id="libraryDrawerPanel"/);
   assert.match(drawerTemplate, /role="dialog"/);
   assert.match(drawerTemplate, /aria-modal="true"/);
@@ -185,4 +186,33 @@ test("片单抽屉会锁定背景、支持 Esc 和遮罩关闭，并恢复入口
   fixture.drawer.dispatch("click", { target: fixture.drawer });
   assert.equal(fixture.drawer.hidden, true);
   assert.equal(fixture.openButton.getAttribute("aria-expanded"), "false");
+});
+
+test("片单抽屉只在每次真正打开时通知延迟加载", async () => {
+  const { mountLibraryDrawer } = await import("../public/assets/js/features/library-drawer.js");
+  const fixture = createDrawerFixture();
+  let openCount = 0;
+  const controller = mountLibraryDrawer(fixture.root, {
+    onOpen() {
+      openCount += 1;
+    },
+  });
+
+  fixture.openButton.dispatch("click");
+  fixture.openButton.dispatch("click");
+  assert.equal(openCount, 1);
+
+  controller.close({ immediate: true, restoreFocus: false });
+  fixture.openButton.dispatch("click");
+  assert.equal(openCount, 2);
+});
+
+test("首页切换不再预取片单，片单加载由抽屉打开回调触发", async () => {
+  const appSource = await fs.readFile(path.join(__dirname, "../public/assets/js/app.js"), "utf8");
+  const searchPageStart = appSource.indexOf("function openSearchPage");
+  const searchPageEnd = appSource.indexOf("function persistCurrentPlaylist", searchPageStart);
+  const searchPageSource = appSource.slice(searchPageStart, searchPageEnd);
+
+  assert.doesNotMatch(searchPageSource, /loadWatchlist|loadRecentPlays/);
+  assert.match(appSource, /mountLibraryDrawer\(document, \{ onOpen: loadLibraryOnOpen \}\)/);
 });

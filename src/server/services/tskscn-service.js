@@ -9,9 +9,11 @@ const {
   stripTags,
 } = require("../utils/html");
 
-function buildSearchUrl(keyword, searchOrigin) {
+function buildSearchUrl(keyword, searchOrigin, page = 1) {
   const wd = encodeURIComponent(keyword.trim());
-  return `${searchOrigin}/mobile/search/-------------.html?wd=${wd}&submit=`;
+  const normalizedPage = normalizePageNumber(page);
+  const route = normalizedPage === 1 ? "-------------" : `----------${normalizedPage}---`;
+  return `${searchOrigin}/mobile/search/${route}.html?wd=${wd}&submit=`;
 }
 
 const SEARCH_PAGE_PATH_PATTERN = /^\/mobile\/search\/[^/]*\.html$/;
@@ -361,7 +363,7 @@ function createTskscnService({
     const firstPageUrl = buildSearchUrl(normalizedKeyword, searchOrigin);
     const searchUrl = options.pageUrl
       ? assertTskscnUrl(options.pageUrl, SEARCH_PAGE_PATH_PATTERN)
-      : firstPageUrl;
+      : buildSearchUrl(normalizedKeyword, searchOrigin, requestedPage);
     const linkedKeyword = new URL(searchUrl).searchParams.get("wd");
 
     if (linkedKeyword && linkedKeyword.trim() !== normalizedKeyword) {

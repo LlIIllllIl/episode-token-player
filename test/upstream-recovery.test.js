@@ -209,6 +209,93 @@ test("多个本地端口映射到同一真实节点时只发起一次请求", as
   fetcher.close();
 });
 
+test("多代理竞速直接请求目标地址，不额外访问根地址", async () => {
+  const targetUrl = `${SEARCH_ORIGIN}/mobile/search/-------------.html?wd=x`;
+  const requests = [];
+  const curlCffiClient = {
+    async requestText(url, options) {
+      requests.push({ url, proxy: options.proxy });
+      if (options.proxy === LOCAL_PROXY) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 50);
+          options.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new NodeUpstreamError("代理请求已取消", "EABORT"));
+          }, { once: true });
+        });
+      }
+      return { statusCode: 200, finalUrl: url, body: "ok" };
+    },
+    close() {},
+  };
+  const fetcher = createNodeUpstreamFetcher(
+    createConfig({
+      upstreamProxy: `${LOCAL_PROXY},http://127.0.0.1:7892`,
+      upstreamHedgeMaxProxies: 2,
+    }),
+    createDependencies({ curlCffiClient }),
+  );
+
+  const result = await fetcher.fetchText(targetUrl, { attempts: 0 });
+
+  assert.equal(result.upstreamProxy, "http://127.0.0.1:7892");
+  assert.deepEqual(requests.map((request) => request.url), [targetUrl, targetUrl]);
+  fetcher.close();
+});
+
+test("fetcher 启动时预建当前代理 worker，但不触发供应商刷新", async () => {
+  const prewarmCalls = [];
+  const refreshCalls = [];
+  const curlCffiClient = {
+    async prewarm(proxies) {
+      prewarmCalls.push(proxies);
+    },
+    close() {},
+  };
+  const fetcher = createNodeUpstreamFetcher(
+    createConfig({
+      upstreamProxy: `${LOCAL_PROXY},http://127.0.0.1:7892`,
+      upstreamHedgeMaxProxies: 2,
+      mihomoRefreshCommand: "/scripts/refresh.sh",
+      upstreamWorkerPrewarmEnabled: true,
+    }),
+    createDependencies({
+      curlCffiClient,
+      execFile() {
+        refreshCalls.push(true);
+      },
+    }),
+  );
+
+  const result = await fetcher.initialize();
+
+  assert.equal(result.prewarmed, 2);
+  assert.deepEqual(prewarmCalls, [[LOCAL_PROXY, "http://127.0.0.1:7892"]]);
+  assert.deepEqual(refreshCalls, []);
+  fetcher.close();
+});
+
+test("可以关闭启动 worker 预建而保持真实请求链路不变", async () => {
+  let prewarmCount = 0;
+  const fetcher = createNodeUpstreamFetcher(
+    createConfig({ upstreamWorkerPrewarmEnabled: false }),
+    createDependencies({
+      curlCffiClient: {
+        async prewarm() {
+          prewarmCount += 1;
+        },
+        close() {},
+      },
+    }),
+  );
+
+  const result = await fetcher.initialize();
+
+  assert.equal(result.skipped, true);
+  assert.equal(prewarmCount, 0);
+  fetcher.close();
+});
+
 test("严格选点只保留本轮通过目标站探针的节点", () => {
   const workingNodes = [{ node: "verified-now", result: { ok: true, ms: 800 } }];
   const result = completeWorkingNodes({

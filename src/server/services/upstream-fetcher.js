@@ -12,12 +12,6 @@ function nowMs() {
   return Date.now();
 }
 
-function sameOrigin(left, right) {
-  const leftUrl = new URL(left);
-  const rightUrl = new URL(right);
-  return leftUrl.protocol === rightUrl.protocol && leftUrl.host === rightUrl.host;
-}
-
 function createUpstreamError(message, code = "EUPSTREAM") {
   const error = new NodeUpstreamError(message, code);
   return error;
@@ -268,13 +262,15 @@ function createNodeUpstreamFetcher(config, dependencies = {}) {
     Number(config.upstreamAffinityHedgeDelayMs || process.env.UPSTREAM_AFFINITY_HEDGE_DELAY_MS || 2500),
   );
   const hedgeMaxProxies = Math.max(1, Number(config.upstreamHedgeMaxProxies || process.env.UPSTREAM_HEDGE_MAX_PROXIES || 5));
+  const workerPrewarmEnabled = !/^(0|false)$/i.test(String(
+    config.upstreamWorkerPrewarmEnabled ?? process.env.UPSTREAM_WORKER_PREWARM ?? "1",
+  ));
   const curlCffiClient =
     String(config.upstreamClient || process.env.UPSTREAM_CLIENT || "curl_cffi").toLowerCase() === "curl_cffi"
       ? dependencies.curlCffiClient || createCurlCffiClient(config)
       : null;
   const gates = new Map();
   const sessions = new Map();
-  const originWarmups = new Set();
   const proxyHealth = new Map();
   let lastMihomoSelectorAt = null;
   let mihomoSelectorPromise = null;
@@ -471,7 +467,6 @@ function createNodeUpstreamFetcher(config, dependencies = {}) {
   function resetProxyRuntimeState() {
     proxyHealth.clear();
     sessions.clear();
-    originWarmups.clear();
     gates.clear();
     selectionFileCache = null;
     curlCffiClient?.reset?.();
@@ -690,37 +685,7 @@ function createNodeUpstreamFetcher(config, dependencies = {}) {
     }
   }
 
-  async function ensureOriginVisited(rawUrl, proxyItem, options = {}) {
-    if (options.skipOriginWarmup) {
-      return;
-    }
-
-    if (!rawUrl || !sameOrigin(rawUrl, searchOriginUrl)) {
-      return;
-    }
-
-    const parsed = new URL(rawUrl);
-
-    if (parsed.pathname === "/" && !parsed.search && !parsed.hash) {
-      return;
-    }
-
-    const key = `${proxyItem.proxy} ${searchOrigin}`;
-
-    if (originWarmups.has(key)) {
-      return;
-    }
-
-    await requestOnce(searchOriginUrl, proxyItem, {
-      ...options,
-      referer: "",
-      skipOriginWarmup: true,
-    });
-    originWarmups.add(key);
-  }
-
   async function fetchWithProxy(rawUrl, proxyItem, options = {}) {
-    await ensureOriginVisited(rawUrl, proxyItem, { ...options, targetUrl: rawUrl });
     const result = await requestOnce(rawUrl, proxyItem, options);
     resetProxyFailures(proxyItem);
     return result;
@@ -732,39 +697,6 @@ function createNodeUpstreamFetcher(config, dependencies = {}) {
       resetProxyFailures(proxyItem);
     }
     return shouldRunMihomoSelector(error, proxyItem);
-  }
-
-  // 启动预热：并发拉取各活跃出口的源站根路径，预付 Python worker 冷启动、
-  // cdndefend 验证 Cookie 和 origin warmup 标记，消除用户首个搜索请求的排队延迟。
-  async function warmup() {
-    if (!proxyEnabled) {
-      return;
-    }
-
-    scheduleProviderRefresh();
-
-    let proxyItems;
-    try {
-      proxyItems = getProxyItems();
-    } catch {
-      // 维护脚本尚未产出可用出口时跳过预热，等待运行时按需建立。
-      return;
-    }
-
-    const results = await Promise.allSettled(
-      proxyItems.map((proxyItem) =>
-        fetchWithProxy(searchOriginUrl, proxyItem, {
-          referer: "",
-          timeoutMs: Math.min(timeoutMs, 15000),
-          skipOriginWarmup: true,
-        }),
-      ),
-    );
-
-    const failed = results.filter((item) => item.status === "rejected").length;
-    if (failed > 0) {
-      console.warn(`启动预热：${failed}/${proxyItems.length} 个出口预热失败，将在首次请求时重试`);
-    }
   }
 
   async function fetchText(rawUrl, options = {}) {
@@ -856,12 +788,37 @@ function createNodeUpstreamFetcher(config, dependencies = {}) {
     throw createUpstreamError("请求目标站失败", "EUPSTREAM");
   }
 
+  async function initialize() {
+    if (!curlCffiClient?.prewarm || !workerPrewarmEnabled) {
+      return { prewarmed: 0, skipped: true };
+    }
+
+    let proxyItems;
+    try {
+      // 只读取本地代理/选点配置，不发起根地址、搜索或供应商刷新请求。
+      proxyItems = getProxyItems();
+    } catch (error) {
+      console.warn(`curl_cffi worker 预建跳过：${errorMessage(error)}`);
+      return { prewarmed: 0, skipped: true, error };
+    }
+
+    const proxies = proxyItems.map((item) => item.proxy || "");
+    try {
+      await curlCffiClient.prewarm(proxies);
+      console.log(`curl_cffi worker 已预建：${proxies.length} 个`);
+      return { prewarmed: proxies.length };
+    } catch (error) {
+      console.warn(`curl_cffi worker 预建失败，真实请求时将自动重试：${errorMessage(error)}`);
+      return { prewarmed: 0, error };
+    }
+  }
+
   return {
+    initialize,
     close() {
       curlCffiClient?.close();
     },
     fetchText,
-    warmup,
   };
 }
 

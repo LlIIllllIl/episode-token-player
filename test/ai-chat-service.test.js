@@ -613,6 +613,9 @@ function makeSearchResults(count = 2) {
     remark: "更新至12集",
     meta: "2024",
     actors: "演员甲 演员",
+    channelId: "tskscn",
+    channelName: "原片库",
+    sourceName: "原片库",
     desc: "很长的剧情简介".repeat(20),
   }));
 }
@@ -673,8 +676,11 @@ test("drama_search 完整循环：本地执行后带结果二次请求上游", a
     previous: null,
     next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
   });
-  // 裁剪后字段：不含 desc，控制回传 token；actors 透传给前端卡片展示。
-  assert.deepEqual(Object.keys(events[1].items[0]).sort(), ["actors", "cover", "detailUrl", "meta", "remark", "title"]);
+  // 裁剪后字段：不含 desc，控制回传 token；演员和渠道信息透传给前端卡片展示。
+  assert.deepEqual(Object.keys(events[1].items[0]).sort(), [
+    "actors", "channelId", "channelName", "cover", "detailUrl", "meta", "remark", "sourceName", "title",
+  ]);
+  assert.equal(events[1].items[0].channelName, "原片库");
 
   // 第二轮 input 末尾：function_call 回显 + function_call_output 成对出现。
   const tail = calls[1].input.slice(-2);

@@ -42,15 +42,20 @@ export function normalizeRecentPlays(items) {
     return [];
   }
 
-  const seen = new Set();
-  return items.flatMap((item) => {
-    const normalized = normalizeRecentPlay(item);
-    if (!normalized || seen.has(normalized.id)) {
-      return [];
-    }
-    seen.add(normalized.id);
-    return [normalized];
-  }).sort(sortRecentPlays);
+  const seenIds = new Set();
+  const seenDramaNames = new Set();
+  return items
+    .map(normalizeRecentPlay)
+    .filter(Boolean)
+    .sort(sortRecentPlays)
+    .filter((item) => {
+      if (seenIds.has(item.id) || seenDramaNames.has(item.dramaName)) {
+        return false;
+      }
+      seenIds.add(item.id);
+      seenDramaNames.add(item.dramaName);
+      return true;
+    });
 }
 
 export function mergeRecentPlay(items, item, maxItems = 10) {
@@ -59,7 +64,9 @@ export function mergeRecentPlay(items, item, maxItems = 10) {
     return normalizeRecentPlays(items).slice(0, maxItems);
   }
 
-  return [normalized, ...normalizeRecentPlays(items).filter((current) => current.id !== normalized.id)]
+  return [normalized, ...normalizeRecentPlays(items).filter((current) => (
+    current.id !== normalized.id && current.dramaName !== normalized.dramaName
+  ))]
     .sort(sortRecentPlays)
     .slice(0, maxItems);
 }

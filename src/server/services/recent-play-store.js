@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { normalizeDramaName } = require("../utils/html");
+const { normalizeCatalogDetailUrl } = require("../utils/detail-url");
 
 const DEFAULT_MAX_ITEMS = 10;
 const RECENT_KEY_PATTERN = /^[a-f0-9]{64}$/;
@@ -10,6 +11,7 @@ const DELETED_STATUS = "deleted";
 const SCHEMA_LOCK_NAME = "episode-player:recent-plays-schema";
 const WRITE_LOCK_NAME = "episode-player:recent-plays";
 const STATUS_INDEX_NAME = "recent_plays_status_updated_at_idx";
+const DRAMA_NAME_INDEX_NAME = "recent_plays_drama_name_uq";
 
 function validationError(message) {
   const error = new Error(message);
@@ -38,22 +40,11 @@ function cleanOptionalString(value, label, maxLength) {
 
 function normalizeDetailUrl(value, searchOrigin) {
   const raw = cleanRequiredString(value, "详情地址", 2048);
-  let parsed;
-  let allowedOrigin;
-
-  try {
-    parsed = new URL(raw);
-    allowedOrigin = new URL(searchOrigin).origin;
-  } catch {
-    throw validationError("详情地址不正确");
-  }
-
-  if (!new Set(["http:", "https:"]).has(parsed.protocol) || parsed.origin !== allowedOrigin) {
+  const normalized = normalizeCatalogDetailUrl(raw, searchOrigin);
+  if (!normalized) {
     throw validationError("详情地址不属于允许的片库");
   }
-
-  parsed.hash = "";
-  return parsed.toString();
+  return normalized;
 }
 
 function normalizeRecentPlay(input, searchOrigin) {
@@ -204,6 +195,62 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         throw new Error(`${STATUS_INDEX_NAME} 索引结构不兼容，请先人工迁移`);
       }
     }
+
+    const [dramaNameIndexRows] = await connection.execute(
+      `SELECT
+        INDEX_NAME AS indexName,
+        SEQ_IN_INDEX AS seqInIndex,
+        COLUMN_NAME AS columnName,
+        NON_UNIQUE AS nonUnique
+      FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'recent_plays'
+        AND INDEX_NAME = ?
+      ORDER BY SEQ_IN_INDEX`,
+      [DRAMA_NAME_INDEX_NAME],
+    );
+
+    if (dramaNameIndexRows.length > 0) {
+      const compatible = dramaNameIndexRows.length === 1
+        && Number(dramaNameIndexRows[0].seqInIndex) === 1
+        && String(dramaNameIndexRows[0].columnName) === "drama_name"
+        && Number(dramaNameIndexRows[0].nonUnique) === 0;
+      if (!compatible) {
+        throw new Error(`${DRAMA_NAME_INDEX_NAME} 索引结构不兼容，请先人工迁移`);
+      }
+      return;
+    }
+
+    const [rows] = await connection.execute(
+      `SELECT id, drama_name AS dramaName
+      FROM recent_plays`,
+    );
+    for (const row of rows) {
+      const rawDramaName = String(row.dramaName);
+      const dramaName = normalizeDramaName(rawDramaName) || rawDramaName.trim();
+      if (dramaName !== rawDramaName) {
+        await connection.execute(
+          "UPDATE recent_plays SET drama_name = ? WHERE id = ? AND drama_name = ?",
+          [dramaName, String(row.id), rawDramaName],
+        );
+      }
+    }
+
+    // 最近播放按更新时间保留最新进度；状态也随保留行一起继承。
+    await connection.execute(
+      `DELETE stale
+      FROM recent_plays AS stale
+      INNER JOIN recent_plays AS keeper
+        ON stale.drama_name = keeper.drama_name
+        AND (
+          stale.updated_at < keeper.updated_at
+          OR (stale.updated_at = keeper.updated_at AND stale.id > keeper.id)
+        )`,
+    );
+    await connection.execute(
+      `ALTER TABLE recent_plays
+      ADD UNIQUE INDEX ${DRAMA_NAME_INDEX_NAME} (drama_name)`,
+    );
   }
 
   async function initialize() {
@@ -220,6 +267,7 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         status VARCHAR(16) NOT NULL DEFAULT 'active',
         deleted_at BIGINT UNSIGNED NULL DEFAULT NULL,
         PRIMARY KEY (id),
+        UNIQUE KEY recent_plays_drama_name_uq (drama_name),
         KEY recent_plays_updated_at_idx (updated_at),
         KEY recent_plays_status_updated_at_idx (status, updated_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -299,6 +347,14 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
             ACTIVE_STATUS,
           ],
         );
+        const [storedRows] = await connection.execute(
+          `SELECT id
+          FROM recent_plays
+          WHERE drama_name = ?
+          LIMIT 1`,
+          [item.dramaName],
+        );
+        const id = String(storedRows?.[0]?.id || item.id);
         await connection.execute(
           `UPDATE recent_plays
           SET status = ?, deleted_at = ?
@@ -315,7 +371,7 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
           [DELETED_STATUS, updatedAt, ACTIVE_STATUS, ACTIVE_STATUS],
         );
         await connection.commit();
-        return { ...item, updatedAt };
+        return { ...item, id, updatedAt };
       } catch (error) {
         if (transactionStarted) {
           try {

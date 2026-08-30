@@ -206,7 +206,9 @@ export function renderSearchResults(
     meta.className = "result-meta";
     desc.className = "result-desc";
     title.textContent = item.title || "未命名";
-    meta.textContent = [item.remark, item.meta].filter(Boolean).join(" · ");
+    meta.textContent = [item.channelName || item.sourceName, item.remark, item.meta]
+      .filter(Boolean)
+      .join(" · ");
     desc.textContent = item.desc || "";
 
     body.append(title);

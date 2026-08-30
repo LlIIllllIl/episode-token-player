@@ -68,6 +68,9 @@ function loadConfig(env = process.env) {
   ).trim().toLowerCase();
   const upstreamProxyEnabled = upstreamProxyMode === "proxy";
   const defaultSelectorCommand = upstreamProxyEnabled ? path.join(rootDir, "scripts/run-mihomo-selector.sh") : "";
+  const defaultVodSelectorCommand = path.join(rootDir, "scripts/run-mihomo-selector.sh");
+  const configuredProxyPool = env.UPSTREAM_PROXY
+    || "http://127.0.0.1:7891,http://127.0.0.1:7892,http://127.0.0.1:7893,http://127.0.0.1:7894,http://127.0.0.1:7895";
 
   return {
     rootDir,
@@ -99,17 +102,24 @@ function loadConfig(env = process.env) {
     mysqlConnectTimeoutMs: Number(env.MYSQL_CONNECT_TIMEOUT_MS || 10000),
     mysqlSsl: /^(1|true)$/i.test(env.MYSQL_SSL || "0"),
     searchOrigin: env.SEARCH_ORIGIN || "https://tskscn.com",
+    dyttApiBaseUrl: String(
+      env.DYTT_API_BASE_URL || "https://caiji.dyttzyapi.com/api.php/provide/vod/",
+    ).trim(),
+    dyttPublicSearchEnabled: !/^(0|false)$/i.test(env.DYTT_PUBLIC_SEARCH_ENABLED || "1"),
+    dyttPublicSearchOrigin: String(env.DYTT_PUBLIC_SEARCH_ORIGIN || "https://dyttzyw.com").trim(),
+    dyttPublicSearchCacheTtlMs: Number(env.DYTT_PUBLIC_SEARCH_CACHE_TTL_MS || 15 * 60 * 1000),
+    dyttPublicSearchMinIntervalMs: Number(env.DYTT_PUBLIC_SEARCH_MIN_INTERVAL_MS || 3000),
     defaultParsePlayer: env.DEFAULT_PARSE_PLAYER || "https://vip.vipuuvip.com/?url=",
     upstreamProxyMode,
-    upstreamProxy: upstreamProxyEnabled
-      ? env.UPSTREAM_PROXY ||
-        "http://127.0.0.1:7891,http://127.0.0.1:7892,http://127.0.0.1:7893,http://127.0.0.1:7894,http://127.0.0.1:7895"
-      : "",
+    upstreamProxy: upstreamProxyEnabled ? configuredProxyPool : "",
+    vodUpstreamProxy: configuredProxyPool,
     upstreamHedgeDelayMs: Number(env.UPSTREAM_HEDGE_DELAY_MS || 300),
     upstreamAffinityHedgeDelayMs: Number(env.UPSTREAM_AFFINITY_HEDGE_DELAY_MS || 2500),
     upstreamHedgeMaxProxies: Number(env.UPSTREAM_HEDGE_MAX_PROXIES || 5),
     upstreamClient: env.UPSTREAM_CLIENT || "curl_cffi",
     upstreamPythonPath: env.UPSTREAM_PYTHON_PATH || "python3",
+    upstreamWorkerReadyTimeoutMs: Number(env.UPSTREAM_WORKER_READY_TIMEOUT_MS || 5000),
+    upstreamWorkerPrewarmEnabled: !/^(0|false)$/i.test(env.UPSTREAM_WORKER_PREWARM || "1"),
     upstreamCurlImpersonate: env.UPSTREAM_CURL_IMPERSONATE || "chrome142",
     upstreamProxyRegion: env.UPSTREAM_PROXY_REGION || "香港/台湾/新加坡",
     upstreamProxyRequired: upstreamProxyEnabled,
@@ -119,6 +129,8 @@ function loadConfig(env = process.env) {
     upstreamProxyPolicyCooldownMs: Number(env.UPSTREAM_PROXY_POLICY_COOLDOWN_MS || 2 * 60 * 1000),
     mihomoSelectorCommand:
       env.MIHOMO_SELECTOR_COMMAND === undefined ? defaultSelectorCommand : env.MIHOMO_SELECTOR_COMMAND,
+    vodMihomoSelectorCommand:
+      env.MIHOMO_SELECTOR_COMMAND === undefined ? defaultVodSelectorCommand : env.MIHOMO_SELECTOR_COMMAND,
     mihomoSelectorCooldownMs: Number(env.MIHOMO_SELECTOR_COOLDOWN_MS || 5 * 60 * 1000),
     mihomoSelectorFailureLimit: Number(env.MIHOMO_SELECTOR_FAILURE_LIMIT || 2),
     mihomoSelectorTimeoutMs: Number(env.MIHOMO_SELECTOR_TIMEOUT_MS || 55 * 1000),
@@ -157,6 +169,16 @@ function assertConfig(config) {
 
   if (!new Set(["direct", "proxy"]).has(config.upstreamProxyMode)) {
     throw new Error("启动失败：UPSTREAM_PROXY_MODE 仅支持 direct 或 proxy");
+  }
+
+  if (
+    !Number.isSafeInteger(config.upstreamWorkerReadyTimeoutMs)
+    || config.upstreamWorkerReadyTimeoutMs < 100
+    || config.upstreamWorkerReadyTimeoutMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new Error(
+      `启动失败：UPSTREAM_WORKER_READY_TIMEOUT_MS 必须是 100 至 ${MAX_TIMER_DELAY_MS} 的整数`,
+    );
   }
 
   const aiConfigValues = [config.aiBaseUrl, config.aiApiKey, config.aiModel];
@@ -218,6 +240,49 @@ function assertConfig(config) {
 
   if (!config.mysqlHost || !config.mysqlUser || !config.mysqlDatabase) {
     throw new Error("启动失败：请完整设置 MYSQL_HOST、MYSQL_USER 和 MYSQL_DATABASE");
+  }
+
+  try {
+    const dyttApiUrl = new URL(config.dyttApiBaseUrl);
+    if (
+      !new Set(["http:", "https:"]).has(dyttApiUrl.protocol)
+      || !dyttApiUrl.hostname
+      || dyttApiUrl.username
+      || dyttApiUrl.password
+      || dyttApiUrl.search
+      || dyttApiUrl.hash
+    ) {
+      throw new Error("invalid DYTT API URL");
+    }
+  } catch {
+    throw new Error("启动失败：DYTT_API_BASE_URL 必须是不含凭据、查询和片段的 http/https URL");
+  }
+
+  try {
+    const publicSearchOrigin = new URL(config.dyttPublicSearchOrigin);
+    if (
+      !new Set(["http:", "https:"]).has(publicSearchOrigin.protocol)
+      || !publicSearchOrigin.hostname
+      || publicSearchOrigin.username
+      || publicSearchOrigin.password
+      || publicSearchOrigin.pathname !== "/"
+      || publicSearchOrigin.search
+      || publicSearchOrigin.hash
+    ) {
+      throw new Error("invalid DYTT public search origin");
+    }
+  } catch {
+    throw new Error("启动失败：DYTT_PUBLIC_SEARCH_ORIGIN 必须是有效的 http/https 站点源地址");
+  }
+
+  const publicSearchTimers = [
+    ["DYTT_PUBLIC_SEARCH_CACHE_TTL_MS", config.dyttPublicSearchCacheTtlMs, 1000],
+    ["DYTT_PUBLIC_SEARCH_MIN_INTERVAL_MS", config.dyttPublicSearchMinIntervalMs, 0],
+  ];
+  for (const [name, value, minimum] of publicSearchTimers) {
+    if (!Number.isSafeInteger(value) || value < minimum || value > MAX_TIMER_DELAY_MS) {
+      throw new Error(`启动失败：${name} 必须是 ${minimum} 至 ${MAX_TIMER_DELAY_MS} 的整数`);
+    }
   }
 
   if (!Number.isSafeInteger(config.mysqlPort) || config.mysqlPort < 1 || config.mysqlPort > 65535) {

@@ -25,12 +25,25 @@ test("前端最近播放会过滤坏数据、去重并把最新项置顶", async
     dramaName: "漫长的季节",
     updatedAt: ITEM.updatedAt + 1,
   };
+  const sameDramaFromNewUrl = {
+    ...ITEM,
+    id: "c".repeat(64),
+    detailUrl: "https://tskscn.com/mobile/ob/103.html",
+    updatedAt: ITEM.updatedAt + 2,
+  };
 
-  const normalized = normalizeRecentPlays([ITEM, second, ITEM, { broken: true }]);
-  assert.deepEqual(normalized.map((item) => item.id), [second.id, ITEM.id]);
+  const normalized = normalizeRecentPlays([ITEM, second, sameDramaFromNewUrl, { broken: true }]);
+  assert.deepEqual(normalized.map((item) => item.id), [sameDramaFromNewUrl.id, second.id]);
 
-  const merged = mergeRecentPlay(normalized, { ...second, episodeIndex: 5, episodeNumber: 6, episodeTitle: "第 06 集" });
-  assert.deepEqual(merged.map((item) => item.id), [second.id, ITEM.id]);
+  const merged = mergeRecentPlay(normalized, {
+    ...second,
+    dramaName: "新剧",
+    episodeIndex: 5,
+    episodeNumber: 6,
+    episodeTitle: "第 06 集",
+    updatedAt: ITEM.updatedAt + 3,
+  });
+  assert.deepEqual(merged.map((item) => item.id), [second.id, sameDramaFromNewUrl.id]);
   assert.equal(merged[0].episodeIndex, 5);
 });
 

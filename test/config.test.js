@@ -13,6 +13,9 @@ test("开发环境默认使用上游直连", () => {
   assert.equal(config.upstreamProxyMode, "direct");
   assert.equal(config.upstreamProxyRequired, false);
   assert.equal(config.upstreamProxy, "");
+  assert.match(config.vodUpstreamProxy, /127\.0\.0\.1:7891/);
+  assert.equal(config.upstreamWorkerPrewarmEnabled, true);
+  assert.equal(config.upstreamWorkerReadyTimeoutMs, 5000);
   assert.equal(config.accessLogEnabled, true);
   assert.equal(config.accessLogDbEnabled, true);
   assert.deepEqual(config.accessLogTrustedProxies, ["127.0.0.1", "::1"]);
@@ -50,8 +53,28 @@ test("UPSTREAM_PROXY_MODE 可以覆盖环境默认行为", () => {
 
   assert.equal(directConfig.upstreamProxyRequired, false);
   assert.equal(directConfig.upstreamProxy, "");
+  assert.equal(directConfig.vodUpstreamProxy, "http://127.0.0.1:9999");
   assert.equal(proxyConfig.upstreamProxyRequired, true);
   assert.equal(proxyConfig.upstreamProxy, "http://127.0.0.1:9999");
+});
+
+test("worker 启动预建和 ready 超时支持环境变量覆盖", () => {
+  const config = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    UPSTREAM_WORKER_PREWARM: "0",
+    UPSTREAM_WORKER_READY_TIMEOUT_MS: "2500",
+  });
+
+  assert.equal(config.upstreamWorkerPrewarmEnabled, false);
+  assert.equal(config.upstreamWorkerReadyTimeoutMs, 2500);
+  assert.doesNotThrow(() => assertConfig(config));
+  assert.throws(
+    () => assertConfig(loadConfig({
+      PLAYER_TOKEN: "test-token",
+      UPSTREAM_WORKER_READY_TIMEOUT_MS: "invalid",
+    })),
+    /UPSTREAM_WORKER_READY_TIMEOUT_MS/,
+  );
 });
 
 test("直连模式提供单一的直连上游通道", () => {

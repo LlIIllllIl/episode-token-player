@@ -150,24 +150,6 @@
   color: #4f8d3d;
 }
 
-.quick-controls {
-  width: 100%;
-  display: flex;
-  gap: var(--spacing-sm);
-}
-
-.quick-controls button {
-  flex: 1;
-  gap: 8px;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.control-icon {
-  font-size: 1.15em;
-  line-height: 1;
-}
-
 .playlist-card {
   padding: 0;
   overflow: visible;

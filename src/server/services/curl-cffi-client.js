@@ -4,6 +4,8 @@ const path = require("path");
 const { spawn } = require("child_process");
 const { NodeUpstreamError } = require("./node-upstream-client");
 
+const WORKER_PROTOCOL_VERSION = 1;
+
 function abortedError() {
   return new NodeUpstreamError("代理请求已取消", "EABORT");
 }
@@ -22,10 +24,16 @@ class CurlCffiWorker {
     this.abandoned = new Map();
     this.nextId = 1;
     this.queue = Promise.resolve();
+    this.ready = false;
+    this.readyPromise = null;
+    this.readyResolve = null;
+    this.readyReject = null;
+    this.readyTimer = null;
+    this.readyTimeoutMs = Math.max(100, Number(config.upstreamWorkerReadyTimeoutMs || 5000));
   }
 
   ensureProcess() {
-    if (this.child) {
+    if (this.child || this.closed) {
       return;
     }
 
@@ -45,6 +53,18 @@ class CurlCffiWorker {
     this.child = child;
     this.stdoutBuffer = "";
     this.stderrBuffer = "";
+    this.ready = false;
+    this.readyPromise = new Promise((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    // 没有调用方继续等待时也要消费拒绝，避免 worker 异步退出造成未处理 Promise。
+    this.readyPromise.catch(() => {});
+    this.readyTimer = setTimeout(() => {
+      const error = new NodeUpstreamError("curl_cffi worker ready 握手超时", "EWORKER_READY_TIMEOUT");
+      this.rejectReady(error);
+      this.killChild("SIGKILL");
+    }, this.readyTimeoutMs);
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => this.handleStdout(chunk));
@@ -78,7 +98,35 @@ class CurlCffiWorker {
     try {
       payload = JSON.parse(line);
     } catch {
-      this.failCurrent(new NodeUpstreamError("curl_cffi worker 返回了无效 JSON", "EWORKER_PROTOCOL"), true);
+      const error = new NodeUpstreamError("curl_cffi worker 返回了无效 JSON", "EWORKER_PROTOCOL");
+      if (!this.ready) {
+        this.rejectReady(error);
+      }
+      this.failCurrent(error, true);
+      return;
+    }
+
+    if (payload?.type === "ready") {
+      if (this.ready) {
+        const error = new NodeUpstreamError("curl_cffi worker 重复发送 ready 握手", "EWORKER_PROTOCOL");
+        this.failCurrent(error, false);
+        this.killChild("SIGKILL");
+        return;
+      }
+      if (payload.protocol !== WORKER_PROTOCOL_VERSION) {
+        const error = new NodeUpstreamError("curl_cffi worker 协议版本不兼容", "EWORKER_PROTOCOL");
+        this.rejectReady(error);
+        this.killChild("SIGKILL");
+        return;
+      }
+      this.resolveReady();
+      return;
+    }
+
+    if (!this.ready) {
+      const error = new NodeUpstreamError("curl_cffi worker 未完成 ready 握手", "EWORKER_PROTOCOL");
+      this.rejectReady(error);
+      this.killChild("SIGKILL");
       return;
     }
 
@@ -123,7 +171,88 @@ class CurlCffiWorker {
 
     this.child = null;
     this.clearAbandoned();
+    const wasReady = this.ready;
+    this.ready = false;
+    if (!wasReady) {
+      this.rejectReady(error);
+    }
     this.failCurrent(error, false);
+  }
+
+  resolveReady() {
+    if (this.ready) {
+      return;
+    }
+
+    this.ready = true;
+    clearTimeout(this.readyTimer);
+    this.readyTimer = null;
+    const resolve = this.readyResolve;
+    this.readyResolve = null;
+    this.readyReject = null;
+    this.readyPromise = null;
+    resolve?.();
+  }
+
+  rejectReady(error) {
+    clearTimeout(this.readyTimer);
+    this.readyTimer = null;
+    const reject = this.readyReject;
+    this.readyResolve = null;
+    this.readyReject = null;
+    this.readyPromise = null;
+    this.ready = false;
+    reject?.(error);
+  }
+
+  waitUntilReady(signal) {
+    if (this.ready) {
+      return Promise.resolve();
+    }
+    if (signal?.aborted) {
+      return Promise.reject(abortedError());
+    }
+    const readyPromise = this.readyPromise;
+    if (!readyPromise) {
+      return Promise.reject(new NodeUpstreamError("curl_cffi worker 未启动", "EWORKER_EXIT"));
+    }
+    if (!signal) {
+      return readyPromise;
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(abortedError());
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      readyPromise.then(
+        () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          cleanup();
+          resolve();
+        },
+        (error) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          cleanup();
+          reject(error);
+        },
+      );
+    });
   }
 
   finishCurrent(error, value) {
@@ -150,6 +279,9 @@ class CurlCffiWorker {
 
     this.child = null;
     this.clearAbandoned();
+    if (!this.ready) {
+      this.rejectReady(new NodeUpstreamError("curl_cffi worker 已停止", "EWORKER_EXIT"));
+    }
     child.kill(signal);
   }
 
@@ -167,7 +299,7 @@ class CurlCffiWorker {
     return result;
   }
 
-  requestNow(rawUrl, options) {
+  async requestNow(rawUrl, options) {
     if (this.closed) {
       return Promise.reject(new NodeUpstreamError("curl_cffi worker 已关闭", "EWORKER_CLOSED"));
     }
@@ -176,6 +308,14 @@ class CurlCffiWorker {
     }
 
     this.ensureProcess();
+    await this.waitUntilReady(options.signal);
+    if (this.closed) {
+      throw new NodeUpstreamError("curl_cffi worker 已关闭", "EWORKER_CLOSED");
+    }
+    if (options.signal?.aborted) {
+      throw abortedError();
+    }
+
     const id = this.nextId++;
     const timeoutMs = Math.max(1000, Number(options.timeoutMs || 12000));
 
@@ -233,14 +373,27 @@ class CurlCffiWorker {
   close() {
     this.closed = true;
     this.failCurrent(new NodeUpstreamError("curl_cffi worker 已关闭", "EWORKER_CLOSED"), false);
+    this.rejectReady(new NodeUpstreamError("curl_cffi worker 已关闭", "EWORKER_CLOSED"));
     this.killChild("SIGTERM");
   }
 
   retire() {
     this.closed = true;
+    if (!this.current && !this.ready) {
+      this.rejectReady(new NodeUpstreamError("curl_cffi worker 已关闭", "EWORKER_CLOSED"));
+    }
     void this.queue.finally(() => {
       this.killChild("SIGTERM");
     });
+  }
+
+  async prewarm() {
+    if (this.closed) {
+      throw new NodeUpstreamError("curl_cffi worker 已关闭", "EWORKER_CLOSED");
+    }
+    this.ensureProcess();
+    await this.waitUntilReady();
+    return this.proxy || "";
   }
 }
 
@@ -258,6 +411,13 @@ function createCurlCffiClient(config, { spawnImpl } = {}) {
   return {
     requestText(rawUrl, options = {}) {
       return getWorker(options.proxy || "").request(rawUrl, options);
+    },
+    prewarm(proxies = []) {
+      const values = (Array.isArray(proxies) ? proxies : [proxies])
+        .map((item) => typeof item === "string" ? item : item?.proxy || "")
+        .map((proxy) => String(proxy || "").trim())
+        .filter((proxy, index, items) => items.indexOf(proxy) === index);
+      return Promise.all(values.map((proxy) => getWorker(proxy).prewarm()));
     },
     reset(proxy = null) {
       if (proxy !== null) {

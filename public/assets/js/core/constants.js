@@ -5,9 +5,9 @@ export const ROUTES = {
 
 export const STORAGE_KEYS = {
   token: "episode-player-token",
-  currentEpisode: "episode-player-current-episode",
-  playlist: "episode-player-current-playlist",
-  sourceDetail: "episode-player-source-detail",
+  currentEpisode: "episode-player-current-episode-v2",
+  playlist: "episode-player-current-playlist-v2",
+  sourceDetail: "episode-player-source-detail-v2",
 };
 
 export const PAGE_COPY = {

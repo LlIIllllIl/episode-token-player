@@ -2,10 +2,12 @@
 
 const crypto = require("node:crypto");
 const { normalizeDramaName } = require("../utils/html");
+const { normalizeCatalogDetailUrl } = require("../utils/detail-url");
 
 const WATCHLIST_KEY_PATTERN = /^[a-f0-9]{64}$/;
 const SCHEMA_LOCK_NAME = "episode-player:watchlist-schema";
 const WRITE_LOCK_NAME = "episode-player:watchlist";
+const DRAMA_NAME_INDEX_NAME = "watchlist_items_drama_name_uq";
 
 function validationError(message) {
   const error = new Error(message);
@@ -34,27 +36,11 @@ function cleanOptionalString(value, label, maxLength) {
 
 function normalizeDetailUrl(value, searchOrigin) {
   const raw = cleanRequiredString(value, "详情地址", 2048);
-  let parsed;
-  let allowedOrigin;
-
-  try {
-    parsed = new URL(raw);
-    allowedOrigin = new URL(searchOrigin).origin;
-  } catch {
-    throw validationError("详情地址不正确");
-  }
-
-  if (
-    !new Set(["http:", "https:"]).has(parsed.protocol)
-    || parsed.origin !== allowedOrigin
-    || parsed.username
-    || parsed.password
-  ) {
+  const normalized = normalizeCatalogDetailUrl(raw, searchOrigin);
+  if (!normalized) {
     throw validationError("详情地址不属于允许的片库");
   }
-
-  parsed.hash = "";
-  return parsed.toString();
+  return normalized;
 }
 
 function normalizeCoverUrl(value) {
@@ -133,6 +119,64 @@ function createWatchlistStore({ pool, searchOrigin, now = Date.now }) {
     }
   }
 
+  async function ensureDramaNameUniqueSchema(connection) {
+    const [indexRows] = await connection.execute(
+      `SELECT
+        INDEX_NAME AS indexName,
+        SEQ_IN_INDEX AS seqInIndex,
+        COLUMN_NAME AS columnName,
+        NON_UNIQUE AS nonUnique
+      FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'watchlist_items'
+        AND INDEX_NAME = ?
+      ORDER BY SEQ_IN_INDEX`,
+      [DRAMA_NAME_INDEX_NAME],
+    );
+
+    if (indexRows.length > 0) {
+      const compatible = indexRows.length === 1
+        && Number(indexRows[0].seqInIndex) === 1
+        && String(indexRows[0].columnName) === "drama_name"
+        && Number(indexRows[0].nonUnique) === 0;
+      if (!compatible) {
+        throw new Error(`${DRAMA_NAME_INDEX_NAME} 索引结构不兼容，请先人工迁移`);
+      }
+      return;
+    }
+
+    const [rows] = await connection.execute(
+      `SELECT id, drama_name AS dramaName
+      FROM watchlist_items`,
+    );
+    for (const row of rows) {
+      const rawDramaName = String(row.dramaName);
+      const dramaName = normalizeDramaName(rawDramaName) || rawDramaName.trim();
+      if (dramaName !== rawDramaName) {
+        await connection.execute(
+          "UPDATE watchlist_items SET drama_name = ? WHERE id = ? AND drama_name = ?",
+          [dramaName, String(row.id), rawDramaName],
+        );
+      }
+    }
+
+    // 旧表允许同剧名多行；建唯一索引前保留最近更新的一条。
+    await connection.execute(
+      `DELETE stale
+      FROM watchlist_items AS stale
+      INNER JOIN watchlist_items AS keeper
+        ON stale.drama_name = keeper.drama_name
+        AND (
+          stale.updated_at < keeper.updated_at
+          OR (stale.updated_at = keeper.updated_at AND stale.id > keeper.id)
+        )`,
+    );
+    await connection.execute(
+      `ALTER TABLE watchlist_items
+      ADD UNIQUE INDEX ${DRAMA_NAME_INDEX_NAME} (drama_name)`,
+    );
+  }
+
   async function initialize() {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS watchlist_items (
@@ -146,6 +190,7 @@ function createWatchlistStore({ pool, searchOrigin, now = Date.now }) {
         created_at BIGINT UNSIGNED NOT NULL,
         updated_at BIGINT UNSIGNED NOT NULL,
         PRIMARY KEY (id),
+        UNIQUE KEY watchlist_items_drama_name_uq (drama_name),
         KEY watchlist_items_updated_at_idx (updated_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
@@ -153,7 +198,7 @@ function createWatchlistStore({ pool, searchOrigin, now = Date.now }) {
     await withNamedLock(
       SCHEMA_LOCK_NAME,
       "待看清单表结构迁移繁忙，请稍后重试",
-      async () => {},
+      ensureDramaNameUniqueSchema,
     );
   }
 
@@ -219,12 +264,16 @@ function createWatchlistStore({ pool, searchOrigin, now = Date.now }) {
             ],
           );
           const [createdRows] = await connection.execute(
-            "SELECT created_at AS createdAt FROM watchlist_items WHERE id = ?",
-            [item.id],
+            `SELECT id, created_at AS createdAt
+            FROM watchlist_items
+            WHERE drama_name = ?
+            LIMIT 1`,
+            [item.dramaName],
           );
+          const id = String(createdRows?.[0]?.id || item.id);
           const createdAt = Number(createdRows?.[0]?.createdAt || updatedAt);
           await connection.commit();
-          return { ...item, createdAt, updatedAt };
+          return { ...item, id, createdAt, updatedAt };
         } catch (error) {
           if (transactionStarted) {
             try {

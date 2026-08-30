@@ -222,6 +222,8 @@ def write_response(payload: dict[str, Any]) -> None:
 
 def main() -> int:
     worker = UpstreamWorker()
+    # Node 侧只有收到 ready 才会发送真实请求；这里不访问根地址，也不触发任何上游探测。
+    write_response({"type": "ready", "protocol": 1})
     for line in sys.stdin:
         request: dict[str, Any] = {}
         if not line.strip():

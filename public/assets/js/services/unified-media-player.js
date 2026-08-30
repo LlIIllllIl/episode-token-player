@@ -5,7 +5,11 @@ import {
   HLS_BUFFER_CONFIG,
   HLS_CONSTRUCTOR,
   isHlsUrl,
-} from "./hls-playback.js?v=vidstack-1.15.6-20260823";
+} from "./hls-playback.js?v=vidstack-1.15.6-20260830";
+import {
+  createHlsSeekRecoveryMonitor,
+  forceReloadMediaSource,
+} from "./hls-seek-recovery.js?v=hls-seek-recovery-20260830c";
 
 const HLS_MIME_TYPE = "application/x-mpegurl";
 const VIDEO_MIME_TYPES = Object.freeze({
@@ -113,24 +117,147 @@ function applyPlayerTranslations(player) {
   });
 }
 
-function mountPlayer(player, onError) {
+function mountPlayer(player) {
   if (!player) {
     return null;
   }
 
   const existing = player.__unifiedMediaPlayer;
   if (existing) {
-    existing.onError = onError;
     return existing;
   }
 
   const controller = {
-    onError,
+    onError: null,
     autoplayCleanup: null,
+    reloadCleanup: null,
+    generation: 0,
+    session: null,
+    hlsInstance: null,
+    acceptedProvider: null,
+    awaitingHlsInstance: false,
+    providerInstanceCleanup: null,
+    recoveryPlaybackIntended: false,
+    terminalReported: false,
   };
+
+  const reportError = (error, session = controller.session) => {
+    if (
+      !session
+      || session !== controller.session
+      || player.dataset.playbackUrl !== session.url
+      || controller.terminalReported
+    ) {
+      return;
+    }
+
+    controller.terminalReported = true;
+    controller.monitor.deactivate();
+    controller.hlsInstance?.stopLoad?.();
+    try {
+      player.pause();
+    } catch {
+      // provider 已失效时 pause() 可能抛错，仍需继续上报并切换兜底。
+    }
+    const onError = controller.onError;
+    if (typeof onError === "function") {
+      onError(error);
+    } else {
+      controller.terminalReported = false;
+    }
+  };
+
+  controller.monitor = createHlsSeekRecoveryMonitor({
+    target: player,
+    readState() {
+      return {
+        currentTime: Number(player.currentTime) || 0,
+        duration: Number(player.duration),
+        paused: Boolean(player.paused),
+        ended: Boolean(player.ended),
+        seeking: Boolean(player.provider?.media?.seeking),
+        hasHls: Boolean(controller.hlsInstance),
+      };
+    },
+    restartLoad({ time, session }) {
+      if (session !== controller.session || !controller.hlsInstance) {
+        return false;
+      }
+
+      // iOS ManagedMediaSource 在 endstreaming 后由 hls.js pauseBuffering()，
+      // 停滞的 seek 会与暂停的分片加载互相等待；先恢复缓冲再唤醒加载。
+      // 不先 stopLoad()，否则会再次禁用缓冲并中止刚恢复的 seek 请求。
+      controller.hlsInstance.resumeBuffering?.();
+      controller.hlsInstance.startLoad(time);
+      return true;
+    },
+    async reloadSource({ time, shouldResume, session }) {
+      if (session !== controller.session || controller.terminalReported) {
+        return false;
+      }
+
+      const source = { ...session.source };
+      controller.autoplayCleanup?.();
+      controller.autoplayCleanup = null;
+      controller.reloadCleanup?.();
+      controller.providerInstanceCleanup?.();
+      controller.reloadCleanup = null;
+      controller.providerInstanceCleanup = null;
+      controller.hlsInstance = null;
+      controller.acceptedProvider = null;
+      controller.awaitingHlsInstance = false;
+      controller.recoveryPlaybackIntended = shouldResume;
+      const cleanup = await forceReloadMediaSource(player, {
+        source,
+        time,
+        shouldResume,
+        isCurrent: () => (
+          session === controller.session
+          && player.dataset.playbackUrl === session.url
+          && !controller.terminalReported
+        ),
+        shouldResumeNow: () => (
+          session === controller.session
+          && player.dataset.playbackUrl === session.url
+          && !controller.terminalReported
+          && controller.recoveryPlaybackIntended
+          && document.visibilityState !== "hidden"
+        ),
+      });
+      if (session !== controller.session || !cleanup) {
+        cleanup?.();
+        return false;
+      }
+
+      controller.reloadCleanup = cleanup;
+      return true;
+    },
+    onExhausted(error, session) {
+      reportError(error, session);
+    },
+    onDebug(message) {
+      // 浏览器端没有 process；用可覆盖的全局开关控制调试输出。
+      if (globalThis.__HLS_RECOVERY_DEBUG__) {
+        console.info("[hls-recovery]", message);
+      }
+    },
+    visible: typeof document === "undefined" || document.visibilityState !== "hidden",
+  });
 
   const handleProviderChange = (event) => {
     const provider = event.detail;
+    if (!controller.session && provider != null) {
+      return;
+    }
+    if (provider === controller.acceptedProvider) {
+      return;
+    }
+
+    controller.providerInstanceCleanup?.();
+    controller.providerInstanceCleanup = null;
+    controller.acceptedProvider = provider || null;
+    controller.hlsInstance = null;
+    controller.awaitingHlsInstance = provider?.type === "hls";
     if (provider?.type !== "hls") {
       return;
     }
@@ -138,24 +265,65 @@ function mountPlayer(player, onError) {
     // 复用项目已自托管的 hls.js，避免 Vidstack 默认从公网 CDN 拉取脚本。
     provider.library = HLS_CONSTRUCTOR;
     provider.config = { ...HLS_BUFFER_CONFIG };
+    controller.providerInstanceCleanup = provider.onInstance?.((instance) => {
+      if (controller.acceptedProvider !== provider || !controller.awaitingHlsInstance) {
+        return;
+      }
+      controller.hlsInstance = instance;
+      controller.awaitingHlsInstance = false;
+    }) || null;
   };
-
-  const handlePlayerError = (event) => {
-    if (!player.dataset.playbackUrl) {
+  const handleHlsInstance = (event) => {
+    if (
+      !controller.session
+      || !isHlsUrl(controller.session.url)
+      || !controller.awaitingHlsInstance
+    ) {
       return;
     }
 
-    controller.onError?.(new Error(getErrorMessage(event)));
+    const instance = event.detail || null;
+    if (controller.acceptedProvider?.instance === instance) {
+      controller.hlsInstance = instance;
+      controller.awaitingHlsInstance = false;
+    }
+  };
+  const handlePlayerError = (event) => {
+    if (!controller.session || !player.dataset.playbackUrl) {
+      return;
+    }
+
+    reportError(new Error(getErrorMessage(event)));
+  };
+  const handleVisibilityChange = () => {
+    controller.monitor.setVisible(document.visibilityState !== "hidden");
+  };
+  const handlePauseIntent = () => {
+    controller.recoveryPlaybackIntended = false;
+  };
+  const handlePlayIntent = () => {
+    controller.recoveryPlaybackIntended = true;
   };
 
   player.addEventListener("provider-change", handleProviderChange);
+  player.addEventListener("hls-instance", handleHlsInstance);
+  player.addEventListener("media-pause-request", handlePauseIntent);
+  player.addEventListener("media-play-request", handlePlayIntent);
   player.addEventListener("error", handlePlayerError);
   player.addEventListener("hls-lib-load-error", handlePlayerError);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
   controller.dispose = () => {
     controller.autoplayCleanup?.();
+    controller.reloadCleanup?.();
+    controller.providerInstanceCleanup?.();
+    controller.monitor.dispose();
     player.removeEventListener("provider-change", handleProviderChange);
+    player.removeEventListener("hls-instance", handleHlsInstance);
+    player.removeEventListener("media-pause-request", handlePauseIntent);
+    player.removeEventListener("media-play-request", handlePlayIntent);
     player.removeEventListener("error", handlePlayerError);
     player.removeEventListener("hls-lib-load-error", handlePlayerError);
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
     delete player.__unifiedMediaPlayer;
   };
 
@@ -163,11 +331,11 @@ function mountPlayer(player, onError) {
   return controller;
 }
 
-function scheduleAutoplay(player, controller, url) {
+function scheduleAutoplay(player, controller, session) {
   controller.autoplayCleanup?.();
 
   const play = () => {
-    if (player.dataset.playbackUrl !== url) {
+    if (controller.session !== session || player.dataset.playbackUrl !== session.url) {
       return;
     }
 
@@ -181,28 +349,51 @@ function scheduleAutoplay(player, controller, url) {
 }
 
 export function setUnifiedMediaSource(player, url, { autoplay = false, onError } = {}) {
-  const controller = mountPlayer(player, onError);
+  const controller = mountPlayer(player);
   if (!controller) {
     return;
   }
 
   applyPlayerTranslations(player);
-  controller.onError = onError;
+  // source setter 同步阶段先忽略旧 provider 的尾部事件，避免污染新选集。
+  controller.onError = null;
+  controller.monitor.deactivate();
+  controller.autoplayCleanup?.();
+  controller.reloadCleanup?.();
+  controller.providerInstanceCleanup?.();
+  controller.autoplayCleanup = null;
+  controller.reloadCleanup = null;
+  controller.providerInstanceCleanup = null;
+  controller.hlsInstance = null;
+  controller.acceptedProvider = null;
+  controller.awaitingHlsInstance = false;
+  controller.recoveryPlaybackIntended = Boolean(autoplay);
+  controller.generation += 1;
+  controller.terminalReported = false;
+
+  const source = {
+    src: url,
+    type: inferMediaType(url),
+  };
+  const session = Object.freeze({
+    generation: controller.generation,
+    source: Object.freeze({ ...source }),
+    url,
+  });
+  controller.session = session;
   player.dataset.playbackUrl = url;
   player.autoPlay = Boolean(autoplay);
   player.autoplay = Boolean(autoplay);
 
   if (autoplay) {
-    scheduleAutoplay(player, controller, url);
-  } else {
-    controller.autoplayCleanup?.();
-    controller.autoplayCleanup = null;
+    scheduleAutoplay(player, controller, session);
   }
 
-  player.src = {
-    src: url,
-    type: inferMediaType(url),
-  };
+  player.src = source;
+  controller.onError = onError;
+  if (isHlsUrl(url)) {
+    controller.monitor.activate(session);
+  }
 }
 
 export function clearUnifiedMediaSource(player) {
@@ -212,8 +403,20 @@ export function clearUnifiedMediaSource(player) {
 
   const controller = player.__unifiedMediaPlayer;
   controller?.autoplayCleanup?.();
+  controller?.reloadCleanup?.();
+  controller?.providerInstanceCleanup?.();
   if (controller) {
+    controller.generation += 1;
+    controller.session = null;
+    controller.hlsInstance = null;
+    controller.acceptedProvider = null;
+    controller.awaitingHlsInstance = false;
+    controller.recoveryPlaybackIntended = false;
+    controller.terminalReported = false;
+    controller.monitor.deactivate();
     controller.autoplayCleanup = null;
+    controller.reloadCleanup = null;
+    controller.providerInstanceCleanup = null;
     controller.onError = null;
   }
 
@@ -221,12 +424,6 @@ export function clearUnifiedMediaSource(player) {
     player.pause();
   } catch {
     // 播放器尚未完成初始化时，暂停可能抛错；清理仍需继续。
-  }
-
-  try {
-    player.provider?.destroy?.();
-  } catch {
-    // Vidstack 会在 source 清空时再次销毁 provider，重复销毁应保持幂等。
   }
 
   player.src = "";

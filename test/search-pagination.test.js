@@ -83,6 +83,18 @@ test("翻页搜索使用已校验的上游链接和独立缓存", async () => {
   assert.match(requests[1].options.referer, /\/mobile\/search\//);
 });
 
+test("聚合翻页没有上游链接时按页码生成原站搜索地址", async () => {
+  const requests = [];
+  const service = createService(async (url) => {
+    requests.push(url);
+    return { body: createSearchHtml(), finalUrl: url, upstreamProxy: "direct" };
+  });
+
+  await service.search("繁花", { page: 2 });
+
+  assert.equal(requests[0], `${SEARCH_ORIGIN}/mobile/search/----------2---.html?wd=%E7%B9%81%E8%8A%B1&submit=`);
+});
+
 test("翻页搜索拒绝跨域和非搜索路径", async () => {
   const service = createService(async () => {
     throw new Error("不应发起请求");

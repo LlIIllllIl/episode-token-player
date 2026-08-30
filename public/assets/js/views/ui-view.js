@@ -1,5 +1,5 @@
 import { PAGE_COPY, ROUTES } from "../core/constants.js?v=auth-message-fix-20260705";
-import { clearUnifiedMediaSource } from "../services/unified-media-player.js?v=vidstack-1.15.6-20260823";
+import { clearUnifiedMediaSource } from "../services/unified-media-player.js?v=hls-seek-recovery-20260830c";
 
 const MESSAGE_TYPES = ["warn", "error", "ok", "success"];
 

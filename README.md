@@ -1,11 +1,12 @@
 # 轻量鉴权搜索播放器
 
-服务器负责页面、鉴权、搜索站点解析和单集播放地址解析；视频流仍由浏览器直接请求第三方播放 URL。
+服务器负责页面、鉴权、片库搜索和播放地址整理；视频流仍由浏览器直接请求第三方播放 URL。
+搜索会并行聚合所有启用的采集渠道，并把原 tskscn 片库作为独立渠道参与返回。
 
 当前播放流程已经统一为：
 
 ```text
-鉴权 -> 待看清单 / 最近播放续播 / 搜索剧名 -> 选择播放源 -> 按集懒解析播放 -> MySQL 同步
+鉴权 -> 待看清单 / 最近播放续播 / 搜索剧名 -> 选择播放源 -> 直链播放或按集懒解析 -> MySQL 同步
 ```
 
 浏览器端使用自托管 Vidstack 1.15.6 统一承载 MP4 与 HLS 播放，并复用项目内的 hls.js
@@ -143,8 +144,8 @@ npm run check
 1. 输入 token 后进入搜索页 `#/search`。
 2. 在搜索页输入剧名并点击搜索结果卡片。
 3. 系统自动选择第一个可用播放源并进入播放页 `#/play`。
-4. `/api/import` 只导入播放源目录，不会预解析全集。
-5. 播放页自动通过 `/api/resolve` 解析当前集。
+4. 采集 API 结果直接导入接口返回的播放地址，M3U8 由 Vidstack / hls.js 播放。
+5. 原站结果继续通过 `/api/resolve` 按需解析当前集。
 6. 切换选集时，只解析被点击的那一集。
 7. 切换播放源时，会沿用当前集数。
 8. 当前集成功解析后，进度写入 MySQL；其他设备回到搜索页即可看到更新。
@@ -152,6 +153,14 @@ npm run check
 说明：
 
 - 前端不会跳转到搜索站点详情页，避免打开广告页。
+- 点击搜索页的“片源”可新增、编辑、启停或删除采集 API；配置保存在 MySQL
+  `vod_api_sources` 表。
+- 启用的采集 API 按优先级稳定排序后并行搜索，结果按渠道保留并显示来源；单个渠道失败只跳过该渠道。
+- 聚合搜索结果使用统一分页链接；翻页时会并行请求所有渠道的对应页码，渠道详情地址仍按来源独立路由。
+- 每个采集 API 可独立选择直连或代理池；代理池还可独立开启出口竞速并设置间隔和出口数。
+- 禁用片源只是不再参与新搜索，已有详情链接仍可打开；删除片源才会移除其运行时路由。
+- 公开演员搜索按用户点击的页码加载并独立缓存，不会后台预取其他页面。
+- 搜索结果中的渠道标识仅用于展示和详情路由，不改变导入接口中播放源 `sourceId` 的语义。
 - 后端只解析页面和生成播放地址，不代理视频流。
 - 最终播放时，浏览器会直接请求第三方播放地址。
 - 后端带 TTL 缓存，重复解析同一集会直接命中缓存。
@@ -219,6 +228,9 @@ DELETE /api/watchlist/:id
 DELETE /api/watchlist
 ```
 
+`/api/search` 的聚合结果会为每条记录附带 `channelId`、`channelName` 和展示用
+`sourceName`；分页响应中的 `pageUrl` 可能是内部聚合地址，客户端应原样回传。
+
 所有 API 都需要请求头：
 
 ```text
@@ -266,14 +278,21 @@ MYSQL_CONNECTION_LIMIT    可选，连接池上限，默认 5
 MYSQL_CONNECT_TIMEOUT_MS  可选，连接超时，默认 10000
 MYSQL_SSL                 可选，设为 1 时校验 TLS 证书，默认 0
 SEARCH_ORIGIN             可选，默认 https://tskscn.com
+DYTT_API_BASE_URL         首次初始化默认片源使用，默认 https://caiji.dyttzyapi.com/api.php/provide/vod/
+DYTT_PUBLIC_SEARCH_ENABLED 首次初始化默认片源使用；默认 1，设为 0 可关闭
+DYTT_PUBLIC_SEARCH_ORIGIN 首次初始化默认片源使用，默认 https://dyttzyw.com
+DYTT_PUBLIC_SEARCH_CACHE_TTL_MS 可选，公开搜索缓存时间，默认 900000ms（15min）
+DYTT_PUBLIC_SEARCH_MIN_INTERVAL_MS 可选，公开搜索最小请求间隔，默认 3000ms
 DEFAULT_PARSE_PLAYER      可选，默认 https://vip.vipuuvip.com/?url=
 UPSTREAM_PROXY_MODE       可选，direct 或 proxy；开发环境默认 direct，生产环境默认 proxy
-UPSTREAM_PROXY            代理模式可选，默认 http://127.0.0.1:7891 至 7895 五个入口
+UPSTREAM_PROXY            共享代理池，原站或 VOD 选择代理时使用；默认 127.0.0.1:7891 至 7895
 UPSTREAM_HEDGE_DELAY_MS   可选，后续竞速出口加入间隔，默认 300ms
 UPSTREAM_AFFINITY_HEDGE_DELAY_MS 可选，同链路备用出口加入间隔，默认 2500ms
 UPSTREAM_HEDGE_MAX_PROXIES 可选，单次竞速最多使用的代理数，默认 5
 UPSTREAM_CLIENT           可选，上游客户端，默认 curl_cffi；可设 node 回退
 UPSTREAM_PYTHON_PATH      可选，Python 解释器路径，默认 python3
+UPSTREAM_WORKER_PREWARM   可选，启动时预建必要 worker 并等待 ready，默认 1；设为 0 关闭
+UPSTREAM_WORKER_READY_TIMEOUT_MS 可选，worker ready 握手超时，默认 5000ms
 UPSTREAM_CURL_IMPERSONATE 可选，curl_cffi 浏览器指纹，默认 chrome142
 UPSTREAM_PROXY_REGION     可选，运行时提示用地区名，默认 香港/台湾/新加坡
 MIHOMO_API                可选，默认 http://127.0.0.1:9090
@@ -317,6 +336,9 @@ RESOLVE_CACHE_TTL_MS      可选，单集解析缓存时间，默认 30 分钟
 SHUTDOWN_TIMEOUT_MS       可选，优雅停机（SIGTERM 排空日志、关闭连接池）的超时上限，默认 5000ms
 ```
 
+`DYTT_*` 的地址与开关只在 VOD 配置表第一次初始化时写入默认片源。之后以搜索页
+“片源”面板中的 MySQL 配置为准，重启不会覆盖手动修改，也不会恢复已删除的默认片源。
+
 历史访问日志可先执行只读预演，再在服务停止写入日志期间正式回填：
 
 ```bash
@@ -330,9 +352,10 @@ systemctl start episode-token-player.service
 回填会按完整日志内容及出现次数核对数据库，只补录缺少的记录。任何无效 JSON
 或字段校验失败都会导致整批终止；正式回填使用事务和 MySQL 命名锁。
 
-生产环境或显式设置 `UPSTREAM_PROXY_MODE=proxy` 时，通过 Mihomo 的
-`127.0.0.1:7891` 至 `127.0.0.1:7895` 五个独立出口发起阶梯竞速请求；
-`127.0.0.1:7890` 仅用于节点可用性测试。开发环境默认绕过这套代理池直接请求。
+原站在生产环境或显式设置 `UPSTREAM_PROXY_MODE=proxy` 时，VOD 片源在面板选择
+“代理池”时，通过 Mihomo 的 `127.0.0.1:7891` 至 `127.0.0.1:7895` 独立出口请求；
+`127.0.0.1:7890` 仅用于节点可用性测试。开发环境的原站默认直连，VOD 仍以
+片源面板中的单独配置为准。
 后端不会直接消费订阅节点，也不会关联本地 `sub-select-server`。订阅地址通常
 包含访问凭据，必须通过服务器环境文件传入：
 
@@ -405,12 +428,13 @@ journalctl -u episode-mihomo-provider-refresh.service -n 100 --no-pager
 
 - 默认通过每个代理出口独立的持久 `curl_cffi` worker 使用 Chrome TLS/HTTP 指纹；
   Node 继续负责竞速、超时、刷新、健康管理和进程回收。
+- 启动时只预建启用渠道所需的 worker 并等待 `ready` 握手，不访问根地址、不发搜索请求，
+  也不触发 provider 刷新；首个真实请求直接请求目标 URL。
 - 自动计算 cdndefend 的 JS 验证 Cookie，并在同一出口 Session 内复用。
 - 可用 `UPSTREAM_INITIAL_COOKIE` 导入 Chrome 里复制出的目标站 Cookie，
   避免新 Session 从零开始触发验证。
 - 持久保存同一代理下的目标站 cookie，避免每次都重新触发 CDN 验证。
-- 访问搜索前先访问源站；访问详情、播放页时逐级携带上一页 `referer`，并优先
-  沿用上一阶段成功的代理出口。
+- 访问详情、播放页时逐级携带上一页 `referer`，并优先沿用上一阶段成功的代理出口。
 - 对上游请求做串行节流和随机抖动，避免短时间高频请求。
 - 单个代理连续超时达到阈值后，会在运行时临时标记不可用，冷却后再自动重试。
 - CDN/WAF 拒绝会立即熔断对应出口；相同真实节点即使映射到多个本地端口，也只请求一次。

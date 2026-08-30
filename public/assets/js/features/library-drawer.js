@@ -28,7 +28,7 @@ function canReceiveFocus(element) {
   return typeof element.getClientRects !== "function" || element.getClientRects().length > 0;
 }
 
-export function mountLibraryDrawer(root = document) {
+export function mountLibraryDrawer(root = document, { onOpen } = {}) {
   const drawer = findRequiredElement(root, "#libraryDrawer");
   const dialog = findRequiredElement(root, "#libraryDrawerPanel");
   const openButton = findRequiredElement(root, "#openLibraryButton");
@@ -109,6 +109,7 @@ export function mountLibraryDrawer(root = document) {
     drawer.hidden = false;
     shell.inert = true;
     updateTrigger();
+    onOpen?.();
 
     const reveal = () => drawer.classList.add("is-open");
     if (typeof windowRef.requestAnimationFrame === "function") {

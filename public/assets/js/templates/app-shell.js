@@ -2,7 +2,11 @@ import { createAuthTemplate } from "./auth-template.js?v=auth-message-fix-202607
 import { createHeroTemplate } from "./hero-template.js?v=chat-result-scroll-20260816";
 import { createMascotChatTemplate } from "./mascot-chat-template.js?v=chat-result-scroll-20260816";
 import { createPlayerTemplate } from "./player-template.js?v=watchlist-20260823";
-import { createLibraryDrawerTemplate, createSearchTemplate } from "./search-template.js?v=library-drawer-20260823";
+import {
+  createLibraryDrawerTemplate,
+  createSearchTemplate,
+  createVodSourceDrawerTemplate,
+} from "./search-template.js?v=vod-source-manager-20260828";
 import { createUpdateAnnouncementTemplate } from "./update-announcement-template.js?v=announcement-db-20260805";
 
 export function renderAppShell(root = document.querySelector("#app")) {
@@ -34,6 +38,7 @@ export function renderAppShell(root = document.querySelector("#app")) {
       ${createPlayerTemplate()}
     </main>
     ${createLibraryDrawerTemplate()}
+    ${createVodSourceDrawerTemplate()}
     ${createUpdateAnnouncementTemplate()}
     ${createMascotChatTemplate()}
   `;

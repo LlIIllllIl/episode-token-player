@@ -1,18 +1,13 @@
+import { canonicalCatalogDetailUrl } from "./catalog-url.js?v=relative-vod-detail-20260829";
+
 const WATCHLIST_KEY_PATTERN = /^[a-f0-9]{64}$/;
 
-export function canonicalWatchlistUrl(value) {
-  const raw = String(value || "").trim();
-  if (!raw) {
-    return "";
-  }
+function sortWatchlistItems(left, right) {
+  return right.updatedAt - left.updatedAt || left.id.localeCompare(right.id);
+}
 
-  try {
-    const parsed = new URL(raw, globalThis.location?.origin || "http://localhost");
-    parsed.hash = "";
-    return parsed.toString();
-  } catch {
-    return raw;
-  }
+export function canonicalWatchlistUrl(value) {
+  return canonicalCatalogDetailUrl(value);
 }
 
 export function normalizeWatchlistItem(item = {}) {
@@ -38,18 +33,20 @@ export function normalizeWatchlistItem(item = {}) {
 }
 
 export function normalizeWatchlistItems(items) {
-  const unique = new Map();
-
-  (Array.isArray(items) ? items : []).forEach((item) => {
-    const normalized = normalizeWatchlistItem(item);
-    if (normalized) {
-      unique.set(normalized.detailUrl, normalized);
-    }
-  });
-
-  return [...unique.values()].sort((left, right) => (
-    right.updatedAt - left.updatedAt || left.id.localeCompare(right.id)
-  ));
+  const seenIds = new Set();
+  const seenDramaNames = new Set();
+  return (Array.isArray(items) ? items : [])
+    .map(normalizeWatchlistItem)
+    .filter(Boolean)
+    .sort(sortWatchlistItems)
+    .filter((item) => {
+      if (seenIds.has(item.id) || seenDramaNames.has(item.dramaName)) {
+        return false;
+      }
+      seenIds.add(item.id);
+      seenDramaNames.add(item.dramaName);
+      return true;
+    });
 }
 
 export function mergeWatchlistItem(items, item) {
@@ -60,7 +57,9 @@ export function mergeWatchlistItem(items, item) {
 
   return [
     normalized,
-    ...normalizeWatchlistItems(items).filter((current) => current.detailUrl !== normalized.detailUrl),
+    ...normalizeWatchlistItems(items).filter((current) => (
+      current.id !== normalized.id && current.dramaName !== normalized.dramaName
+    )),
   ];
 }
 

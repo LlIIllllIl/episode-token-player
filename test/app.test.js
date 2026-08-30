@@ -21,11 +21,15 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
     loadConfig({ PLAYER_TOKEN: "test-token", ACCESS_LOG_FILE: "" }),
     {
       upstreamFetcher: {
+        async initialize() {
+          initialized.push("upstream_workers");
+        },
         close() {
           upstreamClosed = true;
         },
       },
       tskscnService: {},
+      catalogService: {},
       recentPlayStore: createStore("recent_plays"),
       watchlistStore: createStore("watchlist_items"),
       announcementStore: createStore("update_announcements"),
@@ -34,6 +38,7 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
     },
   );
 
+  assert.equal(server.warmup, undefined);
   await server.initialize();
   await server.dispose();
 
@@ -43,6 +48,7 @@ test("服务初始化会创建全部业务表和访问日志表", async () => {
     "update_announcements",
     "chat_user_messages",
     "access_logs",
+    "upstream_workers",
     "access_logs:flush",
   ]);
   assert.equal(upstreamClosed, true);

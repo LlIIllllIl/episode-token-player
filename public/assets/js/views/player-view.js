@@ -1,14 +1,18 @@
-import { getHlsMediaUrl } from "../services/hls-playback.js?v=vidstack-1.15.6-20260823";
+import { getHlsMediaUrl } from "../services/hls-playback.js?v=vidstack-1.15.6-20260830";
 import {
   clearUnifiedMediaSource,
   setUnifiedMediaSource,
-} from "../services/unified-media-player.js?v=vidstack-1.15.6-20260823";
+} from "../services/unified-media-player.js?v=hls-seek-recovery-20260830c";
 
-function resetPlaybackSurface(dom) {
-  clearUnifiedMediaSource(dom.player);
+function showUnifiedPlaybackSurface(dom) {
   dom.player.classList.remove("hidden");
   dom.webPlayer.classList.add("hidden");
   dom.webPlayer.src = "about:blank";
+}
+
+function resetPlaybackSurface(dom) {
+  clearUnifiedMediaSource(dom.player);
+  showUnifiedPlaybackSurface(dom);
 }
 
 export function renderEpisodes(dom, state, onPlayEpisode) {
@@ -76,9 +80,6 @@ export function refreshActiveEpisode(dom, state) {
       button.removeAttribute("aria-current");
     }
   });
-
-  dom.prevButton.disabled = state.currentIndex <= 0;
-  dom.nextButton.disabled = state.currentIndex >= state.episodes.length - 1;
 }
 
 function updateEpisodeButton(button, episode, index, status) {
@@ -115,20 +116,26 @@ function isDirectVideoUrl(rawUrl) {
   }
 }
 
-function useUnifiedVideo(dom, url, episodeTitle, shouldAutoplay) {
-  // MP4 与 HLS 都进入同一个 Vidstack surface，切集前清理旧 provider。
-  resetPlaybackSurface(dom);
-
-  dom.player.classList.remove("hidden");
+function useUnifiedVideo(dom, url, episodeTitle, shouldAutoplay, onPlaybackError, playbackContext) {
+  // 直接替换 Vidstack source，由它的 source-change 生命周期清理旧错误与 provider。
+  showUnifiedPlaybackSurface(dom);
   setUnifiedMediaSource(dom.player, url, {
     autoplay: shouldAutoplay,
     onError(error) {
       if (dom.player.dataset.playbackUrl !== url) {
         return;
       }
-      dom.nowTitle.textContent = `${episodeTitle} · ${error.message || "播放失败"}`;
-      dom.playerStatus.textContent = error.message || "播放失败";
+      const message = error.message || "播放失败";
+      const payload = {
+        ...playbackContext,
+        error,
+        mediaUrl: url,
+      };
+      dom.nowTitle.textContent = `${episodeTitle} · ${message}`;
+      dom.playerStatus.textContent = message;
       dom.playerStatus.dataset.state = "error";
+      clearUnifiedMediaSource(dom.player);
+      onPlaybackError?.(payload);
     },
   });
 }
@@ -169,7 +176,7 @@ export function setPlaybackError(dom, state, index, message) {
   refreshActiveEpisode(dom, state);
 }
 
-export function playEpisode(dom, state, saveCurrentEpisode, index, shouldAutoplay) {
+export function playEpisode(dom, state, saveCurrentEpisode, index, shouldAutoplay, onPlaybackError) {
   const episode = state.episodes[index];
 
   if (!episode || !episode.url) {
@@ -186,7 +193,11 @@ export function playEpisode(dom, state, saveCurrentEpisode, index, shouldAutopla
   const directVideoUrl = hlsMediaUrl || (isDirectVideoUrl(episode.url) ? episode.url : "");
 
   if (directVideoUrl) {
-    useUnifiedVideo(dom, directVideoUrl, episode.title, shouldAutoplay);
+    useUnifiedVideo(dom, directVideoUrl, episode.title, shouldAutoplay, onPlaybackError, {
+      episodeUrl: episode.url,
+      index,
+      sourceId: String(state.currentSourceId || ""),
+    });
   } else {
     // 第三方解析页或 share 地址本质是网页播放器，不能直接塞给 <video>。
     useWebPlayer(dom, episode.url);

@@ -15,11 +15,17 @@ export const HLS_BUFFER_CONFIG = Object.freeze({
 const HLS_URL_PATTERN = /\.m3u8(?:$|[?#])/i;
 
 export function isHlsUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl) {
+    return false;
+  }
+
   try {
-    const url = new URL(rawUrl);
+    // 相对路径（如 /live/index.m3u8）必须以当前页面为基准解析；
+    // 无 location 的环境退化为直接对原串做扩展名判定。
+    const url = new URL(rawUrl, globalThis.location?.href);
     return HLS_URL_PATTERN.test(url.pathname + url.search);
   } catch {
-    return false;
+    return HLS_URL_PATTERN.test(rawUrl);
   }
 }
 

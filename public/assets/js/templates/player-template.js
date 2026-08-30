@@ -29,7 +29,6 @@ export function createPlayerTemplate() {
             class="vidstack-player"
             title="视频播放器"
             aria-label="视频播放器"
-            controls
             preload="metadata"
             load="eager"
             playsinline
@@ -51,23 +50,6 @@ export function createPlayerTemplate() {
             <p class="muted">正在播放 · 胖宝陪看中</p>
             <h2 id="nowTitle">未选择</h2>
             <p id="playerStatus" class="player-status" role="status" aria-live="polite" aria-atomic="true">等待播放</p>
-          </div>
-          <div class="quick-controls" aria-label="快捷控制">
-            <button
-              id="prevButton"
-              class="ghost-button"
-              type="button"
-              aria-label="上一集"
-              aria-keyshortcuts="ArrowLeft ["
-              title="上一集（← 或 [）"
-            ><span class="control-icon" aria-hidden="true">←</span><span>向钱看</span></button>
-            <button
-              id="nextButton"
-              type="button"
-              aria-label="下一集"
-              aria-keyshortcuts="ArrowRight ]"
-              title="下一集（→ 或 ]）"
-            ><span class="control-icon" aria-hidden="true">→</span><span>向厚看</span></button>
           </div>
         </div>
       </article>

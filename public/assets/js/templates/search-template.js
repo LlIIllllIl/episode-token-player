@@ -6,9 +6,18 @@ export function createSearchTemplate() {
         <div class="search-head">
           <div>
             <h3>今天捞点啥？</h3>
-            <p class="search-subtitle">素龙负责找，胖宝陪你看</p>
           </div>
           <div class="page-actions">
+            <button
+              id="openVodSourcesButton"
+              class="ghost-button compact vod-source-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="vodSourceDrawer"
+              aria-expanded="false"
+            >
+              <span>片源</span>
+            </button>
             <button
               id="openLibraryButton"
               class="ghost-button compact library-trigger"
@@ -19,7 +28,6 @@ export function createSearchTemplate() {
               aria-label="打开我的片单"
             >
               <span aria-hidden="true">片单</span>
-              <span id="libraryTotalCount" class="library-trigger-count" aria-hidden="true" hidden>0</span>
             </button>
             <button id="clearSearchButton" class="ghost-button compact" type="button">放生</button>
           </div>
@@ -117,6 +125,123 @@ export function createLibraryDrawerTemplate() {
             </section>
           </div>
         </section>
+      </section>
+    </div>
+  `;
+}
+
+export function createVodSourceDrawerTemplate() {
+  return `
+    <div id="vodSourceDrawer" class="vod-source-drawer" hidden>
+      <section
+        id="vodSourceDrawerPanel"
+        class="vod-source-drawer-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vodSourceTitle"
+        tabindex="-1"
+      >
+        <div class="vod-source-drawer-handle" aria-hidden="true"></div>
+        <header class="vod-source-drawer-head">
+          <h2 id="vodSourceTitle">采集片源</h2>
+          <button
+            id="closeVodSourceButton"
+            class="vod-source-drawer-close"
+            type="button"
+            aria-label="关闭采集片源"
+            title="关闭"
+          >×</button>
+        </header>
+
+        <div class="vod-source-drawer-scroll">
+          <section id="vodSourceListView" class="vod-source-list-view">
+            <div class="vod-source-toolbar">
+              <p id="vodSourceMessage" class="vod-source-message" aria-live="polite"></p>
+              <button id="addVodSourceButton" class="ghost-button compact" type="button">新增</button>
+            </div>
+            <div id="vodSourceList" class="vod-source-list" aria-label="采集片源列表"></div>
+          </section>
+
+          <form id="vodSourceForm" class="vod-source-form" hidden>
+            <div class="vod-source-form-head">
+              <h3 id="vodSourceFormTitle">新增片源</h3>
+              <button id="cancelVodSourceButton" class="ghost-button compact" type="button">返回列表</button>
+            </div>
+
+            <div class="vod-source-field-grid">
+              <label class="vod-source-field">
+                <span>来源名称</span>
+                <input id="vodSourceName" name="name" type="text" maxlength="120" autocomplete="off" required />
+              </label>
+              <label class="vod-source-field">
+                <span>来源 ID</span>
+                <input id="vodSourceId" name="sourceId" type="text" maxlength="32" pattern="[a-z][a-z0-9_-]{0,31}" autocomplete="off" required />
+              </label>
+              <label class="vod-source-field vod-source-field-wide">
+                <span>采集 API 地址</span>
+                <input id="vodSourceApiBaseUrl" name="apiBaseUrl" type="url" inputmode="url" autocomplete="url" required />
+              </label>
+              <label class="vod-source-field">
+                <span>搜索优先级</span>
+                <input id="vodSourcePriority" name="priority" type="number" min="0" max="10000" step="1" value="100" required />
+              </label>
+              <label class="vod-source-check vod-source-enabled">
+                <input id="vodSourceEnabled" name="enabled" type="checkbox" checked />
+                <span>参与搜索</span>
+              </label>
+            </div>
+
+            <fieldset class="vod-source-fieldset">
+              <legend>请求方式</legend>
+              <div class="vod-source-segmented">
+                <label>
+                  <input name="transportMode" type="radio" value="direct" checked />
+                  <span>直连</span>
+                </label>
+                <label>
+                  <input name="transportMode" type="radio" value="proxy" />
+                  <span>代理池</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset id="vodSourceProxyFields" class="vod-source-fieldset" hidden>
+              <legend>竞速策略</legend>
+              <label class="vod-source-check">
+                <input id="vodSourceHedgeEnabled" name="hedgeEnabled" type="checkbox" checked />
+                <span>启用出口竞速</span>
+              </label>
+              <div id="vodSourceHedgeFields" class="vod-source-field-grid vod-source-subfields">
+                <label class="vod-source-field">
+                  <span>启动间隔（毫秒）</span>
+                  <input id="vodSourceHedgeDelayMs" name="hedgeDelayMs" type="number" min="0" max="60000" step="1" value="300" required />
+                </label>
+                <label class="vod-source-field">
+                  <span>最大出口数</span>
+                  <input id="vodSourceHedgeMaxProxies" name="hedgeMaxProxies" type="number" min="1" max="10" step="1" value="5" required />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="vod-source-fieldset">
+              <legend>公开站搜索</legend>
+              <label class="vod-source-check">
+                <input id="vodSourcePublicSearchEnabled" name="publicSearchEnabled" type="checkbox" />
+                <span>启用演员搜索补充</span>
+              </label>
+              <label id="vodSourcePublicSearchField" class="vod-source-field vod-source-public-origin" hidden>
+                <span>公开站点</span>
+                <input id="vodSourcePublicSearchOrigin" name="publicSearchOrigin" type="url" inputmode="url" autocomplete="url" />
+              </label>
+            </fieldset>
+
+            <p id="vodSourceFormMessage" class="vod-source-message" aria-live="polite"></p>
+            <div class="vod-source-form-actions">
+              <button id="saveVodSourceButton" type="submit">保存片源</button>
+              <button id="discardVodSourceButton" class="ghost-button" type="button">取消</button>
+            </div>
+          </form>
+        </div>
       </section>
     </div>
   `;

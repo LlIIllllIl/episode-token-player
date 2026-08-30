@@ -221,10 +221,12 @@ function createResultsElement(root, items, onPick, pagination, onPage) {
     title.className = "mascot-chat-result-title";
     title.textContent = entry.title || "未知剧名";
     info.append(title);
-    if (entry.meta || entry.remark) {
+    if (entry.channelName || entry.sourceName || entry.meta || entry.remark) {
       const meta = root.createElement("span");
       meta.className = "mascot-chat-result-meta";
-      meta.textContent = [entry.meta, entry.remark].filter(Boolean).join(" · ");
+      meta.textContent = [entry.channelName || entry.sourceName, entry.meta, entry.remark]
+        .filter(Boolean)
+        .join(" · ");
       info.append(meta);
     }
     const actors = String(entry.actors || "").replace(/^主演[：:]\s*/, "").trim();

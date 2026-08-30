@@ -1,7 +1,12 @@
 import { ROUTES } from "./core/constants.js?v=auth-message-fix-20260705";
-import { renderAppShell } from "./templates/app-shell.js?v=library-drawer-20260823";
+import { renderAppShell } from "./templates/app-shell.js?v=vod-source-manager-20260828";
 import { collectDom, dom } from "./core/dom.js?v=library-drawer-20260823";
-import { normalizePlaylist, normalizeResolvedEpisode, normalizeSourceDetail } from "./core/normalizers.js?v=auth-message-fix-20260705";
+import { resolveEpisodePlayback } from "./core/episode-resolution.js?v=force-episode-resolve-20260828";
+import { normalizePlaylist, normalizeSourceDetail } from "./core/normalizers.js?v=auth-message-fix-20260705";
+import {
+  findDyttCloudFallback,
+  findMatchingEpisodeIndex,
+} from "./core/playback-fallback.js?v=player-recovery-20260828";
 import { mergeRecentPlay, normalizeRecentPlays } from "./core/recent-plays.js?v=library-layout-20260823";
 import {
   canonicalWatchlistUrl,
@@ -13,7 +18,8 @@ import { createSerialTaskQueue } from "./core/serial-task-queue.js?v=recent-play
 import { state } from "./core/state.js?v=watchlist-20260823";
 import { buildImportPath, createApiClient } from "./services/api-client.js?v=chat-result-scroll-20260816";
 import { mountMascotChat } from "./features/mascot-chat.js?v=memory-guards-20260816";
-import { mountLibraryDrawer } from "./features/library-drawer.js?v=library-drawer-20260823";
+import { mountLibraryDrawer } from "./features/library-drawer.js?v=library-lazy-load-20260828";
+import { mountVodSourceDrawer } from "./features/vod-source-drawer.js?v=vod-source-manager-20260828";
 import { mountMascotInteractions } from "./features/mascot-interactions.js?v=chat-result-scroll-20260816";
 import { mountSceneEffects } from "./features/scene-effects.js?v=chat-scene-pause-20260817";
 import { mountUpdateAnnouncement } from "./features/update-announcement.js?v=announcement-db-20260805";
@@ -34,7 +40,7 @@ import {
   showLogin,
   showPlayerPage,
   showSearchPage,
-} from "./views/ui-view.js?v=library-layout-20260823";
+} from "./views/ui-view.js?v=hls-seek-recovery-20260830";
 import {
   animateRecentRemoval,
   renderRecentError,
@@ -70,11 +76,14 @@ import {
   setPlaybackError,
   setPlaybackResolving,
   setSourceButtonsBusy,
-} from "./views/player-view.js?v=vidstack-1.15.6-20260823";
+} from "./views/player-view.js?v=hls-seek-recovery-20260830";
 
 const apiRequest = createApiClient(() => state.token);
 const pendingEpisodeResolves = new Map();
 let activeEpisodeResolveController = null;
+let activeSourceSwitchController = null;
+let sourceSwitchSerial = 0;
+let activePlaybackFallbackKey = "";
 let searchController = null;
 let activeSearchKey = "";
 let selectionController = null;
@@ -95,6 +104,7 @@ let initialLibraryTabResolved = false;
 let updateAnnouncement = null;
 let mascotChat = null;
 let libraryDrawer = null;
+let vodSourceDrawer = null;
 const pendingRecentRemovalUrls = new Map();
 const pendingWatchlistRemovalUrls = new Map();
 const enqueueRecentMutation = createSerialTaskQueue();
@@ -154,8 +164,6 @@ function syncLibraryTabs({ preferPopulated = false } = {}) {
   const libraryTotal = state.recentPlays.length + state.watchlist.length;
   dom.recentCount.textContent = String(state.recentPlays.length);
   dom.watchlistCount.textContent = String(state.watchlist.length);
-  dom.libraryTotalCount.textContent = String(libraryTotal);
-  dom.libraryTotalCount.hidden = libraryTotal === 0;
   dom.openLibraryButton.setAttribute(
     "aria-label",
     libraryTotal > 0
@@ -515,6 +523,11 @@ async function loadRecentPlays({ loading = state.recentPlays.length === 0 } = {}
   }
 }
 
+function loadLibraryOnOpen() {
+  void loadWatchlist({ loading: state.watchlist.length === 0 });
+  void loadRecentPlays({ loading: state.recentPlays.length === 0 });
+}
+
 function recordRecentPlay(index) {
   const episode = state.episodes[index];
   const detailUrl = String(state.sourceDetail?.detailUrl || "");
@@ -688,14 +701,13 @@ async function clearRecentPlays() {
 
 function openSearchPage(options = {}) {
   libraryDrawer?.close({ restoreFocus: false, immediate: true });
+  vodSourceDrawer?.close({ restoreFocus: false, immediate: true });
   if (options.stop !== false) {
     state.resolveSerial += 1;
     activeEpisodeResolveController?.abort();
     activeEpisodeResolveController = null;
   }
   showSearchPage(dom, options);
-  void loadWatchlist({ loading: state.watchlist.length === 0 });
-  void loadRecentPlays({ loading: state.recentPlays.length === 0 });
 }
 
 function persistCurrentPlaylist() {
@@ -774,26 +786,20 @@ function hydratePlaylist(data, options = {}) {
 
 async function resolveEpisodeIfNeeded(index, requestSerial, signal) {
   const episode = state.episodes[index];
+  const result = await resolveEpisodePlayback(
+    episode,
+    (playUrl) => requestEpisodeResolve(playUrl, signal),
+  );
 
-  if (!episode) {
-    throw new Error("没有找到当前选集");
+  if (!result.didResolve) {
+    return result.episode;
   }
-
-  if (episode.url) {
-    return episode;
-  }
-
-  if (!episode.playUrl) {
-    throw new Error("本集缺少播放页地址");
-  }
-
-  const data = await requestEpisodeResolve(episode.playUrl, signal);
 
   if (requestSerial !== state.resolveSerial || state.episodes[index] !== episode) {
     return null;
   }
 
-  const resolvedEpisode = normalizeResolvedEpisode(episode, data);
+  const resolvedEpisode = result.episode;
   resolvedEpisode.index = index;
   state.episodes[index] = resolvedEpisode;
   persistCurrentPlaylist();
@@ -807,14 +813,17 @@ async function playEpisode(index, shouldAutoplay) {
     return;
   }
 
+  activePlaybackFallbackKey = "";
+
   const requestSerial = state.resolveSerial + 1;
   state.resolveSerial = requestSerial;
   activeEpisodeResolveController?.abort();
   const resolveController = new AbortController();
   activeEpisodeResolveController = resolveController;
   markCurrentEpisode(index);
+  const shouldResolve = Boolean(episode.playUrl);
 
-  if (!episode.url) {
+  if (shouldResolve) {
     setPlaybackResolving(dom, state, index);
     setSourceStatus("正在解析当前选集…");
   }
@@ -826,8 +835,8 @@ async function playEpisode(index, shouldAutoplay) {
       return;
     }
 
-    renderPlayback(dom, state, saveCurrentEpisode, index, shouldAutoplay);
-    setSourceStatus(episode.url ? "" : "已解析", episode.url ? "" : "ok");
+    renderPlayback(dom, state, saveCurrentEpisode, index, shouldAutoplay, handlePlaybackError);
+    setSourceStatus(shouldResolve ? "已解析" : "", shouldResolve ? "ok" : "");
     recordRecentPlay(index);
   } catch (error) {
     if (requestSerial !== state.resolveSerial) {
@@ -844,66 +853,50 @@ async function playEpisode(index, shouldAutoplay) {
   }
 }
 
-function playPrev() {
-  if (state.currentIndex > 0) {
-    playEpisode(state.currentIndex - 1, true);
-  }
-}
-
-function playNext() {
-  if (state.currentIndex < state.episodes.length - 1) {
-    playEpisode(state.currentIndex + 1, true);
-  }
-}
-
-function isEditableTarget(target) {
-  if (!(target instanceof Element)) {
-    return false;
-  }
-
-  return Boolean(target.closest("input, textarea, select, [contenteditable=\"true\"], dialog[open]"));
-}
-
-function handlePlayerKeydown(event) {
-  const targetNode = event.target instanceof Node ? event.target : null;
-
+function handlePlaybackError({ episodeUrl, index, mediaUrl, sourceId, error } = {}) {
+  const episode = state.episodes[index];
   if (
-    dom.playerPanel.classList.contains("hidden") ||
-    event.defaultPrevented ||
-    event.repeat ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey ||
-    event.shiftKey ||
-    isEditableTarget(event.target) ||
-    event.target === dom.player ||
-    event.target === dom.webPlayer ||
-    (targetNode && dom.player.contains(targetNode)) ||
-    (targetNode && dom.playerSourceList.contains(targetNode))
+    !episode
+    || index !== state.currentIndex
+    || String(sourceId) !== String(state.currentSourceId)
+    || episode.url !== episodeUrl
   ) {
     return;
   }
 
-  const actions = {
-    ArrowLeft: playPrev,
-    "[": playPrev,
-    ArrowRight: playNext,
-    "]": playNext,
-    Home: () => playEpisode(0, true),
-    End: () => playEpisode(Math.max(state.episodes.length - 1, 0), true),
-  };
-  const action = actions[event.key];
-
-  if (!action || state.episodes.length === 0) {
+  const fallback = findDyttCloudFallback({
+    detailUrl: state.sourceDetail?.detailUrl,
+    currentSourceId: state.currentSourceId,
+    sources: state.sourceDetail?.sources,
+  });
+  if (!fallback) {
+    const message = error?.code === "HLS_SEEK_STALL"
+      ? "跳转后长时间未恢复，播放地址可能已失效，请切换播放源或重新选择本集"
+      : error?.message || "播放失败，请切换播放源或重新选择本集";
+    setSourceStatus(message, "warn");
     return;
   }
 
-  event.preventDefault();
-  action();
+  const fallbackKey = [state.sourceDetail.detailUrl, sourceId, episode.number, mediaUrl].join("|");
+  if (activePlaybackFallbackKey === fallbackKey) {
+    return;
+  }
+  activePlaybackFallbackKey = fallbackKey;
+
+  setSourceStatus("直连播放失败，正在切换电影天堂云…", "warn");
+  void switchSource(fallback.sourceId, null, {
+    automatic: true,
+    keepEpisode: {
+      index,
+      number: episode.number,
+      title: episode.title,
+    },
+  });
 }
 
 function openPlayer(options = {}) {
   libraryDrawer?.close({ restoreFocus: false, immediate: true });
+  vodSourceDrawer?.close({ restoreFocus: false, immediate: true });
   renderEpisodes(dom, state, playEpisode);
   renderSources();
   showPlayerPage(dom, state.dramaName, { updateHash: options.updateHash !== false });
@@ -955,6 +948,7 @@ function logout() {
   mascotChat?.reset();
   updateAnnouncement?.reset();
   libraryDrawer?.reset();
+  vodSourceDrawer?.reset();
   authSessionSerial += 1;
   recentClearGeneration += 1;
   recentClearPending = false;
@@ -1093,7 +1087,7 @@ async function selectSearchResult(item, activeButton) {
   }
 }
 
-async function switchSource(sourceId, activeButton) {
+async function switchSource(sourceId, activeButton, options = {}) {
   if (!state.sourceDetail || !state.sourceDetail.detailUrl) {
     setSourceStatus("缺少播放源信息，请返回搜索重新选择", "warn");
     return;
@@ -1104,30 +1098,64 @@ async function switchSource(sourceId, activeButton) {
   }
 
   const currentEpisode = state.currentIndex;
+  const keepEpisode = options.keepEpisode || {
+    index: currentEpisode,
+    number: state.episodes[currentEpisode]?.number,
+    title: state.episodes[currentEpisode]?.title,
+  };
+  const requestSerial = sourceSwitchSerial + 1;
+  sourceSwitchSerial = requestSerial;
+  activeSourceSwitchController?.abort();
+  const controller = new AbortController();
+  activeSourceSwitchController = controller;
   state.resolveSerial += 1;
   activeEpisodeResolveController?.abort();
   activeEpisodeResolveController = null;
   setSourceButtonsBusy(activeButton);
-  renderEpisodesLoading(dom, "正在加载新播放源选集…");
-  setSourceStatus("正在切换播放源，会保留当前集数…");
+  renderEpisodesLoading(
+    dom,
+    options.automatic ? "直连播放失败，正在加载云播放源…" : "正在加载新播放源选集…",
+  );
+  setSourceStatus(
+    options.automatic ? "正在切换电影天堂云，会保留当前集数…" : "正在切换播放源，会保留当前集数…",
+  );
 
   try {
     await importSource(state.sourceDetail.detailUrl, sourceId, {
       resetEpisode: false,
       autoplay: true,
       dramaName: state.dramaName,
-      keepEpisodeIndex: currentEpisode,
+      keepEpisode,
+      requireEpisodeMatch: Boolean(options.automatic),
       sourceDetail: state.sourceDetail,
       fromPlayer: true,
+      signal: controller.signal,
+      isCurrent: () => requestSerial === sourceSwitchSerial,
     });
   } catch (error) {
+    if (error.name === "AbortError" || requestSerial !== sourceSwitchSerial) {
+      return;
+    }
     setSourceStatus(error.message || "切换失败", "warn");
     renderEpisodes(dom, state, playEpisode);
     renderSources();
+  } finally {
+    if (activeSourceSwitchController === controller) {
+      activeSourceSwitchController = null;
+    }
+  }
+}
+
+function throwIfImportCancelled(options) {
+  if (options.signal?.aborted || options.isCurrent?.() === false) {
+    const error = new Error("播放源切换已取消");
+    error.name = "AbortError";
+    throw error;
   }
 }
 
 async function importSource(detailUrl, sourceId, options = {}) {
+  throwIfImportCancelled(options);
   const savedDetail = state.sourceDetail?.detailUrl === detailUrl ? state.sourceDetail : null;
   const sourceDetail = normalizeSourceDetail(options.sourceDetail || savedDetail, state.dramaName);
   const requestedDramaName = options.dramaName || sourceDetail?.dramaName || "";
@@ -1150,6 +1178,15 @@ async function importSource(detailUrl, sourceId, options = {}) {
     const data = await apiRequest(buildImportPath(detailUrl, sourceId, requestedDramaName), {
       signal: options.signal,
     });
+    throwIfImportCancelled(options);
+
+    let keptEpisodeIndex = null;
+    if (options.keepEpisode) {
+      keptEpisodeIndex = findMatchingEpisodeIndex(data.episodes || [], options.keepEpisode);
+      if (keptEpisodeIndex < 0 && options.requireEpisodeMatch) {
+        throw new Error(`电影天堂云没有第 ${options.keepEpisode.number || options.keepEpisode.index + 1} 集`);
+      }
+    }
 
     const importedSourceDetail = normalizeSourceDetail(data, data.dramaName);
     if (importedSourceDetail) {
@@ -1159,8 +1196,14 @@ async function importSource(detailUrl, sourceId, options = {}) {
 
     state.currentSourceId = String(data.sourceId || sourceId);
 
-    if (Number.isInteger(options.keepEpisodeIndex)) {
-      state.currentIndex = Math.min(options.keepEpisodeIndex, Math.max((data.episodes || []).length - 1, 0));
+    if (Number.isInteger(keptEpisodeIndex) && keptEpisodeIndex >= 0) {
+      state.currentIndex = keptEpisodeIndex;
+      saveCurrentEpisode(state.currentIndex);
+    } else if (options.keepEpisode) {
+      state.currentIndex = Math.min(
+        options.keepEpisode.index,
+        Math.max((data.episodes || []).length - 1, 0),
+      );
       saveCurrentEpisode(state.currentIndex);
     }
 
@@ -1179,6 +1222,9 @@ async function importSource(detailUrl, sourceId, options = {}) {
       setSearch(`已载入 ${data.dramaName} ${data.episodeCountText || ""}，正在解析当前集…`, "ok");
     }
   } catch (error) {
+    if (error.name === "AbortError") {
+      throw error;
+    }
     if (options.fromPlayer) {
       setSourceStatus(error.message || "切换失败", "warn");
     } else if (options.fromRecent) {
@@ -1239,7 +1285,8 @@ export function mountApp() {
   renderAppShell();
   updateAnnouncement = mountUpdateAnnouncement(document);
   collectDom(document);
-  libraryDrawer = mountLibraryDrawer(document);
+  libraryDrawer = mountLibraryDrawer(document, { onOpen: loadLibraryOnOpen });
+  vodSourceDrawer = mountVodSourceDrawer(document, { apiRequest });
   syncLibraryTabs();
   mascotChat = mountMascotChat({
     root: document,
@@ -1268,10 +1315,7 @@ export function mountApp() {
   dom.loginButton.addEventListener("click", login);
   dom.logoutButton.addEventListener("click", logout);
   dom.backSearchButton.addEventListener("click", () => openSearchPage());
-  dom.prevButton.addEventListener("click", playPrev);
-  dom.nextButton.addEventListener("click", playNext);
   dom.watchlistButton.addEventListener("click", () => toggleWatchlist(getWatchlistCandidate()));
-  window.addEventListener("keydown", handlePlayerKeydown);
   dom.searchButton.addEventListener("click", () => searchDrama());
   dom.recentTab.addEventListener("click", () => setLibraryTab("recent", { userInitiated: true }));
   dom.watchlistTab.addEventListener("click", () => setLibraryTab("watchlist", { userInitiated: true }));

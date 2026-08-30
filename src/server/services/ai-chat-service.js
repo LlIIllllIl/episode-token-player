@@ -794,6 +794,9 @@ function createAiChatService(config, dependencies = {}) {
             remark: String(item?.remark || ""),
             meta: String(item?.meta || ""),
             actors: String(item?.actors || ""),
+            channelId: String(item?.channelId || ""),
+            channelName: String(item?.channelName || ""),
+            sourceName: String(item?.sourceName || ""),
           }));
         const pagination = normalizeSearchPagination(data?.pagination);
         return {

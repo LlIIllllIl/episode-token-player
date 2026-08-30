@@ -26,14 +26,24 @@ test("前端待看模型会规范化、去重并把最新条目置顶", async ()
     dramaName: "漫长的季节",
     updatedAt: 20,
   };
+  const sameDramaFromNewUrl = {
+    ...ITEM,
+    id: "c".repeat(64),
+    detailUrl: "https://tskscn.com/mobile/ob/103.html",
+    updatedAt: 30,
+  };
 
-  const normalized = normalizeWatchlistItems([ITEM, { ...ITEM, updatedAt: 30 }, second]);
-  assert.deepEqual(normalized.map((item) => item.id), [ITEM.id, second.id]);
+  const normalized = normalizeWatchlistItems([ITEM, second, sameDramaFromNewUrl, { broken: true }]);
+  assert.deepEqual(normalized.map((item) => item.id), [sameDramaFromNewUrl.id, second.id]);
   assert.equal(canonicalWatchlistUrl(`${ITEM.detailUrl}#other`), "https://tskscn.com/mobile/ob/101.html");
-  assert.equal(findWatchlistItem(normalized, ITEM.detailUrl)?.dramaName, "繁花");
+  assert.equal(canonicalWatchlistUrl("/gs/vod/44327.html"), "/gs/vod/44327.html");
+  assert.equal(canonicalWatchlistUrl("/gs/vod/44327.html?source=other"), "");
+  assert.equal(canonicalWatchlistUrl("https://tskscn.com/gs/vod/44327.html"), "");
+  assert.equal(findWatchlistItem(normalized, ITEM.detailUrl), null);
+  assert.equal(findWatchlistItem(normalized, sameDramaFromNewUrl.detailUrl)?.dramaName, "繁花");
 
   const merged = mergeWatchlistItem(normalized, { ...second, dramaName: "新剧", updatedAt: 40 });
-  assert.deepEqual(merged.map((item) => item.id), [second.id, ITEM.id]);
+  assert.deepEqual(merged.map((item) => item.id), [second.id, sameDramaFromNewUrl.id]);
   assert.equal(merged[0].dramaName, "新剧");
 });
 
