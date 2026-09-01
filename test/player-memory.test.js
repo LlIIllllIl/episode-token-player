@@ -29,6 +29,29 @@ test("统一播放器复用 HLS 缓冲配置并在离开页面时清理", async 
   assert.match(unifiedSource, /controller\.monitor\.dispose\(\)/);
   assert.match(unifiedSource, /controller\.hlsInstance\?\.stopLoad\?\.\(\)/);
   assert.match(unifiedSource, /controller\.hlsInstance\.startLoad\(time\)/);
+  assert.match(unifiedSource, /controller\.hlsInstance\.bufferingEnabled === false/);
+  assert.doesNotMatch(unifiedSource, /controller\.hlsInstance\.resumeBuffering\?\.\(\)/);
+  // Safari ManagedMediaSource 在 endstreaming 后暂停 hls.js buffering；只有来源追踪器
+  // 确认这次暂停来自 endstreaming 时，seek 才能在 Vidstack 写 currentTime 前恢复。
+  assert.match(unifiedSource, /createManagedMediaSourceSeekRecovery\(instance\)/);
+  assert.match(
+    unifiedSource,
+    /if \(instance === controller\.hlsSeekRecoveryInstance\) \{\s*return;\s*\}/,
+    "onInstance 与 hls-instance 的同一实例双信号不能重复包装 tracker",
+  );
+  assert.match(unifiedSource, /controller\.hlsSeekRecovery\?\.resumeForSeek\(\)/);
+  assert.match(unifiedSource, /controller\.hlsSeekRecovery\?\.dispose\(\)/);
+  for (const type of ["media-seek-request", "media-live-edge-request"]) {
+    assert.match(unifiedSource, new RegExp(`addEventListener\\("${type}", handleSeekStart, \\{ capture: true \\}\\)`));
+    assert.match(unifiedSource, new RegExp(`removeEventListener\\("${type}", handleSeekStart, \\{ capture: true \\}\\)`));
+  }
+  assert.match(unifiedSource, /media\.addEventListener\("seeking", handleSeekStart\)/);
+  assert.match(unifiedSource, /media\.removeEventListener\("seeking", handleSeekStart\)/);
+  assert.match(unifiedSource, /if \(event\.isTrusted\) \{\s*handlePauseIntent\(\);\s*\}/);
+  assert.match(unifiedSource, /addEventListener\("pause", handleNativePauseIntent\)/);
+  assert.match(unifiedSource, /removeEventListener\("pause", handleNativePauseIntent\)/);
+  assert.match(unifiedSource, /bindSeekMedia\(controller\.acceptedProvider\)/);
+  assert.doesNotMatch(unifiedSource, /player\.addEventListener\("seeking", handleSeekStart\)/);
   assert.match(unifiedSource, /Play: "播放"/);
   assert.match(unifiedSource, /applyPlayerTranslations\(player\)/);
   assert.doesNotMatch(unifiedSource, /player\.provider(?:\?|\.)\.destroy/);

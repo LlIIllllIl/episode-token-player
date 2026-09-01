@@ -8,8 +8,9 @@ import {
 } from "./hls-playback.js?v=vidstack-1.15.6-20260830";
 import {
   createHlsSeekRecoveryMonitor,
+  createManagedMediaSourceSeekRecovery,
   forceReloadMediaSource,
-} from "./hls-seek-recovery.js?v=provider-rebind-20260831";
+} from "./hls-seek-recovery.js?v=safari-mms-seek-callback-20260831";
 
 const HLS_MIME_TYPE = "application/x-mpegurl";
 const VIDEO_MIME_TYPES = Object.freeze({
@@ -117,6 +118,19 @@ function applyPlayerTranslations(player) {
   });
 }
 
+function bindHlsSeekRecovery(controller, instance) {
+  if (instance === controller.hlsSeekRecoveryInstance) {
+    return;
+  }
+
+  controller.hlsSeekRecovery?.dispose();
+  controller.hlsSeekRecovery = null;
+  controller.hlsSeekRecoveryInstance = instance || null;
+  if (instance) {
+    controller.hlsSeekRecovery = createManagedMediaSourceSeekRecovery(instance);
+  }
+}
+
 function mountPlayer(player) {
   if (!player) {
     return null;
@@ -134,9 +148,13 @@ function mountPlayer(player) {
     generation: 0,
     session: null,
     hlsInstance: null,
+    hlsSeekRecovery: null,
+    hlsSeekRecoveryInstance: null,
     acceptedProvider: null,
     awaitingHlsInstance: false,
     providerInstanceCleanup: null,
+    seekMedia: null,
+    seekMediaCleanup: null,
     recoveryPlaybackIntended: false,
     terminalReported: false,
   };
@@ -177,6 +195,7 @@ function mountPlayer(player) {
         ended: Boolean(player.ended),
         seeking: Boolean(player.provider?.media?.seeking),
         hasHls: Boolean(controller.hlsInstance),
+        bufferingEnabled: controller.hlsInstance?.bufferingEnabled,
       };
     },
     restartLoad({ time, session }) {
@@ -184,10 +203,12 @@ function mountPlayer(player) {
         return false;
       }
 
-      // iOS ManagedMediaSource 在 endstreaming 后由 hls.js pauseBuffering()，
-      // 停滞的 seek 会与暂停的分片加载互相等待；先恢复缓冲再唤醒加载。
-      // 不先 stopLoad()，否则会再次禁用缓冲并中止刚恢复的 seek 请求。
-      controller.hlsInstance.resumeBuffering?.();
+      // MMS endstreaming 暂停通常已在 seek 同步阶段恢复；看门狗只处理仍启用
+      // buffering 的网络停滞。若此刻仍为 false，暂停来自 interstitial/业务逻辑；
+      // startLoad() 会隐式 resumeBuffering()，因此本轮保持静默而不是越权恢复。
+      if (controller.hlsInstance.bufferingEnabled === false) {
+        return "suppressed";
+      }
       controller.hlsInstance.startLoad(time);
       return true;
     },
@@ -204,6 +225,7 @@ function mountPlayer(player) {
       controller.reloadCleanup = null;
       controller.providerInstanceCleanup = null;
       controller.hlsInstance = null;
+      bindHlsSeekRecovery(controller, null);
       controller.acceptedProvider = null;
       controller.awaitingHlsInstance = false;
       controller.recoveryPlaybackIntended = shouldResume;
@@ -244,6 +266,25 @@ function mountPlayer(player) {
     visible: typeof document === "undefined" || document.visibilityState !== "hidden",
   });
 
+  const handleSeekStart = () => {
+    controller.hlsSeekRecovery?.resumeForSeek();
+  };
+  const bindSeekMedia = (provider) => {
+    const media = provider?.media || null;
+    if (media === controller.seekMedia) {
+      return;
+    }
+
+    controller.seekMediaCleanup?.();
+    controller.seekMedia = media;
+    controller.seekMediaCleanup = null;
+    if (media?.addEventListener) {
+      // provider-change/hls-instance 阶段先于 hls.js attachMedia：直接监听底层
+      // seeking，保证恢复发生在 hls.js onMediaSeeking → tickImmediate 之前。
+      media.addEventListener("seeking", handleSeekStart);
+      controller.seekMediaCleanup = () => media.removeEventListener("seeking", handleSeekStart);
+    }
+  };
   const handleProviderChange = (event) => {
     const provider = event.detail;
     if (!controller.session && provider != null) {
@@ -257,7 +298,11 @@ function mountPlayer(player) {
     controller.providerInstanceCleanup = null;
     controller.acceptedProvider = provider || null;
     controller.hlsInstance = null;
+    if (provider?.type !== "hls") {
+      bindHlsSeekRecovery(controller, null);
+    }
     controller.awaitingHlsInstance = provider?.type === "hls";
+    bindSeekMedia(provider?.type === "hls" ? provider : null);
     if (provider?.type !== "hls") {
       return;
     }
@@ -270,6 +315,7 @@ function mountPlayer(player) {
         return;
       }
       controller.hlsInstance = instance;
+      bindHlsSeekRecovery(controller, instance);
       controller.awaitingHlsInstance = false;
     }) || null;
   };
@@ -283,7 +329,9 @@ function mountPlayer(player) {
     // 只要实例确实来自当前 provider 就接受，不再依赖 awaitingHlsInstance 标志。
     const instance = event.detail || null;
     if (controller.acceptedProvider?.instance === instance) {
+      bindSeekMedia(controller.acceptedProvider);
       controller.hlsInstance = instance;
+      bindHlsSeekRecovery(controller, instance);
       controller.awaitingHlsInstance = false;
     }
   };
@@ -303,11 +351,25 @@ function mountPlayer(player) {
   const handlePlayIntent = () => {
     controller.recoveryPlaybackIntended = true;
   };
+  const handleNativePauseIntent = (event) => {
+    if (event.isTrusted) {
+      handlePauseIntent();
+    }
+  };
+  const handleNativePlayIntent = (event) => {
+    if (event.isTrusted) {
+      handlePlayIntent();
+    }
+  };
 
+  player.addEventListener("media-seek-request", handleSeekStart, { capture: true });
+  player.addEventListener("media-live-edge-request", handleSeekStart, { capture: true });
   player.addEventListener("provider-change", handleProviderChange);
   player.addEventListener("hls-instance", handleHlsInstance);
   player.addEventListener("media-pause-request", handlePauseIntent);
   player.addEventListener("media-play-request", handlePlayIntent);
+  player.addEventListener("pause", handleNativePauseIntent);
+  player.addEventListener("play", handleNativePlayIntent);
   player.addEventListener("error", handlePlayerError);
   player.addEventListener("hls-lib-load-error", handlePlayerError);
   document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -315,11 +377,19 @@ function mountPlayer(player) {
     controller.autoplayCleanup?.();
     controller.reloadCleanup?.();
     controller.providerInstanceCleanup?.();
+    bindHlsSeekRecovery(controller, null);
+    controller.seekMediaCleanup?.();
+    controller.seekMediaCleanup = null;
+    controller.seekMedia = null;
     controller.monitor.dispose();
+    player.removeEventListener("media-seek-request", handleSeekStart, { capture: true });
+    player.removeEventListener("media-live-edge-request", handleSeekStart, { capture: true });
     player.removeEventListener("provider-change", handleProviderChange);
     player.removeEventListener("hls-instance", handleHlsInstance);
     player.removeEventListener("media-pause-request", handlePauseIntent);
     player.removeEventListener("media-play-request", handlePlayIntent);
+    player.removeEventListener("pause", handleNativePauseIntent);
+    player.removeEventListener("play", handleNativePlayIntent);
     player.removeEventListener("error", handlePlayerError);
     player.removeEventListener("hls-lib-load-error", handlePlayerError);
     document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -415,12 +485,14 @@ function rebindProviderInstance(player, controller) {
   provider.library = HLS_CONSTRUCTOR;
   provider.config = { ...HLS_BUFFER_CONFIG };
   controller.hlsInstance = provider.instance || null;
+  bindHlsSeekRecovery(controller, controller.hlsInstance);
   controller.awaitingHlsInstance = !controller.hlsInstance;
   controller.providerInstanceCleanup = provider.onInstance?.((instance) => {
     if (controller.acceptedProvider !== provider) {
       return;
     }
     controller.hlsInstance = instance;
+    bindHlsSeekRecovery(controller, instance);
     controller.awaitingHlsInstance = false;
   }) || null;
 }
@@ -438,6 +510,7 @@ export function clearUnifiedMediaSource(player) {
     controller.generation += 1;
     controller.session = null;
     controller.hlsInstance = null;
+    bindHlsSeekRecovery(controller, null);
     controller.acceptedProvider = null;
     controller.awaitingHlsInstance = false;
     controller.recoveryPlaybackIntended = false;

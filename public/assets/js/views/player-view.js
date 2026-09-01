@@ -2,7 +2,7 @@ import { getHlsMediaUrl } from "../services/hls-playback.js?v=vidstack-1.15.6-20
 import {
   clearUnifiedMediaSource,
   setUnifiedMediaSource,
-} from "../services/unified-media-player.js?v=provider-rebind-20260831";
+} from "../services/unified-media-player.js?v=safari-mms-seek-callback-20260831";
 
 function showUnifiedPlaybackSurface(dom) {
   dom.player.classList.remove("hidden");

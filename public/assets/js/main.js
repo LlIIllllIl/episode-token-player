@@ -1,3 +1,3 @@
-import { mountApp } from "./app.js?v=provider-rebind-20260831";
+import { mountApp } from "./app.js?v=safari-mms-seek-callback-20260831";
 
 mountApp();

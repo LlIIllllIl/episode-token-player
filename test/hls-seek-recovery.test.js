@@ -42,6 +42,45 @@ class FakeClock {
   }
 }
 
+class BrowserEventTarget {
+  constructor() {
+    this.listeners = new Map();
+  }
+
+  addEventListener(type, listener, options = {}) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push({
+      listener,
+      capture: typeof options === "boolean" ? options : Boolean(options.capture),
+    });
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type, listener, options = {}) {
+    const capture = typeof options === "boolean" ? options : Boolean(options.capture);
+    const listeners = this.listeners.get(type) || [];
+    this.listeners.set(type, listeners.filter((entry) => (
+      entry.listener !== listener || entry.capture !== capture
+    )));
+  }
+
+  dispatchEvent(event) {
+    const listeners = [...(this.listeners.get(event.type) || [])];
+    for (const capture of [true, false]) {
+      for (const entry of listeners) {
+        if (entry.capture === capture) {
+          entry.listener.call(this, event);
+        }
+      }
+    }
+    return true;
+  }
+
+  listenersFor(type) {
+    return (this.listeners.get(type) || []).map((entry) => entry.listener);
+  }
+}
+
 class FakePlayer extends EventTarget {
   constructor() {
     super();
@@ -85,6 +124,103 @@ async function loadRecoveryModule() {
   return import("../public/assets/js/services/hls-seek-recovery.js");
 }
 
+function createManagedMediaSourceHarness(ManagedMediaSource, { attached = true } = {}) {
+  class FakeHls {
+    static Events = {
+      MEDIA_ATTACHING: "hlsMediaAttaching",
+      MEDIA_DETACHING: "hlsMediaDetaching",
+    };
+
+    constructor() {
+      this.bufferingEnabled = true;
+      this.pauseCalls = 0;
+      this.resumeCalls = 0;
+      this.bufferController = {
+        appendSource: true,
+        mediaSource: null,
+        _onEndStreaming: () => this.pauseBuffering(),
+      };
+      this.listeners = new Map();
+      this.on(FakeHls.Events.MEDIA_ATTACHING, (event, data) => {
+        this.unbindManagedMediaSource();
+        this.bufferController.mediaSource = data.mediaSource;
+        this.bindManagedMediaSource();
+      });
+      this.on(FakeHls.Events.MEDIA_DETACHING, () => {
+        this.unbindManagedMediaSource();
+        this.bufferController.mediaSource = null;
+      });
+      this.handleStartStreaming = () => this.resumeBuffering();
+    }
+
+    on(type, listener) {
+      const listeners = this.listeners.get(type) || [];
+      listeners.push(listener);
+      this.listeners.set(type, listeners);
+    }
+
+    off(type, listener) {
+      const listeners = this.listeners.get(type) || [];
+      this.listeners.set(type, listeners.filter((entry) => entry !== listener));
+    }
+
+    trigger(type, data) {
+      for (const listener of [...(this.listeners.get(type) || [])]) {
+        listener(type, data);
+      }
+    }
+
+    pauseBuffering() {
+      this.pauseCalls += 1;
+      this.bufferingEnabled = false;
+    }
+
+    resumeBuffering() {
+      this.resumeCalls += 1;
+      this.bufferingEnabled = true;
+    }
+
+    bindManagedMediaSource() {
+      const mediaSource = this.bufferController.mediaSource;
+      if (!(mediaSource instanceof ManagedMediaSource)) {
+        return;
+      }
+      mediaSource.addEventListener(
+        "endstreaming",
+        this.bufferController._onEndStreaming,
+      );
+      mediaSource.addEventListener("startstreaming", this.handleStartStreaming);
+    }
+
+    unbindManagedMediaSource() {
+      const mediaSource = this.bufferController.mediaSource;
+      if (!(mediaSource instanceof ManagedMediaSource)) {
+        return;
+      }
+      mediaSource.removeEventListener(
+        "endstreaming",
+        this.bufferController._onEndStreaming,
+      );
+      mediaSource.removeEventListener("startstreaming", this.handleStartStreaming);
+    }
+
+    attach(mediaSource) {
+      this.trigger(FakeHls.Events.MEDIA_ATTACHING, { mediaSource });
+    }
+
+    detach() {
+      this.trigger(FakeHls.Events.MEDIA_DETACHING);
+    }
+  }
+
+  const hls = new FakeHls();
+  const mediaSource = new ManagedMediaSource();
+  if (attached) {
+    hls.attach(mediaSource);
+  }
+  return { hls, mediaSource };
+}
+
 function createHarness(createMonitor, policyOverrides = {}) {
   const target = new EventTarget();
   const clock = new FakeClock();
@@ -95,6 +231,7 @@ function createHarness(createMonitor, policyOverrides = {}) {
     ended: false,
     seeking: false,
     hasHls: true,
+    bufferingEnabled: true,
   };
   const calls = {
     restart: [],
@@ -140,6 +277,184 @@ function beginStalledSeek(harness) {
   harness.clock.tick(harness.policy.seekSettleMs);
   dispatch(harness.target, "waiting");
 }
+
+test("重复 MMS endstreaming 暂停仍只允许一次 seek 恢复", async () => {
+  const { createManagedMediaSourceSeekRecovery } = await loadRecoveryModule();
+  class FakeManagedMediaSource extends BrowserEventTarget {}
+  const { hls, mediaSource } = createManagedMediaSourceHarness(FakeManagedMediaSource);
+  const recovery = createManagedMediaSourceSeekRecovery(hls, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  });
+
+  dispatch(mediaSource, "endstreaming");
+  dispatch(mediaSource, "endstreaming");
+  assert.equal(hls.bufferingEnabled, false);
+  assert.equal(recovery.resumeForSeek(), true, "重复事件不能撤销尚未消费的 MMS 资格");
+  assert.equal(hls.resumeCalls, 1);
+  assert.equal(hls.bufferingEnabled, true);
+  assert.equal(recovery.resumeForSeek(), false, "一次 endstreaming 资格只能消费一次");
+  assert.equal(hls.resumeCalls, 1);
+
+  recovery.dispose();
+});
+
+test("MMS 上的 interstitial 或直接暂停不会被 seek 擅自恢复", async () => {
+  const { createManagedMediaSourceSeekRecovery } = await loadRecoveryModule();
+  class FakeManagedMediaSource extends BrowserEventTarget {}
+  const { hls, mediaSource } = createManagedMediaSourceHarness(FakeManagedMediaSource);
+  const recovery = createManagedMediaSourceSeekRecovery(hls, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  });
+
+  hls.pauseBuffering();
+  assert.equal(recovery.resumeForSeek(), false);
+  assert.equal(hls.resumeCalls, 0);
+
+  hls.resumeBuffering();
+  dispatch(mediaSource, "endstreaming");
+  hls.pauseBuffering();
+  assert.equal(
+    recovery.resumeForSeek(),
+    false,
+    "endstreaming 后的另一次主动 pause 必须撤销恢复资格",
+  );
+
+  recovery.dispose();
+});
+
+test("MMS startstreaming 会撤销尚未消费的 seek 恢复资格", async () => {
+  const { createManagedMediaSourceSeekRecovery } = await loadRecoveryModule();
+  class FakeManagedMediaSource extends BrowserEventTarget {}
+  const { hls, mediaSource } = createManagedMediaSourceHarness(FakeManagedMediaSource);
+  const recovery = createManagedMediaSourceSeekRecovery(hls, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  });
+
+  dispatch(mediaSource, "endstreaming");
+  dispatch(mediaSource, "startstreaming");
+  assert.equal(hls.bufferingEnabled, true);
+  assert.equal(recovery.resumeForSeek(), false);
+  assert.equal(hls.resumeCalls, 1, "只应记录 hls.js 自己处理 startstreaming 的恢复");
+
+  recovery.dispose();
+});
+
+test("MMS tracker 支持 detach 后重新 attach，且旧 MediaSource 不再生效", async () => {
+  const { createManagedMediaSourceSeekRecovery } = await loadRecoveryModule();
+  class FakeManagedMediaSource extends BrowserEventTarget {}
+  const { hls, mediaSource: firstMediaSource } = createManagedMediaSourceHarness(
+    FakeManagedMediaSource,
+    { attached: false },
+  );
+  const recovery = createManagedMediaSourceSeekRecovery(hls, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  });
+
+  hls.attach(firstMediaSource);
+  dispatch(firstMediaSource, "endstreaming");
+  assert.equal(hls.bufferingEnabled, false);
+
+  hls.detach();
+  assert.equal(recovery.resumeForSeek(), false, "detach 必须清除旧源尚未消费的资格");
+  hls.resumeBuffering();
+  dispatch(firstMediaSource, "endstreaming");
+  assert.equal(hls.bufferingEnabled, true, "detach 后 hls.js 与 tracker 都应解绑旧 MediaSource");
+
+  const secondMediaSource = new FakeManagedMediaSource();
+  hls.attach(secondMediaSource);
+  assert.equal(recovery.resumeForSeek(), false, "attach 新源不能继承旧源资格");
+  dispatch(secondMediaSource, "endstreaming");
+  assert.equal(recovery.resumeForSeek(), true);
+
+  recovery.dispose();
+});
+
+test("MMS tracker dispose 会恢复原方法并解绑事件", async () => {
+  const { createManagedMediaSourceSeekRecovery } = await loadRecoveryModule();
+  class FakeManagedMediaSource extends BrowserEventTarget {}
+  const { hls, mediaSource } = createManagedMediaSourceHarness(FakeManagedMediaSource);
+  const originalPauseBuffering = hls.pauseBuffering;
+  const originalResumeBuffering = hls.resumeBuffering;
+  const originalEndStreaming = hls.bufferController._onEndStreaming;
+  const recovery = createManagedMediaSourceSeekRecovery(hls, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  });
+
+  assert.notEqual(hls.pauseBuffering, originalPauseBuffering);
+  assert.notEqual(hls.resumeBuffering, originalResumeBuffering);
+  assert.notEqual(hls.bufferController._onEndStreaming, originalEndStreaming);
+  assert.deepEqual(mediaSource.listenersFor("endstreaming"), [
+    hls.bufferController._onEndStreaming,
+  ]);
+
+  recovery.dispose();
+  assert.equal(hls.pauseBuffering, originalPauseBuffering);
+  assert.equal(hls.resumeBuffering, originalResumeBuffering);
+  assert.equal(hls.bufferController._onEndStreaming, originalEndStreaming);
+  assert.deepEqual(
+    mediaSource.listenersFor("endstreaming"),
+    [originalEndStreaming],
+    "dispose 必须恢复已挂载 MediaSource 上的原 listener 身份",
+  );
+
+  dispatch(mediaSource, "endstreaming");
+  assert.equal(hls.bufferingEnabled, false, "dispose 不应破坏 hls.js 原有的 MMS listener");
+  assert.equal(recovery.resumeForSeek(), false);
+  hls.detach();
+  hls.resumeBuffering();
+  dispatch(mediaSource, "endstreaming");
+  assert.equal(hls.bufferingEnabled, true, "detach 后旧 MediaSource 不得残留 wrapper listener");
+  recovery.dispose();
+});
+
+test("普通 MSE、无 MMS 或不完整 hls 实例不创建 tracker", async () => {
+  const { createManagedMediaSourceSeekRecovery } = await loadRecoveryModule();
+  class FakeManagedMediaSource extends BrowserEventTarget {}
+  const { hls } = createManagedMediaSourceHarness(FakeManagedMediaSource);
+  hls.bufferController.mediaSource = new EventTarget();
+
+  const ordinaryRecovery = createManagedMediaSourceSeekRecovery(hls, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  });
+  assert.ok(ordinaryRecovery, "实例配置为 MMS 时应保留 tracker，等待后续重新 attach");
+  hls.pauseBuffering();
+  assert.equal(ordinaryRecovery.resumeForSeek(), false);
+  ordinaryRecovery.dispose();
+
+  hls.bufferController.appendSource = false;
+  assert.equal(
+    createManagedMediaSourceSeekRecovery(hls, {
+      ManagedMediaSource: FakeManagedMediaSource,
+    }),
+    null,
+    "普通 MSE 实例必须 fail closed",
+  );
+  hls.bufferController.appendSource = true;
+  const originalEndStreaming = hls.bufferController._onEndStreaming;
+  hls.bufferController._onEndStreaming = null;
+  assert.equal(
+    createManagedMediaSourceSeekRecovery(hls, {
+      ManagedMediaSource: FakeManagedMediaSource,
+    }),
+    null,
+    "hls.js 私有回调形状变化时必须 fail closed",
+  );
+  hls.bufferController._onEndStreaming = originalEndStreaming;
+
+  assert.equal(
+    createManagedMediaSourceSeekRecovery(hls, { ManagedMediaSource: undefined }),
+    null,
+  );
+  assert.equal(
+    createManagedMediaSourceSeekRecovery({ resumeBuffering() {} }, {
+      ManagedMediaSource: FakeManagedMediaSource,
+    }),
+    null,
+  );
+  assert.equal(createManagedMediaSourceSeekRecovery(null, {
+    ManagedMediaSource: FakeManagedMediaSource,
+  }), null);
+});
 
 test("正常 seek 产生进展时不会触发恢复", async () => {
   const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
@@ -195,6 +510,64 @@ test("无 waiting 事件且 seek 持续未完成时也会恢复", async () => {
   harness.clock.tick(harness.policy.initialStallMs);
   assert.equal(harness.calls.restart.length, 1);
   assert.equal(harness.calls.restart[0].time, 40, "应从 seek 前时间恢复，而不是卡死目标点");
+});
+
+test("显式暂停 hls buffering 时看门狗不会间接恢复或重载", async () => {
+  const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
+  const harness = createHarness(createHlsSeekRecoveryMonitor);
+
+  dispatch(harness.target, "media-seek-request", 90);
+  harness.state.currentTime = 90;
+  harness.state.bufferingEnabled = false;
+  dispatch(harness.target, "seeking");
+  harness.clock.tick(harness.policy.seekSettleMs);
+  dispatch(harness.target, "waiting");
+  harness.clock.tick(120_000);
+
+  assert.deepEqual(harness.calls.restart, []);
+  assert.deepEqual(harness.calls.reload, []);
+  assert.deepEqual(harness.calls.errors, []);
+
+  harness.state.bufferingEnabled = true;
+  dispatch(harness.target, "waiting");
+  harness.clock.tick(harness.policy.initialStallMs);
+  assert.equal(harness.calls.restart.length, 1, "buffering 恢复后网络停滞仍受看门狗保护");
+});
+
+test("restart 回调抑制恢复时不会继续升级到 source reload", async () => {
+  const { createHlsSeekRecoveryMonitor } = await loadRecoveryModule();
+  const harness = createHarness(createHlsSeekRecoveryMonitor);
+  harness.monitor.dispose();
+  harness.calls.restart.length = 0;
+
+  const monitor = createHlsSeekRecoveryMonitor({
+    target: harness.target,
+    readState: () => ({ ...harness.state }),
+    restartLoad: (payload) => {
+      harness.calls.restart.push(payload);
+      harness.state.bufferingEnabled = false;
+      return "suppressed";
+    },
+    reloadSource: (payload) => {
+      harness.calls.reload.push(payload);
+      return true;
+    },
+    onExhausted: (error, session) => harness.calls.errors.push({ error, session }),
+    setTimeoutFn: harness.clock.setTimeout.bind(harness.clock),
+    clearTimeoutFn: harness.clock.clearTimeout.bind(harness.clock),
+    nowFn: () => harness.clock.now,
+    policy: harness.policy,
+  });
+  monitor.activate("source-1");
+
+  beginStalledSeek({ ...harness, monitor });
+  harness.clock.tick(harness.policy.initialStallMs);
+  assert.equal(harness.calls.restart.length, 1);
+
+  harness.clock.tick(120_000);
+  assert.deepEqual(harness.calls.reload, []);
+  assert.deepEqual(harness.calls.errors, []);
+  monitor.dispose();
 });
 
 test("慢而活的源：目标位置分片持续返回时不误杀，seek 完成即结束", async () => {

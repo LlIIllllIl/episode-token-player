@@ -59,6 +59,132 @@ function safelyPlay(player) {
   }
 }
 
+export function createManagedMediaSourceSeekRecovery(
+  hls,
+  { ManagedMediaSource = globalThis.ManagedMediaSource } = {},
+) {
+  const bufferController = hls?.bufferController;
+  const originalEndStreaming = bufferController?._onEndStreaming;
+  if (
+    !hls
+    || typeof ManagedMediaSource !== "function"
+    || bufferController?.appendSource !== true
+    || typeof originalEndStreaming !== "function"
+    || typeof hls.pauseBuffering !== "function"
+    || typeof hls.resumeBuffering !== "function"
+  ) {
+    return null;
+  }
+
+  const originalPauseBuffering = hls.pauseBuffering;
+  const originalResumeBuffering = hls.resumeBuffering;
+  const events = hls.constructor?.Events;
+  let pausedByEndStreaming = false;
+  let disposed = false;
+
+  const isManagedMediaSource = (mediaSource) => {
+    try {
+      return mediaSource instanceof ManagedMediaSource;
+    } catch {
+      return false;
+    }
+  };
+  const replaceAttachedEndStreamingListener = (from, to) => {
+    const mediaSource = bufferController.mediaSource;
+    if (!isManagedMediaSource(mediaSource)) {
+      return;
+    }
+    mediaSource.removeEventListener("endstreaming", from);
+    mediaSource.addEventListener("endstreaming", to);
+  };
+  const clearEligibility = () => {
+    pausedByEndStreaming = false;
+  };
+  const wrappedPauseBuffering = function (...args) {
+    if (!disposed) {
+      // 任何后续主动暂停（例如 interstitial）都使旧的 MMS 资格失效。
+      pausedByEndStreaming = false;
+    }
+    return originalPauseBuffering.apply(this, args);
+  };
+  const wrappedResumeBuffering = function (...args) {
+    if (!disposed) {
+      pausedByEndStreaming = false;
+    }
+    return originalResumeBuffering.apply(this, args);
+  };
+  const wrappedEndStreaming = function (...args) {
+    if (disposed) {
+      return originalEndStreaming.apply(this, args);
+    }
+
+    const wasEligible = pausedByEndStreaming;
+    const wasEnabled = hls.bufferingEnabled;
+    pausedByEndStreaming = false;
+    const result = originalEndStreaming.apply(this, args);
+    // 直接包装 hls.js 1.6.16 注册给 MMS 的精确回调，不依赖 target 阶段
+    // listener 排序。首次 true→false 建立资格；buffering 已停时重复收到
+    // endstreaming 不能撤销尚未消费的资格。若中间发生过主动 pause，
+    // wrappedPauseBuffering 已清除 wasEligible，重复事件也不会重新授权。
+    pausedByEndStreaming = Boolean(
+      hls.bufferingEnabled === false
+      && (wasEligible || wasEnabled)
+    );
+    return result;
+  };
+
+  hls.pauseBuffering = wrappedPauseBuffering;
+  hls.resumeBuffering = wrappedResumeBuffering;
+  bufferController._onEndStreaming = wrappedEndStreaming;
+  // 正常 Vidstack 路径会在 attachMedia 前创建 tracker；这里兼容晚绑定，
+  // 把已注册的原回调原位替换为包装回调。
+  replaceAttachedEndStreamingListener(originalEndStreaming, wrappedEndStreaming);
+
+  const mediaAttachingEvent = events?.MEDIA_ATTACHING;
+  const mediaDetachingEvent = events?.MEDIA_DETACHING;
+  if (mediaAttachingEvent && typeof hls.on === "function") {
+    hls.on(mediaAttachingEvent, clearEligibility);
+  }
+  if (mediaDetachingEvent && typeof hls.on === "function") {
+    hls.on(mediaDetachingEvent, clearEligibility);
+  }
+
+  return {
+    resumeForSeek() {
+      if (disposed || !pausedByEndStreaming || hls.bufferingEnabled !== false) {
+        return false;
+      }
+
+      pausedByEndStreaming = false;
+      hls.resumeBuffering();
+      return hls.bufferingEnabled !== false;
+    },
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      pausedByEndStreaming = false;
+      if (mediaAttachingEvent && typeof hls.off === "function") {
+        hls.off(mediaAttachingEvent, clearEligibility);
+      }
+      if (mediaDetachingEvent && typeof hls.off === "function") {
+        hls.off(mediaDetachingEvent, clearEligibility);
+      }
+      if (bufferController._onEndStreaming === wrappedEndStreaming) {
+        replaceAttachedEndStreamingListener(wrappedEndStreaming, originalEndStreaming);
+        bufferController._onEndStreaming = originalEndStreaming;
+      }
+      if (hls.pauseBuffering === wrappedPauseBuffering) {
+        hls.pauseBuffering = originalPauseBuffering;
+      }
+      if (hls.resumeBuffering === wrappedResumeBuffering) {
+        hls.resumeBuffering = originalResumeBuffering;
+      }
+    },
+  };
+}
+
 export async function forceReloadMediaSource(
   player,
   {
@@ -312,6 +438,12 @@ export function createHlsSeekRecoveryMonitor({
       resolveCycle();
       return false;
     }
+    // false 表示 hls.js 被 MMS/interstitial/业务逻辑显式暂停。MMS seek
+    // 资格应已由同步 tracker 消费；其余来源不可由看门狗间接 startLoad/reload。
+    if (state.bufferingEnabled === false) {
+      clearWatchdog();
+      return false;
+    }
     if (state.paused && phase !== "source-reloaded" && !reloadInFlight) {
       return false;
     }
@@ -386,21 +518,27 @@ export function createHlsSeekRecoveryMonitor({
     const time = seekPending && Number.isFinite(previousPlaybackTime)
       ? previousPlaybackTime
       : Number.isFinite(state.currentTime) ? state.currentTime : maxMediaTime;
-    let restarted = false;
+    let restartResult = false;
 
     debug(`watchdog restart ct=${state.currentTime.toFixed(2)} time=${time.toFixed(2)} seekPending=${seekPending}`);
 
     try {
-      restarted = restartLoad?.({
+      restartResult = restartLoad?.({
         time,
         shouldResume: playbackIntended,
         session: expectedSession,
-      }) !== false;
+      });
     } catch {
-      restarted = false;
+      restartResult = false;
     }
 
-    if (!restarted) {
+    if (restartResult === "suppressed") {
+      // buffering 在回调执行前可能被 interstitial/业务逻辑暂停。此时终止
+      // 本轮恢复预算，不能把“跳过 startLoad”误判为成功并升级到 source reload。
+      resolveCycle();
+      return;
+    }
+    if (restartResult === false) {
       beginSourceReload(expectedSession, expectedSerial);
       return;
     }
