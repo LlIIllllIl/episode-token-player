@@ -1,8 +1,28 @@
-import { getHlsMediaUrl } from "../services/hls-playback.js?v=vidstack-1.15.6-20260830";
+import { getHlsMediaUrl } from "../services/hls-url.js?v=lazy-player-frontflush-20260901";
+import { mountPlayerEpisodeControls } from "../services/player-episode-controls.js?v=episode-autoplay-20260901";
 import {
+  beginPlaybackIntent,
   clearUnifiedMediaSource,
-  setUnifiedMediaSource,
-} from "../services/unified-media-player.js?v=safari-mms-seek-callback-20260831";
+  isCurrentPlaybackIntent,
+  loadUnifiedMediaPlayer,
+} from "../services/unified-media-player-loader.js?v=lazy-player-frontflush-20260901";
+
+let episodeControls = null;
+
+export function mountEpisodeControls(dom, { onPrev, onNext } = {}) {
+  episodeControls?.dispose();
+  episodeControls = mountPlayerEpisodeControls(dom.player, { onPrev, onNext });
+  return episodeControls;
+}
+
+export function syncEpisodeControls(state) {
+  const total = state.episodes.length;
+  const index = state.currentIndex;
+  episodeControls?.sync({
+    hasPrev: total > 0 && index > 0,
+    hasNext: total > 0 && index < total - 1,
+  });
+}
 
 function showUnifiedPlaybackSurface(dom) {
   dom.player.classList.remove("hidden");
@@ -66,6 +86,8 @@ export function renderEpisodesLoading(dom, message = "正在加载选集…") {
 }
 
 export function refreshActiveEpisode(dom, state) {
+  // 所有切集路径都会经过这里，控制条按钮的可用性统一在此同步。
+  syncEpisodeControls(state);
   dom.episodeList.querySelectorAll(".episode-button").forEach((button, index) => {
     const isActive = index === state.currentIndex;
     const episode = state.episodes[index];
@@ -119,7 +141,28 @@ function isDirectVideoUrl(rawUrl) {
 function useUnifiedVideo(dom, url, episodeTitle, shouldAutoplay, onPlaybackError, playbackContext) {
   // 直接替换 Vidstack source，由它的 source-change 生命周期清理旧错误与 provider。
   showUnifiedPlaybackSurface(dom);
-  setUnifiedMediaSource(dom.player, url, {
+  // 播放器模块是动态导入的，首次播放要等一次网络往返；意图序号保证等待期间
+  // 的切集或离页会丢弃这次请求，不会在搜索页突然出声。
+  const intent = beginPlaybackIntent();
+  void loadUnifiedMediaPlayer().then(
+    (player) => {
+      if (!isCurrentPlaybackIntent(intent)) {
+        return;
+      }
+      attachUnifiedSource(player, dom, url, episodeTitle, shouldAutoplay, onPlaybackError, playbackContext);
+    },
+    () => {
+      if (!isCurrentPlaybackIntent(intent)) {
+        return;
+      }
+      dom.nowTitle.textContent = `${episodeTitle} · 播放器加载失败`;
+      setPlayerStatus(dom, "播放器加载失败，请检查网络后重试", "error");
+    },
+  );
+}
+
+function attachUnifiedSource(player, dom, url, episodeTitle, shouldAutoplay, onPlaybackError, playbackContext) {
+  player.setUnifiedMediaSource(dom.player, url, {
     autoplay: shouldAutoplay,
     onError(error) {
       if (dom.player.dataset.playbackUrl !== url) {

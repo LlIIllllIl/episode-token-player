@@ -101,8 +101,10 @@ await new Promise((resolve) => server.listen(PORT, "127.0.0.1", resolve));
 for (const f of [
   "/assets/js/app.js", "/assets/js/main.js",
   "/assets/js/services/unified-media-player.js",
+  "/assets/js/services/unified-media-player-loader.js",
   "/assets/js/services/hls-seek-recovery.js",
   "/assets/js/services/hls-playback.js",
+  "/assets/js/services/hls-url.js",
 ]) {
   const res = await fetch(`http://127.0.0.1:${PORT}${f}`);
   if (res.status !== 200) console.log(`[probe] WARN ${res.status} ${f}`);
@@ -125,7 +127,7 @@ await page.waitForTimeout(1500);
 const bootError = await page.evaluate(async () => {
   try {
     if (!document.querySelector("#player")) {
-      const mod = await import("/assets/js/app.js?v=safari-mms-seek-callback-20260831");
+      const mod = await import("/assets/js/app.js?v=lazy-player-frontflush-20260901");
       mod.mountApp();
     }
     return null;
@@ -166,7 +168,7 @@ const report = await page.evaluate(async () => {
     value: mediaSourceCtor,
   });
 
-  const { setUnifiedMediaSource } = await import("/assets/js/services/unified-media-player.js?v=safari-mms-seek-callback-20260831");
+  const { setUnifiedMediaSource } = await import("/assets/js/services/unified-media-player.js?v=lazy-player-frontflush-20260901");
   const { forceReloadMediaSource } = await import("/assets/js/services/hls-seek-recovery.js?v=safari-mms-seek-callback-20260831");
   setUnifiedMediaSource(player, "/ep1/master.m3u8", { autoplay: false });
   await wait(1200);

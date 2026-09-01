@@ -95,6 +95,7 @@ export function mountSceneEffects(root = document) {
   let animationFrame = 0;
   let previousTime = 0;
   let isChatOpen = Boolean(root.body?.classList.contains("mascot-chat-open"));
+  let isPlaying = false;
 
   function resizeCanvas() {
     width = window.innerWidth;
@@ -154,9 +155,17 @@ export function mountSceneEffects(root = document) {
     }
   }
 
+  // 聊天面板和播放中都会把画布挡住，此时继续跑 rAF 只是白烧 CPU 和
+  // 合成带宽——canvas backing store 是全视口 ×DPR，播放时与视频解码叠加。
+  function isCovered() {
+    return isChatOpen || isPlaying;
+  }
+
   function renderScene(time = 0) {
-    if (isChatOpen) {
+    if (isCovered()) {
       animationFrame = 0;
+      // 被遮挡前留下的最后一帧不会再被覆盖，显式清掉避免恢复时闪旧画面。
+      context.clearRect(0, 0, width, height);
       return;
     }
 
@@ -170,8 +179,34 @@ export function mountSceneEffects(root = document) {
 
     particles.forEach((particle) => drawParticle(context, particle));
 
-    if (!reducedMotion.matches && !document.hidden && !isChatOpen) {
+    if (!reducedMotion.matches && !document.hidden && !isCovered()) {
       animationFrame = window.requestAnimationFrame(renderScene);
+    }
+  }
+
+  // 三处「取消旧帧 + 满足条件才重启」的逻辑合并到这里，新增暂停条件时
+  // 只需要改 isCovered()，不必再逐个处理器同步。
+  function restartAnimation() {
+    window.cancelAnimationFrame(animationFrame);
+    animationFrame = 0;
+
+    // 取消待处理帧后 renderScene 不会再执行，清理必须放在这里：否则最后一帧
+    // 会冻在画布上。播放页的背景画布在卡片四周仍然可见，粒子悬停不动像故障，
+    // 直接清空与聊天打开时 CSS 隐藏画布的观感保持一致。
+    if (isCovered()) {
+      context.clearRect(0, 0, width, height);
+      return;
+    }
+
+    if (!document.hidden && !reducedMotion.matches) {
+      previousTime = 0;
+      animationFrame = window.requestAnimationFrame(renderScene);
+      return;
+    }
+
+    // reducedMotion 下不跑循环，但仍要画一帧静态粒子，否则画布是空的。
+    if (reducedMotion.matches) {
+      renderScene();
     }
   }
 
@@ -202,31 +237,26 @@ export function mountSceneEffects(root = document) {
   }
 
   function handleVisibilityChange() {
-    window.cancelAnimationFrame(animationFrame);
-    animationFrame = 0;
-
-    if (!document.hidden && !reducedMotion.matches && !isChatOpen) {
-      previousTime = 0;
-      animationFrame = window.requestAnimationFrame(renderScene);
-    }
+    restartAnimation();
   }
 
   function handleChatVisibility(event) {
     isChatOpen = Boolean(event.detail?.open);
-    window.cancelAnimationFrame(animationFrame);
-    animationFrame = 0;
-
-    if (!isChatOpen && !document.hidden && !reducedMotion.matches) {
-      previousTime = 0;
-      animationFrame = window.requestAnimationFrame(renderScene);
-    }
+    restartAnimation();
   }
 
   function handleMotionPreferenceChange() {
-    window.cancelAnimationFrame(animationFrame);
-    animationFrame = 0;
-    previousTime = 0;
-    renderScene();
+    restartAnimation();
+  }
+
+  function handlePlaybackActive() {
+    isPlaying = true;
+    restartAnimation();
+  }
+
+  function handlePlaybackIdle() {
+    isPlaying = false;
+    restartAnimation();
   }
 
   resizeCanvas();
@@ -237,4 +267,16 @@ export function mountSceneEffects(root = document) {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   root.addEventListener("mascot:chat-visibility", handleChatVisibility);
   reducedMotion.addEventListener("change", handleMotionPreferenceChange);
+
+  // 直接听播放器元素的原生事件：mountSceneEffects 在 renderAppShell 之后调用，
+  // #player 已存在；监听器早于 vidstack 升级绑定也照样收到事件。
+  // 第三方解析页走 iframe（#webPlayer），无法感知其播放状态，只覆盖统一播放器。
+  const playerElement = root.querySelector?.("#player") || null;
+  if (playerElement) {
+    playerElement.addEventListener("play", handlePlaybackActive);
+    playerElement.addEventListener("playing", handlePlaybackActive);
+    playerElement.addEventListener("pause", handlePlaybackIdle);
+    playerElement.addEventListener("ended", handlePlaybackIdle);
+    playerElement.addEventListener("emptied", handlePlaybackIdle);
+  }
 }

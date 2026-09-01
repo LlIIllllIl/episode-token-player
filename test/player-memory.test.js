@@ -19,6 +19,9 @@ test("统一播放器复用 HLS 缓冲配置并在离开页面时清理", async 
   assert.match(hlsSource, /maxBufferLength: 120/);
   assert.match(hlsSource, /maxMaxBufferLength: 120/);
   assert.match(hlsSource, /maxBufferSize: 128 \* 1024 \* 1024/);
+  // hls.js 默认 frontBufferFlushThreshold 为 Infinity，往回 seek 后前方旧缓冲
+  // 永不回收；实际阈值取 max(maxBufferLength, 本值)，故与前向深度对齐即可封顶。
+  assert.match(hlsSource, /frontBufferFlushThreshold: 120/);
   assert.match(hlsSource, /export const HLS_CONSTRUCTOR = Hls/);
   assert.match(unifiedSource, /provider\.library = HLS_CONSTRUCTOR/);
   assert.match(unifiedSource, /provider\.config = \{ \.\.\.HLS_BUFFER_CONFIG \}/);
@@ -69,8 +72,10 @@ test("统一播放器复用 HLS 缓冲配置并在离开页面时清理", async 
   assert.match(unifiedSource, /provider\.onInstance\?\.\(\(instance\) => \{[\s\S]*?controller\.hlsInstance = instance/);
   // hls-instance 事件守卫不能依赖 awaitingHlsInstance（复用路径下该标志永不满足）。
   assert.doesNotMatch(unifiedSource, /\|\|\s*!controller\.awaitingHlsInstance\s*\)/);
-  const playerImport = playerSource.match(/unified-media-player\.js\?v=([^";]+)/)?.[1];
-  const uiImport = uiSource.match(/unified-media-player\.js\?v=([^";]+)/)?.[1];
+  // 两个视图都只经由懒加载器接触播放器，版本串仍须同步 bump。
+  const playerImport = playerSource.match(/unified-media-player-loader\.js\?v=([^";]+)/)?.[1];
+  const uiImport = uiSource.match(/unified-media-player-loader\.js\?v=([^";]+)/)?.[1];
+  assert.ok(playerImport, "player-view 必须经由懒加载器导入播放器");
   assert.equal(playerImport, uiImport);
   assert.match(templateSource, /<media-player[\s\S]*<media-provider>/);
   assert.match(indexSource, /<script type="importmap">[\s\S]*"fscreen"/);

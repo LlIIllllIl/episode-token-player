@@ -380,3 +380,57 @@
   outline: 3px solid var(--accent-secondary);
   outline-offset: 2px;
 }
+
+/* 上/下集按钮注入 vidstack 控制条内部。base.css 的裸 button 选择器会给它们套上
+   粉底、min-height 42px、2px 边框和阴影，而 vidstack 自家按钮是自定义元素
+   （<media-play-button>），那条规则打不到——于是两边观感不一致。
+   根因是特异性：vidstack 把背景归零写在 :where(.vds-button) 里（特异性 0），
+   输给裸 button 的 (0,0,1)。这里把项目默认逐项归零，交回 .vds-button 体系。
+   hover 不用管：.vds-button:hover 是 (0,1,0)，本就压过 button:hover。 */
+.etp-episode-nav {
+  /* auto 是 min-height 的初始值，用它精确抵消 base.css 的 42px；写 0 会让
+     计算值变成 0px，与播放键的 auto 不同（此处不影响渲染，但别留下差异）。 */
+  min-height: auto;
+  padding: var(--media-button-padding, 0);
+  border: none;
+  border-radius: var(--media-button-border-radius, 9999%);
+  background: none;
+  box-shadow: none;
+  color: var(--media-button-color, var(--media-controls-color, #f5f5f5));
+}
+
+/* button:hover/:active 只被 vidstack 覆盖了 background 和 transform，
+   阴影和按下位移仍是项目的，会让这两个键相对播放键“下沉”。 */
+.etp-episode-nav:hover,
+.etp-episode-nav:active {
+  box-shadow: none;
+}
+
+.etp-episode-nav:active {
+  transform: none;
+}
+
+.etp-episode-nav[disabled] {
+  opacity: 0.38;
+  cursor: default;
+  pointer-events: none;
+}
+
+.etp-episode-nav:focus-visible {
+  outline: 2px solid var(--media-focus-ring-color, #4e9cf6);
+  outline-offset: 2px;
+}
+
+/* 小屏模板对播放键做了两件我的按钮必须跟上的事，否则错位且点不动：
+   1) transform: translateY(25%) 把播放键下推（45px → 11.25px），不跟就高 12px；
+   2) 这一组带内联 pointer-events: none，vidstack 只给 .vds-play-button 单独开回
+      auto——我的按钮继承 none，在移动端完全无法点击。
+   尺寸直接复用播放键的变量：等高才能让 25% 的位移量一致，也顺带满足触控目标。
+   hover 变量必须一起覆盖，否则 hover 时 transform 被 scale(1.05) 整体替换，
+   translateY 丢失，按钮会往上跳。 */
+.vds-video-layout[data-sm] .etp-episode-nav {
+  --media-button-size: var(--video-sm-play-button-size, 45px);
+  --media-button-hover-transform: translateY(25%);
+  transform: translateY(25%);
+  pointer-events: auto;
+}

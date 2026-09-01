@@ -1,5 +1,8 @@
 import { PAGE_COPY, ROUTES } from "../core/constants.js?v=auth-message-fix-20260705";
-import { clearUnifiedMediaSource } from "../services/unified-media-player.js?v=safari-mms-seek-callback-20260831";
+import {
+  clearUnifiedMediaSource,
+  preloadUnifiedMediaPlayer,
+} from "../services/unified-media-player-loader.js?v=lazy-player-frontflush-20260901";
 
 const MESSAGE_TYPES = ["warn", "error", "ok", "success"];
 
@@ -7,6 +10,10 @@ function setMessageState(element, text, type = "") {
   element.textContent = text || "";
   element.dataset.type = type || "";
   element.classList.remove(...MESSAGE_TYPES);
+  // #playerSourceStatus 在模板里自带 hidden 且此前无人摘除，导致播放页所有状态
+  // 提示（解析中、已解析、已经是最后一集了）全部隐形。按有无文本切换才是本意；
+  // loginMessage/searchMessage 模板里没有 hidden，空文本时本就不显示，行为不变。
+  element.classList.toggle("hidden", !text);
 
   if (type) {
     element.classList.add(type);
@@ -79,6 +86,8 @@ export function showSearchPage(dom, { updateHash = true, stop = true } = {}) {
 }
 
 export function showPlayerPage(dom, dramaName, { updateHash = true } = {}) {
+  // 进入播放页就开始拉播放器模块，与选集解析的网络往返并行，掩盖首次导入延迟。
+  preloadUnifiedMediaPlayer();
   dom.logoutButton.classList.remove("hidden");
   dom.backSearchButton.classList.remove("hidden");
   dom.backSearchButton.disabled = false;

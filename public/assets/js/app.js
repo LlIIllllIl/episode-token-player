@@ -21,7 +21,7 @@ import { mountMascotChat } from "./features/mascot-chat.js?v=memory-guards-20260
 import { mountLibraryDrawer } from "./features/library-drawer.js?v=library-lazy-load-20260828";
 import { mountVodSourceDrawer } from "./features/vod-source-drawer.js?v=vod-source-manager-20260828";
 import { mountMascotInteractions } from "./features/mascot-interactions.js?v=chat-result-scroll-20260816";
-import { mountSceneEffects } from "./features/scene-effects.js?v=chat-scene-pause-20260817";
+import { mountSceneEffects } from "./features/scene-effects.js?v=scene-pause-on-playback-20260901";
 import { mountUpdateAnnouncement } from "./features/update-announcement.js?v=announcement-db-20260805";
 import {
   clearPlaybackCache,
@@ -40,7 +40,7 @@ import {
   showLogin,
   showPlayerPage,
   showSearchPage,
-} from "./views/ui-view.js?v=safari-mms-seek-callback-20260831";
+} from "./views/ui-view.js?v=lazy-player-frontflush-20260901";
 import {
   animateRecentRemoval,
   renderRecentError,
@@ -68,6 +68,7 @@ import {
   unlockWatchlist,
 } from "./views/watchlist-view.js?v=library-layout-20260823";
 import {
+  mountEpisodeControls,
   playEpisode as renderPlayback,
   refreshActiveEpisode,
   renderEpisodes,
@@ -76,7 +77,7 @@ import {
   setPlaybackError,
   setPlaybackResolving,
   setSourceButtonsBusy,
-} from "./views/player-view.js?v=safari-mms-seek-callback-20260831";
+} from "./views/player-view.js?v=episode-autoplay-20260901";
 
 const apiRequest = createApiClient(() => state.token);
 const pendingEpisodeResolves = new Map();
@@ -84,6 +85,9 @@ let activeEpisodeResolveController = null;
 let activeSourceSwitchController = null;
 let sourceSwitchSerial = 0;
 let activePlaybackFallbackKey = "";
+// 已因“自然播完”推进过的媒体源，用于吞掉同一集重复派发的 ended。
+// 不能记集号：playEpisode 会同步改 state.currentIndex，第二次 ended 读到的已是新集。
+let endedAdvancedSrc = null;
 let searchController = null;
 let activeSearchKey = "";
 let selectionController = null;
@@ -814,6 +818,7 @@ async function playEpisode(index, shouldAutoplay) {
   }
 
   activePlaybackFallbackKey = "";
+  endedAdvancedSrc = null;
 
   const requestSerial = state.resolveSerial + 1;
   state.resolveSerial = requestSerial;
@@ -851,6 +856,50 @@ async function playEpisode(index, shouldAutoplay) {
       activeEpisodeResolveController = null;
     }
   }
+}
+
+function playEpisodeByOffset(offset) {
+  const target = state.currentIndex + offset;
+  if (target < 0 || target >= state.episodes.length) {
+    return;
+  }
+
+  void playEpisode(target, true);
+}
+
+// 连播只认自然播完。播放失败不在这里处理——handlePlaybackError 已负责换源兜底，
+// 再叠加自动跳集会掩盖真实故障，整源挂掉时还会连环跳过所有选集。
+function handlePlaybackEnded() {
+  // 换源后 media-player 上的 duration/currentTime 会停在旧值（实测卡在 0.0196s），
+  // 而底层 <video> 是准的。读错对象会让守卫恒真，第二次 ended 直接多跳一集。
+  const media = dom.player.provider?.video ?? dom.player;
+  const duration = Number(media.duration);
+  const currentTime = Number(media.currentTime);
+
+  // seek 恢复会重挂 source，个别情况下也会冒出 ended；只有确实播到尾部才推进。
+  if (!Number.isFinite(duration) || duration <= 0) {
+    return;
+  }
+  if (!Number.isFinite(currentTime) || currentTime < duration - 1.5) {
+    return;
+  }
+
+  // 一次自然播完会连发两次 ended，去重后才不会跳过中间那集。
+  const endedSrc = media.currentSrc || media.src || "";
+  if (!endedSrc || endedSrc === endedAdvancedSrc) {
+    return;
+  }
+  const nextIndex = state.currentIndex + 1;
+  if (nextIndex >= state.episodes.length) {
+    endedAdvancedSrc = endedSrc;
+    setSourceStatus("已经是最后一集了", "warn");
+    return;
+  }
+
+  void playEpisode(nextIndex, true);
+  // playEpisode 已把去重键清空好接手动重播，这里补写回来：同一次播完的第二个
+  // ended 还在后面，放过去就会连跳两集。
+  endedAdvancedSrc = endedSrc;
 }
 
 function handlePlaybackError({ episodeUrl, index, mediaUrl, sourceId, error } = {}) {
@@ -1312,6 +1361,12 @@ export function mountApp() {
   });
   dom.playerSourceList.addEventListener("wheel", lockSourceListToHorizontalScroll, { passive: false });
   dom.playerSourceList.addEventListener("keydown", scrollSourceListByKeyboard);
+  // 上/下集按钮注入控制条内部，全屏时才可见可点。
+  mountEpisodeControls(dom, {
+    onPrev: () => playEpisodeByOffset(-1),
+    onNext: () => playEpisodeByOffset(1),
+  });
+  dom.player.addEventListener("ended", handlePlaybackEnded);
   dom.loginButton.addEventListener("click", login);
   dom.logoutButton.addEventListener("click", logout);
   dom.backSearchButton.addEventListener("click", () => openSearchPage());

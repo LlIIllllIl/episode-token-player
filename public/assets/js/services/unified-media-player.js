@@ -4,8 +4,8 @@ import "../vendor/vidstack-1.15.6/define/vidstack-player-ui.js";
 import {
   HLS_BUFFER_CONFIG,
   HLS_CONSTRUCTOR,
-  isHlsUrl,
-} from "./hls-playback.js?v=vidstack-1.15.6-20260830";
+} from "./hls-playback.js?v=lazy-player-frontflush-20260901";
+import { isHlsUrl } from "./hls-url.js?v=lazy-player-frontflush-20260901";
 import {
   createHlsSeekRecoveryMonitor,
   createManagedMediaSourceSeekRecovery,

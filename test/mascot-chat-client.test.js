@@ -59,7 +59,9 @@ test("移动端聊天输入暂停背景合成并移除弹窗 transform", async (
   ]);
 
   assert.match(chatSource, /mascot:chat-visibility/);
-  assert.match(sceneSource, /if \(isChatOpen\) \{[\s\S]*?return;/);
+  // 聊天打开时暂停 rAF 的条件已并入 isCovered()，与播放中暂停共用同一判定。
+  assert.match(sceneSource, /function isCovered\(\) \{\s*return isChatOpen \|\| isPlaying;\s*\}/);
+  assert.match(sceneSource, /if \(isCovered\(\)\) \{[\s\S]*?return;/);
   assert.match(sceneSource, /root\.addEventListener\("mascot:chat-visibility"/);
   assert.match(chatStyleSource, /\.mascot-chat\.is-open \.mascot-chat-dialog[\s\S]*?transform: none;/);
   assert.match(sceneStyleSource, /body\.mascot-chat-open \.shell \* \{[\s\S]*?animation-play-state: paused;/);
