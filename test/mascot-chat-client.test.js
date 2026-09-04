@@ -6,11 +6,13 @@ const path = require("node:path");
 const test = require("node:test");
 
 test("聊天搜片卡片直接携带详情地址进入播放，并截断过长主演", async () => {
-  const [chatSource, appSource, styleSource, searchViewSource] = await Promise.all([
+  const [chatSource, appSource, styleSource, searchViewSource, sseSource, resultsSource] = await Promise.all([
     fs.readFile(path.join(__dirname, "../public/assets/js/features/mascot-chat.js"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/js/app.js"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/css/mascot-chat.css"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/js/views/search-view.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/core/sse-stream.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/features/mascot-search-results.js"), "utf8"),
   ]);
 
   assert.match(chatSource, /new CustomEvent\("play:request", \{ detail: \{ detailUrl, title \} \}\)/);
@@ -21,9 +23,9 @@ test("聊天搜片卡片直接携带详情地址进入播放，并截断过长�
   assert.match(styleSource, /\.mascot-chat-result-actors[\s\S]*?text-overflow: ellipsis;[\s\S]*?white-space: nowrap;/);
   assert.match(styleSource, /\.mascot-chat-result-list[\s\S]*?overflow-y: auto;/);
   assert.match(chatSource, /const MAX_HISTORY_RESULTS = 50;/);
-  assert.match(chatSource, /const MAX_HISTORY_IMAGE_CHARS = 12 \* 1024 \* 1024;/);
-  assert.match(chatSource, /const MAX_SSE_BUFFER_CHARS = 10 \* 1024 \* 1024;/);
-  assert.match(chatSource, /entry\.channelName \|\| entry\.sourceName/);
+  assert.match(chatSource, /const MAX_HISTORY_IMAGE_CHARS = 6 \* 1024 \* 1024;/);
+  assert.match(sseSource, /const MAX_SSE_BUFFER_CHARS = 10 \* 1024 \* 1024;/);
+  assert.match(resultsSource, /entry\.channelName \|\| entry\.sourceName/);
   assert.match(searchViewSource, /item\.channelName \|\| item\.sourceName/);
   assert.match(chatSource, /messages: normalizeHistory\(histories\.get\(requestPersona\)\)/);
   assert.match(chatSource, /function scheduleInputUi\(\)/);
@@ -41,8 +43,12 @@ test("聊天搜片结果保留助手历史并支持弹窗内翻页", async () =>
   ]);
 
   assert.match(chatSource, /function commitAssistantMessage\(\)/);
-  assert.match(chatSource, /createHistoryResults\(assistantMessage, commitAssistantMessage\)/);
-  assert.match(chatSource, /message\.pagination = data\.pagination \|\| null/);
+  assert.match(chatSource, /createHistoryResults\(group, commitAssistantMessage\)/);
+  // 每次 drama_search 独立成组：keyword/results/pagination 始终同源，
+  // 一轮内多次搜索时翻页不会用后一个关键词覆盖掉前一组结果。
+  assert.match(chatSource, /group\.pagination = data\.pagination \|\| null/);
+  assert.match(chatSource, /assistantMessage\.searches = \[\.\.\.\(assistantMessage\.searches \|\| \[\]\), group\]/);
+  assert.doesNotMatch(chatSource, /assistantMessage\.searchKeyword\s*=/);
   assert.match(chatSource, /pageUrl: target\.url/);
   assert.match(styleSource, /\.mascot-chat-pagination/);
   assert.match(styleSource, /button\.mascot-chat-page-button/);
@@ -131,4 +137,115 @@ test("播放切换交给 Vidstack 重置直链源并取消过期解析", async (
   assert.match(playerSource, /function useWebPlayer\(dom, url\) \{[\s\S]*?resetPlaybackSurface\(dom\)/);
   assert.match(appSource, /activeEpisodeResolveController\?\.abort\(\)/);
   assert.match(appSource, /pendingEpisodeResolves\.get\(playUrl\) === entry/);
+});
+
+// mascot 链路此前缺少版本串约定：改 mascot-markdown.js 不会触发缓存失效。
+test("mascot 对话模块的缓存版本串在各 import 方之间保持一致", async () => {
+  const [chatSource, appSource] = await Promise.all([
+    fs.readFile(path.join(__dirname, "../public/assets/js/features/mascot-chat.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../public/assets/js/app.js"), "utf8"),
+  ]);
+
+  const markdownVersion = chatSource.match(/mascot-markdown\.js\?v=([^";]+)/)?.[1];
+  const sseVersion = chatSource.match(/sse-stream\.js\?v=([^";]+)/)?.[1];
+  const resultsVersion = chatSource.match(/mascot-search-results\.js\?v=([^";]+)/)?.[1];
+  const chatVersion = appSource.match(/mascot-chat\.js\?v=([^";]+)/)?.[1];
+  assert.ok(markdownVersion, "mascot-chat 必须带版本串导入 mascot-markdown");
+  assert.ok(sseVersion, "mascot-chat 必须带版本串导入 sse-stream");
+  assert.ok(resultsVersion, "mascot-chat 必须带版本串导入 mascot-search-results");
+  assert.ok(chatVersion, "app 必须带版本串导入 mascot-chat");
+  assert.deepEqual(
+    [sseVersion, resultsVersion, chatVersion],
+    [markdownVersion, markdownVersion, markdownVersion],
+  );
+});
+
+// pagination 归一化在服务端（CommonJS）与客户端（浏览器 ESM）各有一份实现，
+// 无法共享代码。这里用同一组样例驱动两边，锁定规则不分叉。
+test("客户端与服务端的 pagination 归一化规则等价", async () => {
+  const [{ normalizeChatPagination }, serviceSource] = await Promise.all([
+    import("../public/assets/js/features/mascot-search-results.js"),
+    fs.readFile(path.join(__dirname, "../src/server/services/ai-chat-service.js"), "utf8"),
+  ]);
+
+  const body = serviceSource.match(/function normalizeSearchPageLink[\s\S]*?\n\}\n[\s\S]*?function normalizeSearchPagination[\s\S]*?\n\}\n/)?.[0];
+  assert.ok(body, "未能从服务端源码中提取归一化实现");
+  const normalizeSearchPagination = new Function(`${body}\nreturn normalizeSearchPagination;`)();
+
+  const link = (page, url) => ({ page, url });
+  const cases = [
+    null,
+    undefined,
+    "not-an-object",
+    {},
+    { currentPage: 1 },
+    { currentPage: 1, totalPages: 1 },
+    { currentPage: 1, totalPages: 3 },
+    { currentPage: 2, totalPages: 1 },
+    { currentPage: 0, totalPages: 5, next: link(2, "/p2") },
+    { currentPage: -1, totalPages: 5 },
+    { currentPage: 1.5, totalPages: 5 },
+    { currentPage: 1, totalPages: 1, next: link(2, "/p2") },
+    { currentPage: 1, totalPages: 1, previous: link(1, "/p1") },
+    { currentPage: 2, totalPages: 4, previous: link(1, "/p1"), next: link(3, "/p3") },
+    { currentPage: 1, totalPages: 2, next: link(0, "/p0") },
+    { currentPage: 1, totalPages: 2, next: link(2, "   ") },
+    { currentPage: 1, totalPages: 2, next: { page: 2 } },
+    { currentPage: 1, totalPages: 2, next: "nope" },
+    { currentPage: "3", totalPages: "9", previous: link(2, "/p2") },
+    { currentPage: 1, totalPages: Number.NaN, next: link(2, "/p2") },
+    { currentPage: 1, totalPages: Infinity, next: link(2, "/p2") },
+  ];
+
+  cases.forEach((input) => {
+    assert.deepEqual(
+      normalizeChatPagination(input),
+      normalizeSearchPagination(input),
+      `归一化结果不一致：${JSON.stringify(input)}`,
+    );
+  });
+});
+
+// 流式渲染按帧合并：所有终态路径都必须先取消或刷出挂起帧，
+// 否则残留的帧会覆盖部分回答注记或错误文案。
+test("流式 Markdown 渲染按帧合并且终态路径清理挂起帧", async () => {
+  const chatSource = await fs.readFile(
+    path.join(__dirname, "../public/assets/js/features/mascot-chat.js"),
+    "utf8",
+  );
+
+  assert.match(chatSource, /function scheduleBubbleRender\(\)/);
+  assert.match(chatSource, /assistantMessage\.content = nextContent;\s*\n\s*commitAssistantMessage\(\);\s*\n\s*scheduleBubbleRender\(\);/);
+  assert.match(chatSource, /function keepPartialContent\([\s\S]{0,320}?cancelAnimationFrame\?\.\(bubbleRenderFrame\)/);
+  assert.match(chatSource, /\} finally \{[\s\S]{0,240}?cancelAnimationFrame\?\.\(bubbleRenderFrame\)/);
+  assert.match(chatSource, /flushBubbleRender\(\);\s*\n\s*if \(streamError\)/);
+  // 无 rAF 的环境（测试桩、老浏览器）必须退化为同步渲染，否则正文永不显示。
+  assert.match(chatSource, /if \(!windowRef\.requestAnimationFrame\) \{\s*\n\s*flushBubbleRender\(\);/);
+});
+
+// 客户端预算必须为「服务端上限 - 单条上限」留出余量，并在 push 新消息之后
+// 才裁剪：否则长对话里发一条长消息会凑出超预算请求，被服务端 400 拒绝。
+test("聊天历史预算与服务端上限对齐，且新消息计入预算", async () => {
+  const [chatSource, serviceSource] = await Promise.all([
+    fs.readFile(path.join(__dirname, "../public/assets/js/features/mascot-chat.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "../src/server/services/ai-chat-service.js"), "utf8"),
+  ]);
+
+  const clientBudget = Number(chatSource.match(/MAX_HISTORY_CHARS = (\d+)/)?.[1]);
+  const clientTurn = Number(chatSource.match(/MAX_RESPONSE_CHARS = (\d+)/)?.[1]);
+  const serverBudget = Number(serviceSource.match(/MAX_TOTAL_CHARS = (\d+)/)?.[1]);
+  const serverMessage = Number(serviceSource.match(/MAX_MESSAGE_CHARS = (\d+)/)?.[1]);
+  const serverTurn = Number(serviceSource.match(/MAX_UPSTREAM_TURN_TEXT_CHARS = (\d+)/)?.[1]);
+
+  assert.ok(clientBudget > 0 && serverBudget > 0 && serverMessage > 0);
+  assert.equal(clientTurn, serverTurn);
+  assert.ok(
+    clientBudget + serverMessage <= serverBudget,
+    `客户端预算 ${clientBudget} 加单条上限 ${serverMessage} 超出服务端 ${serverBudget}`,
+  );
+  // 裁剪必须发生在 push 之后，新消息才会被计入预算。
+  assert.match(
+    chatSource,
+    /history\.push\(message\);[\s\S]{0,240}?trimHistoryToBudget\(history\)/,
+  );
 });

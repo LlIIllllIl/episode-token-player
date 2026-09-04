@@ -69,7 +69,11 @@ function createApp(config, dependencies = {}) {
     : null);
   const catalogService = dependencies.catalogService || vodSourceManager;
   const aiChatService = dependencies.aiChatService || createAiChatService(config, {
-    searchDramas: (keyword) => catalogService.search(keyword),
+    // 无 catalogService 时不注入 searchDramas，drama_search 工具随之不下发，
+    // 而不是等模型调用时才在工具执行里炸。
+    searchDramas: typeof catalogService?.search === "function"
+      ? (keyword) => catalogService.search(keyword)
+      : undefined,
   });
   const announcementStore = dependencies.announcementStore || createAnnouncementStore({ pool: mysqlPool });
   const chatUserMessageStore = dependencies.chatUserMessageStore || createChatUserMessageStore({ pool: mysqlPool });

@@ -88,6 +88,27 @@ test("搜索、续播和切换播放源都会携带当前剧名", async () => {
   assert.match(appSource, /buildImportPath\(detailUrl, sourceId, requestedDramaName\)/);
 });
 
+// 续播必须把条目里的集信息以 importSource 认识的 keepEpisode 形状传进去。
+// 此前误传 keepEpisodeIndex，无人读取，currentIndex 原样沿用上一部剧的值：
+// 看完剧 A 第 5 集再点「继续观看」里的剧 B，剧 B 也从第 5 集开始。
+test("续播把最近播放条目的集号/标题/索引交给 importSource 匹配", async () => {
+  const appSource = await fs.readFile(path.join(__dirname, "../public/assets/js/app.js"), "utf8");
+  const recentBlock = appSource.slice(
+    appSource.indexOf("async function selectRecentPlay("),
+    appSource.indexOf("async function removeRecentPlay("),
+  );
+
+  assert.ok(recentBlock, "未找到 selectRecentPlay");
+  assert.match(recentBlock, /fromRecent:\s*true/);
+  assert.match(
+    recentBlock,
+    /keepEpisode:\s*\{\s*index:\s*item\.episodeIndex,\s*number:\s*item\.episodeNumber,\s*title:\s*item\.episodeTitle,?\s*\}/,
+  );
+  // importSource 只认 keepEpisode；任何旁支名字作为选项键传入都会被静默忽略。
+  assert.doesNotMatch(appSource, /\bkeepEpisodeIndex\s*:/);
+  assert.match(appSource, /if \(options\.keepEpisode\) \{\s*keptEpisodeIndex = findMatchingEpisodeIndex/);
+});
+
 test("最近播放重新渲染后会解除清空按钮忙碌态", async () => {
   const { renderRecentPlays } = await import("../public/assets/js/views/recent-view.js");
   const createClassList = () => ({

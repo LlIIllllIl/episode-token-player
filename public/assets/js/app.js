@@ -17,7 +17,7 @@ import {
 import { createSerialTaskQueue } from "./core/serial-task-queue.js?v=recent-plays-20260804";
 import { state } from "./core/state.js?v=watchlist-20260823";
 import { buildImportPath, createApiClient } from "./services/api-client.js?v=chat-result-scroll-20260816";
-import { mountMascotChat } from "./features/mascot-chat.js?v=memory-guards-20260816";
+import { mountMascotChat } from "./features/mascot-chat.js?v=chat-image-upload-20260904";
 import { mountLibraryDrawer } from "./features/library-drawer.js?v=library-lazy-load-20260828";
 import { mountVodSourceDrawer } from "./features/vod-source-drawer.js?v=vod-source-manager-20260828";
 import { mountMascotInteractions } from "./features/mascot-interactions.js?v=chat-result-scroll-20260816";
@@ -602,7 +602,14 @@ async function selectRecentPlay(item, activeRow) {
       autoplay: true,
       dramaName: item.dramaName,
       fromRecent: true,
-      keepEpisodeIndex: item.episodeIndex,
+      // importSource 只认 keepEpisode 对象（与 switchSource 同形），按集号匹配、
+      // 找不到再退回索引。此前误传 keepEpisodeIndex 无人读取，currentIndex 原样
+      // 保留上一部剧的值，续播变成「从上一部停下的那一集开始」。
+      keepEpisode: {
+        index: item.episodeIndex,
+        number: item.episodeNumber,
+        title: item.episodeTitle,
+      },
       resetEpisode: false,
       signal: controller.signal,
     });

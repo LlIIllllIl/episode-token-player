@@ -194,6 +194,12 @@ const PERSONAS = Object.freeze({
 const MAX_MESSAGES = 24;
 const MAX_MESSAGE_CHARS = 3000;
 const MAX_TOTAL_CHARS = 16000;
+// 用户上传的图片：客户端压到长边 1568px/JPEG，单张约定在 1MB Base64 以内。
+// 图片会随历史每轮重传，所以这里既限单张也限单请求总量。
+const MAX_INPUT_IMAGES_PER_MESSAGE = 4;
+const MAX_INPUT_IMAGE_CHARS = 1024 * 1024;
+const MAX_INPUT_IMAGE_TOTAL_CHARS = 6 * 1024 * 1024;
+const INPUT_IMAGE_DATA_URL_PATTERN = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_RATE_LIMIT_CLIENTS = 1000;
 const MAX_UPSTREAM_SSE_BUFFER_CHARS = 10 * 1024 * 1024;
 const MAX_UPSTREAM_IMAGE_CHARS = 8 * 1024 * 1024;
@@ -262,6 +268,37 @@ function buildTimeContext(now, timeZone) {
   }
 }
 
+// 只有用户消息能带图：助手历史里的图是上游生成的，重传没有意义且会浪费预算。
+// 非法条目直接拒绝而不是静默丢弃，否则用户会以为图已经发出去了。
+function normalizeInputImages(value, role) {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw createHttpError(400, "图片格式不正确");
+  }
+  if (value.length === 0) {
+    return [];
+  }
+  if (role !== "user") {
+    throw createHttpError(400, "只有用户消息可以携带图片");
+  }
+  if (value.length > MAX_INPUT_IMAGES_PER_MESSAGE) {
+    throw createHttpError(400, `单条消息最多携带 ${MAX_INPUT_IMAGES_PER_MESSAGE} 张图片`);
+  }
+
+  return value.map((image) => {
+    const dataUrl = typeof image === "string" ? image.trim() : "";
+    if (!dataUrl || !INPUT_IMAGE_DATA_URL_PATTERN.test(dataUrl)) {
+      throw createHttpError(400, "图片格式不正确");
+    }
+    if (dataUrl.length > MAX_INPUT_IMAGE_CHARS) {
+      throw createHttpError(400, "单张图片太大了，请换一张");
+    }
+    return dataUrl;
+  });
+}
+
 function normalizeChatInput(input, { now = Date.now(), timeZone = "Asia/Shanghai" } = {}) {
   if (!isPlainObject(input)) {
     throw createHttpError(400, "对话请求格式不正确");
@@ -281,6 +318,7 @@ function normalizeChatInput(input, { now = Date.now(), timeZone = "Asia/Shanghai
   }
 
   let totalCharacters = 0;
+  let totalImageCharacters = 0;
   const messages = input.messages.map((message) => {
     if (!isPlainObject(message)) {
       throw createHttpError(400, "对话记录格式不正确");
@@ -288,7 +326,9 @@ function normalizeChatInput(input, { now = Date.now(), timeZone = "Asia/Shanghai
 
     const role = String(message.role || "").trim();
     const content = typeof message.content === "string" ? message.content.trim() : "";
-    if (!ALLOWED_ROLES.has(role) || !content) {
+    const images = normalizeInputImages(message.images, role);
+    // 带图消息允许没有文字：用户可以只丢一张图过来问「这是什么」。
+    if (!ALLOWED_ROLES.has(role) || (!content && images.length === 0)) {
       throw createHttpError(400, "对话记录只能包含有效的用户或 AI 文本");
     }
     if (content.length > MAX_MESSAGE_CHARS) {
@@ -296,7 +336,11 @@ function normalizeChatInput(input, { now = Date.now(), timeZone = "Asia/Shanghai
     }
 
     totalCharacters += content.length;
-    return { role, content };
+    totalImageCharacters += images.reduce((sum, image) => sum + image.length, 0);
+    if (totalImageCharacters > MAX_INPUT_IMAGE_TOTAL_CHARS) {
+      throw createHttpError(400, "图片总量太大，请删掉几张或开启新对话");
+    }
+    return images.length > 0 ? { role, content, images } : { role, content };
   });
 
   if (messages.at(-1)?.role !== "user") {
@@ -367,14 +411,22 @@ function parseToolKeyword(rawArguments) {
 }
 
 // Responses 协议按角色区分内容块类型：用户输入是 input_text，助手历史是 output_text。
+// 用户上传的图片作为 input_image 块附在同一条消息里，排在文字之后，
+// 这样模型先读到问题再看图；纯图消息则不产出空的 input_text 块。
 function toResponsesInput(messages) {
-  return messages.map((message) => ({
-    role: message.role,
-    content: [{
-      type: message.role === "assistant" ? "output_text" : "input_text",
-      text: message.content,
-    }],
-  }));
+  return messages.map((message) => {
+    const content = [];
+    if (message.content) {
+      content.push({
+        type: message.role === "assistant" ? "output_text" : "input_text",
+        text: message.content,
+      });
+    }
+    (message.images || []).forEach((image) => {
+      content.push({ type: "input_image", image_url: image });
+    });
+    return { role: message.role, content };
+  });
 }
 
 function contentToText(content) {
@@ -673,9 +725,13 @@ function createAiChatService(config, dependencies = {}) {
     }
     if (typeof onUserInputAccepted === "function") {
       // 请求包含完整历史，持久化边界只暴露当前新增的最后一条用户消息。
+      const lastMessage = normalized.messages.at(-1);
+      const imageCount = lastMessage.images?.length || 0;
+      // 纯图消息没有文字，但持久化要求 content 非空：用占位符记下图片数量，
+      // 否则落库校验会失败并把整个请求打成 503。
       await onUserInputAccepted({
         persona: normalized.persona,
-        content: normalized.messages.at(-1).content,
+        content: lastMessage.content || `［图片 ${imageCount} 张］`,
       });
     }
 

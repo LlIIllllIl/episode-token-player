@@ -5,6 +5,9 @@ const { sendJson } = require("./response");
 const { getClientIp } = require("./access-logger");
 const { getBearerToken, safeCompare } = require("../utils/auth");
 
+// 图片上传：单请求最多 6MB Base64(MAX_INPUT_IMAGE_TOTAL_CHARS) + 16KB 文本历史 + JSON 转义开销。
+const CHAT_REQUEST_MAX_BYTES = 7 * 1024 * 1024;
+
 function sendMethodNotAllowed(res, methods) {
   res.setHeader("allow", methods.join(", "));
   sendJson(res, 405, { ok: false, message: "请求方法不允许" });
@@ -112,6 +115,8 @@ async function handleChatRequest(req, res, { config, aiChatService, chatUserMess
   }
 
   let streamStarted = false;
+  // catch 块要用同一个 signal 写 error 事件，声明提到 try 外。
+  let controller = null;
   // SSE 注释行按规范对客户端不可见，用于防止反向代理在思考静默期空闲断连。
   let heartbeat = null;
   const stopHeartbeat = () => {
@@ -121,9 +126,11 @@ async function handleChatRequest(req, res, { config, aiChatService, chatUserMess
     }
   };
   try {
-    const input = await readJsonBody(req, { maxBytes: 64 * 1024 });
+    // 图片随历史每轮重传，请求体要容纳 MAX_INPUT_IMAGE_TOTAL_CHARS(6MB) 的
+     // Base64 加上文本历史与 JSON 转义开销；超限由服务层给出具体的中文提示。
+    const input = await readJsonBody(req, { maxBytes: CHAT_REQUEST_MAX_BYTES });
     const clientIp = getClientIp(req, config.accessLogTrustedProxies);
-    const controller = new AbortController();
+    controller = new AbortController();
     req.once("aborted", () => controller.abort());
     res.once("close", () => {
       if (!res.writableEnded) {
@@ -207,7 +214,7 @@ async function handleChatRequest(req, res, { config, aiChatService, chatUserMess
     }
 
     console.error(`AI 对话流中断：${error?.message || "unknown error"}`);
-    if (await sendSse(res, "error", { message: error?.message || "AI 回应中断，请重试" })) {
+    if (await sendSse(res, "error", { message: error?.message || "AI 回应中断，请重试" }, controller?.signal)) {
       res.end();
     }
   } finally {

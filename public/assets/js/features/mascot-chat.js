@@ -15,18 +15,29 @@ const PERSONAS = Object.freeze({
   }),
 });
 
-import { renderMarkdownInto } from "./mascot-markdown.js";
+import { renderMarkdownInto } from "./mascot-markdown.js?v=chat-image-upload-20260904";
+import { consumeSse } from "../core/sse-stream.js?v=chat-image-upload-20260904";
+import { processImageFile } from "./mascot-image-processor.js?v=chat-image-upload-20260904";
+import {
+  createResultsElement,
+  setChatPaginationBusy,
+} from "./mascot-search-results.js?v=chat-image-upload-20260904";
 
 const MAX_MESSAGES = 24;
-const MAX_HISTORY_CHARS = 15000;
+// 为服务端 MAX_TOTAL_CHARS(16000) 留出一条 MAX_MESSAGE_CHARS(3000) 的余量，
+// 保证裁剪后的历史加上最长的新消息仍在服务端预算内。
+const MAX_HISTORY_CHARS = 13000;
 const MAX_HISTORY_IMAGES = 4;
-const MAX_HISTORY_IMAGE_CHARS = 12 * 1024 * 1024;
+const MAX_HISTORY_IMAGE_CHARS = 6 * 1024 * 1024;
+const MAX_USER_IMAGES = 4;
+const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_RESPONSE_IMAGE_CHARS = 8 * 1024 * 1024;
 const MAX_IMAGE_DATA_CHARS = 8 * 1024 * 1024;
 const MAX_RESPONSE_CHARS = 3000;
-const MAX_SSE_BUFFER_CHARS = 10 * 1024 * 1024;
 // 搜索接口本身已按页返回；这里仅保留一个异常响应保护值，避免超大响应撑爆内存。
 const MAX_HISTORY_RESULTS = 50;
+// 单条助手消息保留的搜片分组数：模型循环调用工具时不至于堆出无限卡片区块。
+const MAX_HISTORY_SEARCHES = 6;
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled]):not([hidden])",
   "textarea:not([disabled])",
@@ -136,196 +147,21 @@ function createMessageElement(root, message, { streaming = false } = {}) {
   return { item, bubble };
 }
 
-function normalizeChatPagination(value) {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-
-  const currentPage = Number(value.currentPage || 1);
-  const rawTotalPages = Number(value.totalPages || currentPage);
-  const totalPages = Number.isSafeInteger(rawTotalPages) && rawTotalPages >= currentPage
-    ? rawTotalPages
-    : currentPage;
-  const normalizeTarget = (target) => {
-    const page = Number(target?.page);
-    const url = String(target?.url || "").trim();
-    return Number.isSafeInteger(page) && page > 0 && url ? { page, url } : null;
-  };
-  const previous = normalizeTarget(value.previous);
-  const next = normalizeTarget(value.next);
-
-  if (!Number.isSafeInteger(currentPage) || currentPage < 1 || (totalPages <= 1 && !previous && !next)) {
-    return null;
-  }
-
-  return { currentPage, totalPages, previous, next };
-}
-
-function buildChatPagination(root, pagination, onPage) {
-  const normalized = normalizeChatPagination(pagination);
-  if (!normalized) {
-    return null;
-  }
-
-  const nav = root.createElement("nav");
-  const status = root.createElement("span");
-  const controls = root.createElement("span");
-  nav.className = "mascot-chat-pagination";
-  nav.setAttribute("aria-label", "搜片结果分页");
-  status.className = "mascot-chat-pagination-status";
-  status.textContent = `第 ${normalized.currentPage} / ${normalized.totalPages} 页`;
-  controls.className = "mascot-chat-pagination-controls";
-
-  [["←", normalized.previous, "上一页"], ["→", normalized.next, "下一页"]].forEach(([label, target, title]) => {
-    const button = root.createElement("button");
-    button.type = "button";
-    button.className = "mascot-chat-page-button";
-    button.textContent = label;
-    button.title = title;
-    button.setAttribute("aria-label", title);
-    button.disabled = !target;
-    if (target) {
-      button.addEventListener("click", () => onPage(target));
-    }
-    controls.append(button);
-  });
-
-  nav.append(status, controls);
-  return nav;
-}
-
-// 搜索结果卡片列表：点击后直接使用搜片结果里的详情地址进入播放。
-function createResultsElement(root, items, onPick, pagination, onPage) {
-  const section = root.createElement("div");
-  const list = root.createElement("div");
-  section.className = "mascot-chat-results";
-  list.className = "mascot-chat-result-list";
-  (items || []).forEach((entry) => {
-    const card = root.createElement("button");
-    card.type = "button";
-    card.className = "mascot-chat-result-card";
-
-    if (entry.cover) {
-      const cover = root.createElement("img");
-      cover.className = "mascot-chat-result-cover";
-      cover.src = entry.cover;
-      cover.alt = "";
-      cover.loading = "lazy";
-      cover.referrerPolicy = "no-referrer";
-      card.append(cover);
-    }
-
-    const info = root.createElement("span");
-    info.className = "mascot-chat-result-info";
-    const title = root.createElement("strong");
-    title.className = "mascot-chat-result-title";
-    title.textContent = entry.title || "未知剧名";
-    info.append(title);
-    if (entry.channelName || entry.sourceName || entry.meta || entry.remark) {
-      const meta = root.createElement("span");
-      meta.className = "mascot-chat-result-meta";
-      meta.textContent = [entry.channelName || entry.sourceName, entry.meta, entry.remark]
-        .filter(Boolean)
-        .join(" · ");
-      info.append(meta);
-    }
-    const actors = String(entry.actors || "").replace(/^主演[：:]\s*/, "").trim();
-    if (actors) {
-      const actorsLine = root.createElement("span");
-      actorsLine.className = "mascot-chat-result-actors";
-      actorsLine.textContent = `主演：${actors}`;
-      info.append(actorsLine);
-    }
-    card.append(info);
-    card.addEventListener("click", () => onPick(entry));
-    list.append(card);
-  });
-  section.append(list);
-  const paginationElement = buildChatPagination(root, pagination, onPage);
-  if (paginationElement) {
-    section.append(paginationElement);
-  }
-  return section;
-}
-
 function scrollToLatest(container, behavior = "smooth") {
   container.scrollTo({ top: container.scrollHeight, behavior });
 }
 
-function parseSseBlock(block) {
-  let event = "message";
-  const dataLines = [];
-  String(block || "").split("\n").forEach((line) => {
-    if (line.startsWith("event:")) {
-      event = line.slice("event:".length).trim();
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice("data:".length).trimStart());
-    }
-  });
-
-  if (dataLines.length === 0) {
-    return null;
-  }
-
-  let data;
-  try {
-    data = JSON.parse(dataLines.join("\n"));
-  } catch {
-    throw new Error("AI 回应格式不正确，请重试");
-  }
-  return { event, data };
-}
-
-async function consumeSse(response, handlers) {
-  if (!response.body) {
-    throw new Error("浏览器没有收到 AI 回应");
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-      if (buffer.length > MAX_SSE_BUFFER_CHARS) {
-        throw new Error("AI 回应过大，已停止接收");
-      }
-      buffer = buffer.replace(/\r\n/g, "\n");
-
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary !== -1) {
-        const packet = parseSseBlock(buffer.slice(0, boundary));
-        buffer = buffer.slice(boundary + 2);
-        if (packet) {
-          handlers[packet.event]?.(packet.data);
-        }
-        boundary = buffer.indexOf("\n\n");
-      }
-
-      if (done) {
-        break;
-      }
-    }
-
-    if (buffer.trim()) {
-      const packet = parseSseBlock(buffer);
-      if (packet) {
-        handlers[packet.event]?.(packet.data);
-      }
-    }
-  } catch (error) {
-    await reader.cancel(error).catch(() => {});
-    throw error;
-  } finally {
-    reader.releaseLock();
-  }
+// 限流响应带 retry-after 头：把秒数拼进提示，用户才知道要等多久。
+function readRetryAfterSeconds(response) {
+  const seconds = Number(response.headers?.get?.("retry-after"));
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
 }
 
 async function readErrorMessage(response) {
   const data = await response.json().catch(() => ({}));
-  return String(data.message || "AI 对话暂时不可用");
+  const message = String(data.message || "AI 对话暂时不可用");
+  const retryAfterSeconds = readRetryAfterSeconds(response);
+  return retryAfterSeconds ? `${message}（约 ${retryAfterSeconds} 秒后可再试）` : message;
 }
 
 function canReceiveFocus(element) {
@@ -349,11 +185,15 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   const stopButton = findRequired(root, "#mascotChatStop");
   const closeButton = findRequired(root, "#mascotChatClose");
   const newButton = findRequired(root, "#mascotChatNew");
+  const imageButton = findRequired(root, "#mascotChatImageButton");
+  const imageInput = findRequired(root, "#mascotChatImageInput");
+  const imagePreviews = findRequired(root, "#mascotChatImagePreviews");
   const shell = findRequired(root, ".shell");
   const windowRef = root.defaultView || globalThis;
   // 历史只存内存：对话框开关、切换角色都保留（含图片），
   // 刷新或关闭标签页即清空；不做跨会话持久化。
   const histories = new Map(Object.keys(PERSONAS).map((persona) => [persona, []]));
+  const pendingImages = new Map();
   let activePersona = "sulong";
   let isOpen = false;
   let isBusy = false;
@@ -383,18 +223,6 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     });
   }
 
-  function setChatPaginationBusy(section, busy) {
-    section?.querySelectorAll(".mascot-chat-page-button").forEach((button) => {
-      if (busy) {
-        button.dataset.chatPaginationDisabled = String(button.disabled);
-        button.disabled = true;
-      } else {
-        button.disabled = button.dataset.chatPaginationDisabled === "true";
-        delete button.dataset.chatPaginationDisabled;
-      }
-    });
-  }
-
   // 搜片结果已包含 detailUrl，应用层可直接导入播放源。
   function requestPlayback(entry, preserveHistory) {
     const detailUrl = String(entry?.detailUrl || "").trim();
@@ -408,8 +236,10 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     root.dispatchEvent(new CustomEvent("play:request", { detail: { detailUrl, title } }));
   }
 
-  async function loadChatSearchPage(message, currentSection, target) {
-    const keyword = String(message?.searchKeyword || "").trim();
+  // group 形如 { keyword, results, pagination }：一轮内每次 drama_search 各自
+  // 独立成组，翻页只替换本组，互不影响。
+  async function loadChatSearchPage(group, currentSection, target) {
+    const keyword = String(group?.keyword || "").trim();
     if (!keyword || !target?.url) {
       return;
     }
@@ -433,11 +263,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         throw new Error("这一页没有可用结果");
       }
 
-      message.results = items;
-      message.pagination = data.pagination || null;
-      nextSection = createHistoryResults(message);
+      group.results = items;
+      group.pagination = data.pagination || null;
+      nextSection = createHistoryResults(group);
       currentSection.replaceWith(nextSection);
-      setStatus(`已显示第 ${message.pagination?.currentPage || target.page} / ${message.pagination?.totalPages || target.page} 页`, "ok");
+      setStatus(`已显示第 ${group.pagination?.currentPage || target.page} / ${group.pagination?.totalPages || target.page} 页`, "ok");
       scrollToLatest(messagesElement, "auto");
     } catch (error) {
       if (pageController === controller && error.name !== "AbortError") {
@@ -456,11 +286,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     return nextSection;
   }
 
-  function createHistoryResults(message, preserveHistory) {
+  function createHistoryResults(group, preserveHistory) {
     let section = null;
     const onPage = async (target) => {
       preserveHistory?.();
-      const nextSection = await loadChatSearchPage(message, section, target);
+      const nextSection = await loadChatSearchPage(group, section, target);
       if (nextSection) {
         section = nextSection;
       }
@@ -468,19 +298,34 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     };
     section = createResultsElement(
       root,
-      message.results,
+      group.results,
       (entry) => requestPlayback(entry, preserveHistory),
-      message.pagination,
+      group.pagination,
       onPage,
     );
     return section;
   }
 
+  // 历史消息里的全部搜片分组，按到达顺序各渲染一个卡片区块。
+  function appendSearchGroups(item, message, preserveHistory) {
+    const sections = new Map();
+    (message.searches || []).forEach((group) => {
+      if (!Array.isArray(group?.results) || group.results.length === 0) {
+        return;
+      }
+      const section = createHistoryResults(group, preserveHistory);
+      sections.set(group, section);
+      item.append(section);
+    });
+    return sections;
+  }
+
   function updateComposerState() {
     const hasText = /\S/.test(input.value);
+    const hasImages = pendingImages.size > 0;
     const isPageBusy = Boolean(pageController);
     const composerDisabled = isBusy || isPageBusy;
-    const sendDisabled = composerDisabled || !hasText;
+    const sendDisabled = composerDisabled || (!hasText && !hasImages);
 
     if (sendButton.disabled !== sendDisabled) {
       sendButton.disabled = sendDisabled;
@@ -493,6 +338,9 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     }
     if (input.disabled !== composerDisabled) {
       input.disabled = composerDisabled;
+    }
+    if (imageButton.disabled !== composerDisabled) {
+      imageButton.disabled = composerDisabled;
     }
     if (newButton.disabled !== composerDisabled) {
       newButton.disabled = composerDisabled;
@@ -533,6 +381,158 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     resizeInputNow();
   }
 
+  // 预览条在模板里默认 hidden；有待发图片时才显示，清空后重新隐藏，
+  // 避免空容器撑出一段多余的间距。
+  function syncImagePreviewVisibility() {
+    imagePreviews.hidden = pendingImages.size === 0;
+  }
+
+  function clearPendingImages() {
+    pendingImages.clear();
+    imagePreviews.replaceChildren();
+    syncImagePreviewVisibility();
+  }
+
+  function removePendingImage(id) {
+    pendingImages.delete(id);
+    const preview = imagePreviews.querySelector(`[data-image-id="${id}"]`);
+    preview?.remove();
+    syncImagePreviewVisibility();
+    scheduleInputUi();
+  }
+
+  function addPendingImage(id, dataUrl) {
+    if (pendingImages.has(id)) {
+      return;
+    }
+    pendingImages.set(id, dataUrl);
+
+    const preview = root.createElement("div");
+    preview.className = "mascot-chat-image-preview";
+    preview.dataset.imageId = id;
+
+    const img = root.createElement("img");
+    img.src = dataUrl;
+    img.alt = "待发送的图片";
+
+    const removeBtn = root.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "mascot-chat-image-remove";
+    removeBtn.textContent = "×";
+    removeBtn.setAttribute("aria-label", "移除图片");
+    removeBtn.addEventListener("click", () => removePendingImage(id));
+
+    preview.append(img, removeBtn);
+    imagePreviews.append(preview);
+    syncImagePreviewVisibility();
+    scheduleInputUi();
+  }
+
+  async function handleImageSelect(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+
+    if (files.length === 0) {
+      return;
+    }
+
+    const remaining = MAX_USER_IMAGES - pendingImages.size;
+    if (remaining <= 0) {
+      setStatus(`最多同时上传 ${MAX_USER_IMAGES} 张图片`, "warn");
+      return;
+    }
+
+    const toProcess = files.slice(0, remaining);
+    for (const file of toProcess) {
+      try {
+        const result = await processImageFile(file, {
+          maxSizeBytes: MAX_IMAGE_SIZE_BYTES,
+          maxDataUrlChars: MAX_IMAGE_DATA_CHARS,
+        });
+        addPendingImage(result.id, result.dataUrl);
+      } catch (error) {
+        setStatus(error.message || "图片处理失败", "warn");
+      }
+    }
+
+    if (files.length > toProcess.length) {
+      setStatus(`最多同时上传 ${MAX_USER_IMAGES} 张，已忽略多余的`, "warn");
+    }
+  }
+
+  async function handleImagePaste(event) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const imageItems = items.filter((item) => item.type.startsWith("image/"));
+
+    if (imageItems.length === 0) {
+      return;
+    }
+
+    event.preventDefault();
+
+    const remaining = MAX_USER_IMAGES - pendingImages.size;
+    if (remaining <= 0) {
+      setStatus(`最多同时上传 ${MAX_USER_IMAGES} 张图片`, "warn");
+      return;
+    }
+
+    const toProcess = imageItems.slice(0, remaining);
+    for (const item of toProcess) {
+      const file = item.getAsFile();
+      if (!file) {
+        continue;
+      }
+      try {
+        const result = await processImageFile(file, {
+          maxSizeBytes: MAX_IMAGE_SIZE_BYTES,
+          maxDataUrlChars: MAX_IMAGE_DATA_CHARS,
+        });
+        addPendingImage(result.id, result.dataUrl);
+      } catch (error) {
+        setStatus(error.message || "图片处理失败", "warn");
+      }
+    }
+
+    if (imageItems.length > toProcess.length) {
+      setStatus(`最多同时上传 ${MAX_USER_IMAGES} 张，已忽略多余的`, "warn");
+    }
+  }
+
+  async function handleImageDrop(event) {
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer?.files || []).filter((file) =>
+      file.type.startsWith("image/"),
+    );
+
+    if (files.length === 0) {
+      return;
+    }
+
+    const remaining = MAX_USER_IMAGES - pendingImages.size;
+    if (remaining <= 0) {
+      setStatus(`最多同时上传 ${MAX_USER_IMAGES} 张图片`, "warn");
+      return;
+    }
+
+    const toProcess = files.slice(0, remaining);
+    for (const file of toProcess) {
+      try {
+        const result = await processImageFile(file, {
+          maxSizeBytes: MAX_IMAGE_SIZE_BYTES,
+          maxDataUrlChars: MAX_IMAGE_DATA_CHARS,
+        });
+        addPendingImage(result.id, result.dataUrl);
+      } catch (error) {
+        setStatus(error.message || "图片处理失败", "warn");
+      }
+    }
+
+    if (files.length > toProcess.length) {
+      setStatus(`最多同时上传 ${MAX_USER_IMAGES} 张，已忽略多余的`, "warn");
+    }
+  }
+
+
   function renderHistory() {
     const persona = PERSONAS[activePersona];
     const history = histories.get(activePersona) || [];
@@ -556,9 +556,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         if (message.role === "assistant") {
           renderMarkdownInto(rendered.bubble, message.content);
         }
-        if (Array.isArray(message.results) && message.results.length > 0) {
-          rendered.item.append(createHistoryResults(message));
-        }
+        appendSearchGroups(rendered.item, message);
         fragment.append(rendered.item);
       });
     }
@@ -664,23 +662,30 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     activePersona = "sulong";
     previousFocus = null;
     input.value = "";
+    clearPendingImages();
     resizeInput();
     setStatus("");
     renderHistory();
     updateComposerState();
   }
 
-  function appendUserMessage(content) {
-    const history = trimHistoryToBudget(histories.get(activePersona) || []);
-    history.push({ role: "user", content });
-    const limitedHistory = trimHistoryImages(history.slice(-MAX_MESSAGES));
+  function appendUserMessage(content, images = []) {
+    const history = histories.get(activePersona) || [];
+    const message = { role: "user", content };
+    if (images.length > 0) {
+      message.images = images;
+    }
+    history.push(message);
+    // 新消息必须参与预算计算：先 push 再裁剪，否则裁剪后的历史加上新消息
+    // 会超出服务端 MAX_TOTAL_CHARS，长对话里发一条长消息就被 400 拒绝。
+    const limitedHistory = trimHistoryImages(trimHistoryToBudget(history).slice(-MAX_MESSAGES));
     histories.set(activePersona, limitedHistory);
     pruneRenderedHistoryImages(limitedHistory);
 
     if (messagesElement.querySelector(".mascot-chat-welcome")) {
       messagesElement.replaceChildren();
     }
-    const rendered = createMessageElement(root, { role: "user", content });
+    const rendered = createMessageElement(root, message);
     rendered.item.querySelector(".mascot-chat-message-label").textContent = "你";
     messagesElement.append(rendered.item);
     scrollToLatest(messagesElement);
@@ -688,13 +693,18 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
 
   async function sendMessage() {
     const content = input.value.trim();
-    if (!content || isBusy) {
+    const images = Array.from(pendingImages.values());
+
+    if ((!content && images.length === 0) || isBusy) {
       return;
     }
 
     const requestPersona = activePersona;
-    appendUserMessage(content);
+    // 纯图消息内容用占位符，避免持久化空字符串被校验拒绝。
+    const messageContent = content || "[图片]";
+    appendUserMessage(messageContent, images);
     input.value = "";
+    clearPendingImages();
     resizeInput();
     isBusy = true;
     updateComposerState();
@@ -715,7 +725,33 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     let receivedDone = false;
     let streamError = null;
     let historyCommitted = false;
-    let resultsSection = null;
+
+    // 每个 delta 都全量重解析 Markdown 并重建 DOM，长回答会累积上百次；
+    // 按帧合并，一帧内多个增量只渲染一次。所有终态路径必须先 flush。
+    let bubbleRenderFrame = 0;
+    function flushBubbleRender() {
+      if (bubbleRenderFrame) {
+        windowRef.cancelAnimationFrame?.(bubbleRenderFrame);
+        bubbleRenderFrame = 0;
+      }
+      if (requestController !== controller) {
+        return;
+      }
+      renderMarkdownInto(rendered.bubble, assistantMessage.content);
+      scrollToLatest(messagesElement, "auto");
+    }
+    function scheduleBubbleRender() {
+      if (bubbleRenderFrame || !windowRef.requestAnimationFrame) {
+        if (!windowRef.requestAnimationFrame) {
+          flushBubbleRender();
+        }
+        return;
+      }
+      bubbleRenderFrame = windowRef.requestAnimationFrame(() => {
+        bubbleRenderFrame = 0;
+        flushBubbleRender();
+      });
+    }
 
     // 状态提示写在气泡里，首个正文增量到达前被替换；
     // 正文开始后再次出现的活动（如先写字再画图）也回到气泡内提示。
@@ -732,7 +768,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       return Boolean(
         assistantMessage.content.trim()
         || (assistantMessage.images && assistantMessage.images.length > 0)
-        || (assistantMessage.results && assistantMessage.results.length > 0),
+        || (assistantMessage.searches && assistantMessage.searches.length > 0),
       );
     }
 
@@ -740,9 +776,9 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       if (historyCommitted) {
         return;
       }
-      const history = trimHistoryToBudget(histories.get(requestPersona) || []);
+      const history = histories.get(requestPersona) || [];
       history.push(assistantMessage);
-      const limitedHistory = trimHistoryImages(history.slice(-MAX_MESSAGES));
+      const limitedHistory = trimHistoryImages(trimHistoryToBudget(history).slice(-MAX_MESSAGES));
       histories.set(requestPersona, limitedHistory);
       if (requestPersona === activePersona) {
         pruneRenderedHistoryImages(limitedHistory);
@@ -752,6 +788,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
 
     function keepPartialContent(noteClass, noteText) {
       commitAssistantMessage();
+      // 取消挂起的帧：否则它会在注记追加后重渲染，把注记抹掉。
+      if (bubbleRenderFrame) {
+        windowRef.cancelAnimationFrame?.(bubbleRenderFrame);
+        bubbleRenderFrame = 0;
+      }
       if (assistantMessage.content.trim()) {
         renderMarkdownInto(rendered.bubble, assistantMessage.content);
         const note = root.createElement("p");
@@ -770,6 +811,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           persona: requestPersona,
           // 图片和搜片卡片只用于当前页面展示，不能随下一轮请求重复上传。
           messages: normalizeHistory(histories.get(requestPersona)),
+          images,
         },
         signal: controller.signal,
         rawResponse: true,
@@ -791,8 +833,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           }
           assistantMessage.content = nextContent;
           commitAssistantMessage();
-          renderMarkdownInto(rendered.bubble, assistantMessage.content);
-          scrollToLatest(messagesElement, "auto");
+          scheduleBubbleRender();
         },
         activity(data) {
           if (requestController !== controller) {
@@ -851,19 +892,22 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           if (requestController !== controller || items.length === 0) {
             return;
           }
-          assistantMessage.searchKeyword = String(data?.keyword || "").trim();
-          assistantMessage.pagination = data?.pagination || null;
-          assistantMessage.results = [...(assistantMessage.results || []), ...items]
-            .filter((entry) => entry && typeof entry.title === "string" && entry.title.trim())
-            .slice(-MAX_HISTORY_RESULTS);
-          commitAssistantMessage();
-          const nextSection = createHistoryResults(assistantMessage, commitAssistantMessage);
-          if (resultsSection?.parentNode === rendered.item) {
-            resultsSection.replaceWith(nextSection);
-          } else {
-            rendered.item.append(nextSection);
+          // 每次 drama_search 独立成组：keyword/results/pagination 同源，
+          // 一轮内搜多个关键词时各组分别显示、分别翻页，互不覆盖。
+          const group = {
+            keyword: String(data?.keyword || "").trim(),
+            pagination: data?.pagination || null,
+            results: items
+              .filter((entry) => entry && typeof entry.title === "string" && entry.title.trim())
+              .slice(-MAX_HISTORY_RESULTS),
+          };
+          if (group.results.length === 0) {
+            return;
           }
-          resultsSection = nextSection;
+          assistantMessage.searches = [...(assistantMessage.searches || []), group]
+            .slice(-MAX_HISTORY_SEARCHES);
+          commitAssistantMessage();
+          rendered.item.append(createHistoryResults(group, commitAssistantMessage));
           scrollToLatest(messagesElement, "auto");
         },
         done() {
@@ -877,6 +921,8 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       if (requestController !== controller) {
         return;
       }
+      // 收尾前刷出最后一帧，否则末尾增量停留在未渲染状态。
+      flushBubbleRender();
       if (streamError) {
         throw streamError;
       }
@@ -910,6 +956,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         setStatus("这次没接上，可以再发一次", "warn");
       }
     } finally {
+      // 兜底取消挂起帧：错误分支直接写 textContent，残留的帧会把它覆盖掉。
+      if (bubbleRenderFrame) {
+        windowRef.cancelAnimationFrame?.(bubbleRenderFrame);
+        bubbleRenderFrame = 0;
+      }
       if (requestController === controller) {
         requestController = null;
         isBusy = false;
@@ -967,6 +1018,21 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
       event.preventDefault();
       void sendMessage();
     }
+  });
+  input.addEventListener("paste", (event) => {
+    void handleImagePaste(event);
+  });
+  dialog.addEventListener("dragover", (event) => {
+    event.preventDefault();
+  });
+  dialog.addEventListener("drop", (event) => {
+    void handleImageDrop(event);
+  });
+  imageButton.addEventListener("click", () => {
+    imageInput.click();
+  });
+  imageInput.addEventListener("change", (event) => {
+    void handleImageSelect(event);
   });
   stopButton.addEventListener("click", () => requestController?.abort());
   closeButton.addEventListener("click", close);

@@ -15,10 +15,13 @@ function parseAiTools(value) {
   if (value === undefined) {
     return [...SUPPORTED_AI_TOOLS];
   }
-  return String(value)
-    .split(",")
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
+  // 去重：重复项会让上游收到同名工具定义两次。
+  return [...new Set(
+    String(value)
+      .split(",")
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
+  )];
 }
 
 function parseAiReasoningEffort(value) {

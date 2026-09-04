@@ -199,6 +199,14 @@ test("AI_TOOLS 默认全部工具并拒绝未知名称", () => {
   const cleared = loadConfig({ PLAYER_TOKEN: "test-token", AI_TOOLS: "" });
   assert.deepEqual(cleared.aiTools, []);
   assert.doesNotThrow(() => assertConfig(cleared));
+
+  // 重复名称去重：否则会向上游下发重复的工具定义。
+  const duplicated = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    AI_TOOLS: "web_search, web_search ,drama_search,web_search",
+  });
+  assert.deepEqual(duplicated.aiTools, ["web_search", "drama_search"]);
+  assert.doesNotThrow(() => assertConfig(duplicated));
 });
 
 test("AI_REASONING_EFFORT 默认 xhigh 并校验官方枚举", () => {
