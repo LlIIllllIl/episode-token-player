@@ -111,11 +111,11 @@ test("对话输入只接受用户/助手文本，人格放进 instructions", () 
   });
 
   assert.match(sulong.instructions, /汪苏泷/);
-  assert.match(sulong.instructions, /你不是现实中的汪苏泷本人/);
-  assert.match(sulong.instructions, /停止玩梗/);
+  assert.match(sulong.instructions, /但你不是汪苏泷本人/);
+  assert.match(sulong.instructions, /对方认真求助时/);
   assert.match(pangbao.instructions, /林俊杰/);
-  assert.match(pangbao.instructions, /你不是现实中的林俊杰本人/);
-  assert.match(pangbao.instructions, /先理解对方的情绪/);
+  assert.match(pangbao.instructions, /但你不是林俊杰本人/);
+  assert.match(pangbao.instructions, /给建议用“三步法”/);
   assert.deepEqual(sulong.messages, [{ role: "user", content: "你好" }]);
   assert.throws(
     () => normalizeChatInput({ persona: "unknown", messages: [{ role: "user", content: "你好" }] }),
