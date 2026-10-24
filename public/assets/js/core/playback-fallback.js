@@ -1,4 +1,4 @@
-import { parseInternalVodDetailRoute } from "./catalog-url.js?v=relative-vod-detail-20260829";
+import { parseInternalVodDetailRoute } from "./catalog-url.js?v=vod-only-20261024";
 
 function normalizeTitle(value) {
   return String(value || "").trim().toLowerCase().replace(/\s+/g, "");

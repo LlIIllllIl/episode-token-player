@@ -608,14 +608,14 @@ function functionCallEvent(name = "drama_search", keyword = "繁花", callId = "
 function makeSearchResults(count = 2) {
   return Array.from({ length: count }, (_, index) => ({
     title: `剧${index + 1}`,
-    detailUrl: `https://tskscn.com/mobile/ob/${100 + index}.html`,
-    cover: `https://tskscn.com/cover/${index}.jpg`,
+    detailUrl: `/dytt/vod/${100 + index}.html`,
+    cover: `https://api.example/cover/${index}.jpg`,
     remark: "更新至12集",
     meta: "2024",
     actors: "演员甲 演员",
-    channelId: "tskscn",
-    channelName: "原片库",
-    sourceName: "原片库",
+    channelId: "dytt",
+    channelName: "电影天堂",
+    sourceName: "电影天堂",
     desc: "很长的剧情简介".repeat(20),
   }));
 }
@@ -646,7 +646,7 @@ test("drama_search 完整循环：本地执行后带结果二次请求上游", a
           currentPage: 1,
           totalPages: 3,
           previous: null,
-          next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
+          next: { page: 2, url: "/all/search?wd=%E7%B9%81%E8%8A%B1&page=2" },
         },
       };
     },
@@ -674,13 +674,13 @@ test("drama_search 完整循环：本地执行后带结果二次请求上游", a
     currentPage: 1,
     totalPages: 3,
     previous: null,
-    next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
+    next: { page: 2, url: "/all/search?wd=%E7%B9%81%E8%8A%B1&page=2" },
   });
   // 裁剪后字段：不含 desc，控制回传 token；演员和渠道信息透传给前端卡片展示。
   assert.deepEqual(Object.keys(events[1].items[0]).sort(), [
     "actors", "channelId", "channelName", "cover", "detailUrl", "meta", "remark", "sourceName", "title",
   ]);
-  assert.equal(events[1].items[0].channelName, "原片库");
+  assert.equal(events[1].items[0].channelName, "电影天堂");
 
   // 第二轮 input 末尾：function_call 回显 + function_call_output 成对出现。
   const tail = calls[1].input.slice(-2);

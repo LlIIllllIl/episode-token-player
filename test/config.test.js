@@ -1,109 +1,37 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const path = require("node:path");
 const test = require("node:test");
 const { assertConfig, loadConfig } = require("../src/server/config");
-const { createUpstreamProxyStore } = require("../src/server/services/upstream-proxy-store");
 
-test("开发环境默认使用上游直连", () => {
+test("基础配置默认使用直连上游", () => {
   const config = loadConfig({ PLAYER_TOKEN: "test-token" });
 
   assert.equal(config.nodeEnv, "development");
-  assert.equal(config.upstreamProxyMode, "direct");
-  assert.equal(config.upstreamProxyRequired, false);
-  assert.equal(config.upstreamProxy, "");
-  assert.match(config.vodUpstreamProxy, /127\.0\.0\.1:7891/);
-  assert.equal(config.upstreamWorkerPrewarmEnabled, true);
-  assert.equal(config.upstreamWorkerReadyTimeoutMs, 5000);
+  assert.equal(config.upstreamNodeInsecureTls, true);
+  assert.equal(config.upstreamRequestTimeoutMs, 25000);
   assert.equal(config.accessLogEnabled, true);
   assert.equal(config.accessLogDbEnabled, true);
-  assert.deepEqual(config.accessLogTrustedProxies, ["127.0.0.1", "::1"]);
 });
 
-test("生产环境默认使用五路上游代理", () => {
+test("生产环境保留裸直连采集配置", () => {
   const config = loadConfig({ NODE_ENV: "production", PLAYER_TOKEN: "test-token" });
 
-  assert.equal(config.upstreamProxyMode, "proxy");
-  assert.equal(config.upstreamProxyRequired, true);
-  assert.match(config.upstreamProxy, /127\.0\.0\.1:7891/);
-  assert.match(config.upstreamProxy, /127\.0\.0\.1:7895/);
-  assert.equal(config.mihomoSelectorCommand, path.join(config.rootDir, "scripts/run-mihomo-selector.sh"));
-  assert.equal(config.mihomoRefreshTimeoutMs, 10 * 60 * 1000);
-  assert.equal(config.upstreamProxyPolicyFailureLimit, 1);
-  assert.equal(config.upstreamCdnChallengeRetries, 2);
+  assert.equal(config.upstreamNodeInsecureTls, true);
+  assert.equal(config.upstreamRequestTimeoutMs, 25000);
   assert.equal(config.mysqlHost, "127.0.0.1");
   assert.equal(config.mysqlPort, 3306);
   assert.equal(config.mysqlDatabase, "episode_player");
 });
 
-test("UPSTREAM_PROXY_MODE 可以覆盖环境默认行为", () => {
-  const directConfig = loadConfig({
-    NODE_ENV: "production",
-    PLAYER_TOKEN: "test-token",
-    UPSTREAM_PROXY_MODE: "direct",
-    UPSTREAM_PROXY: "http://127.0.0.1:9999",
-  });
-  const proxyConfig = loadConfig({
-    NODE_ENV: "development",
-    PLAYER_TOKEN: "test-token",
-    UPSTREAM_PROXY_MODE: "proxy",
-    UPSTREAM_PROXY: "http://127.0.0.1:9999",
-  });
-
-  assert.equal(directConfig.upstreamProxyRequired, false);
-  assert.equal(directConfig.upstreamProxy, "");
-  assert.equal(directConfig.vodUpstreamProxy, "http://127.0.0.1:9999");
-  assert.equal(proxyConfig.upstreamProxyRequired, true);
-  assert.equal(proxyConfig.upstreamProxy, "http://127.0.0.1:9999");
-});
-
-test("worker 启动预建和 ready 超时支持环境变量覆盖", () => {
+test("上游直连超时支持环境变量覆盖", () => {
   const config = loadConfig({
     PLAYER_TOKEN: "test-token",
-    UPSTREAM_WORKER_PREWARM: "0",
-    UPSTREAM_WORKER_READY_TIMEOUT_MS: "2500",
+    UPSTREAM_REQUEST_TIMEOUT_MS: "2500",
   });
 
-  assert.equal(config.upstreamWorkerPrewarmEnabled, false);
-  assert.equal(config.upstreamWorkerReadyTimeoutMs, 2500);
+  assert.equal(config.upstreamRequestTimeoutMs, 2500);
   assert.doesNotThrow(() => assertConfig(config));
-  assert.throws(
-    () => assertConfig(loadConfig({
-      PLAYER_TOKEN: "test-token",
-      UPSTREAM_WORKER_READY_TIMEOUT_MS: "invalid",
-    })),
-    /UPSTREAM_WORKER_READY_TIMEOUT_MS/,
-  );
-});
-
-test("直连模式提供单一的直连上游通道", () => {
-  const store = createUpstreamProxyStore({
-    upstreamProxy: "",
-    upstreamProxyRegion: "",
-    upstreamProxyRequired: false,
-  });
-
-  assert.deepEqual(store.getProxies(), [{ proxy: "", name: "直连" }]);
-});
-
-test("非法代理模式在启动校验时失败", () => {
-  const config = loadConfig({
-    PLAYER_TOKEN: "test-token",
-    UPSTREAM_PROXY_MODE: "sometimes",
-  });
-
-  assert.throws(() => assertConfig(config), /仅支持 direct 或 proxy/);
-});
-
-test("可以显式关闭生产环境的自动节点重选", () => {
-  const config = loadConfig({
-    NODE_ENV: "production",
-    PLAYER_TOKEN: "test-token",
-    MIHOMO_SELECTOR_COMMAND: "",
-  });
-
-  assert.equal(config.mihomoSelectorCommand, "");
 });
 
 test("MySQL 连接配置支持环境变量并校验端口", () => {
@@ -243,19 +171,4 @@ test("AI_HEARTBEAT_MS 默认 15000，可为 0（关闭）且拒绝非法值", ()
 
   const notNumber = loadConfig({ PLAYER_TOKEN: "test-token", AI_HEARTBEAT_MS: "often" });
   assert.throws(() => assertConfig(notNumber), /AI_HEARTBEAT_MS/);
-});
-
-test("访问日志可信代理支持精确 IP 列表并拒绝非法值", () => {
-  const config = loadConfig({
-    PLAYER_TOKEN: "test-token",
-    ACCESS_LOG_TRUSTED_PROXIES: "127.0.0.1, ::1, 172.18.0.5",
-  });
-  const invalid = loadConfig({
-    PLAYER_TOKEN: "test-token",
-    ACCESS_LOG_TRUSTED_PROXIES: "172.18.0.0/16",
-  });
-
-  assert.deepEqual(config.accessLogTrustedProxies, ["127.0.0.1", "::1", "172.18.0.5"]);
-  assert.doesNotThrow(() => assertConfig(config));
-  assert.throws(() => assertConfig(invalid), /ACCESS_LOG_TRUSTED_PROXIES/);
 });

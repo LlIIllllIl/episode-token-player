@@ -12,10 +12,6 @@ const ITEM = {
   apiBaseUrl: "https://caiji.example/api.php/provide/vod/",
   enabled: true,
   priority: 10,
-  transportMode: "direct",
-  hedgeEnabled: false,
-  hedgeDelayMs: 300,
-  hedgeMaxProxies: 5,
   publicSearchEnabled: false,
   publicSearchOrigin: "",
 };
@@ -32,7 +28,7 @@ async function withServer(manager, callback) {
     announcementStore: {},
     chatUserMessageStore: {},
     aiChatService: null,
-    tskscnService: {},
+    catalogService: {},
     vodSourceManager: manager,
   });
   const server = http.createServer((req, res) => void handler(req, res));

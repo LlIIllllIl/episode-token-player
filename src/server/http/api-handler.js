@@ -128,8 +128,8 @@ async function handleChatRequest(req, res, { config, aiChatService, chatUserMess
   try {
     // 图片随历史每轮重传，请求体要容纳 MAX_INPUT_IMAGE_TOTAL_CHARS(6MB) 的
      // Base64 加上文本历史与 JSON 转义开销；超限由服务层给出具体的中文提示。
+    const clientIp = getClientIp(req);
     const input = await readJsonBody(req, { maxBytes: CHAT_REQUEST_MAX_BYTES });
-    const clientIp = getClientIp(req, config.accessLogTrustedProxies);
     controller = new AbortController();
     req.once("aborted", () => controller.abort());
     res.once("close", () => {
@@ -238,8 +238,9 @@ function createApiHandler({
   announcementStore,
   chatUserMessageStore,
   aiChatService,
-  tskscnService,
+  catalogService,
   vodSourceManager,
+  sourceQualityTracker,
 }) {
   const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
     ? Boolean(aiChatService.isConfigured())
@@ -262,6 +263,25 @@ function createApiHandler({
 
     if (!safeCompare(token, config.playerToken)) {
       sendJson(res, 401, { ok: false, message: "暗号错误, 拒绝接收！" });
+      return;
+    }
+
+    if (parsed.pathname === "/api/source-metrics") {
+      if (req.method !== "PUT") {
+        sendMethodNotAllowed(res, ["PUT"]);
+        return;
+      }
+      try {
+        const input = await readJsonBody(req);
+        const result = sourceQualityTracker
+          ? await sourceQualityTracker.record(input)
+          : { accepted: false, reason: "unavailable" };
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (error) {
+        sendJson(res, error.statusCode === 400 ? 400 : 503, {
+          ok: false, message: error.statusCode === 400 ? error.message : "片源反馈暂时不可用",
+        });
+      }
       return;
     }
 
@@ -436,7 +456,7 @@ function createApiHandler({
         return;
       }
 
-      tskscnService
+      catalogService
         .search(keyword, { page, pageUrl })
         .then((data) => {
           sendJson(res, 200, { ok: true, ...data });
@@ -448,7 +468,7 @@ function createApiHandler({
     }
 
     if (parsed.pathname === "/api/detail") {
-      tskscnService
+      catalogService
         .getDetail(String(parsed.searchParams.get("detailUrl") || ""))
         .then((data) => {
           sendJson(res, 200, { ok: true, ...data });
@@ -459,26 +479,12 @@ function createApiHandler({
       return;
     }
 
-    if (parsed.pathname === "/api/resolve") {
-      const playUrl = String(parsed.searchParams.get("playUrl") || "");
-
-      tskscnService
-        .resolveEpisode(playUrl)
-        .then((data) => {
-          sendJson(res, 200, { ok: true, ...data });
-        })
-        .catch((error) => {
-          sendJson(res, errorStatus(error, "解析本集失败"), { ok: false, message: error.message || "解析本集失败" });
-        });
-      return;
-    }
-
     if (parsed.pathname === "/api/import") {
       const detailUrl = String(parsed.searchParams.get("detailUrl") || "");
       const requestedSourceId = String(parsed.searchParams.get("sourceId") || "");
       const requestedDramaName = String(parsed.searchParams.get("dramaName") || "");
 
-      tskscnService
+      catalogService
         .importSource(detailUrl, requestedSourceId, requestedDramaName)
         .then((data) => {
           sendJson(res, 200, { ok: true, ...data });

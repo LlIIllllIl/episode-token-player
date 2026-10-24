@@ -1,3 +1,3 @@
-import { mountApp } from "./app.js?v=recent-resume-20260904";
+import { mountApp } from "./app.js?v=vod-only-20261024";
 
 mountApp();

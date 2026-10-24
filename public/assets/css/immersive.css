@@ -1007,3 +1007,329 @@ body.mascot-chat-open #ambientCanvas {
     background: var(--card-bg);
   }
 }
+
+/* 播放进度条样式 */
+.recent-progress {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.recent-progress-bar {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  background: var(--surface-element);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.recent-progress-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--wang-pink), var(--wang-pink-deep));
+  width: 100%;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+.recent-progress-text {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 断点续播提示 */
+.resume-prompt-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(41, 31, 41, 0.85);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  backdrop-filter: blur(4px);
+}
+
+.resume-prompt-overlay.is-visible {
+  opacity: 1;
+}
+
+.resume-prompt-dialog {
+  min-width: 320px;
+  max-width: 420px;
+  padding: 24px;
+  border: 2px solid var(--stage-ink);
+  background: var(--stage-paper);
+  box-shadow:
+    -6px 6px 0 var(--wang-pink),
+    6px -6px 0 var(--jj-purple),
+    0 20px 60px rgba(41, 31, 41, 0.5);
+  border-radius: 8px;
+  transform: scale(0.95);
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.resume-prompt-overlay.is-visible .resume-prompt-dialog {
+  transform: scale(1);
+}
+
+.resume-prompt-title {
+  margin: 0 0 12px;
+  color: var(--stage-ink);
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.resume-prompt-message {
+  margin: 0 0 24px;
+  color: var(--stage-ink);
+  font-size: 1rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.resume-prompt-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.resume-prompt-button {
+  min-width: 120px;
+  padding: 12px 24px;
+  border: 2px solid var(--stage-ink);
+  border-radius: 999px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.resume-prompt-button-primary {
+  color: #fff;
+  background: var(--wang-pink);
+  box-shadow: 3px 3px 0 var(--jj-purple-deep);
+}
+
+.resume-prompt-button-primary:hover {
+  background: var(--wang-pink-deep);
+  box-shadow: 4px 4px 0 var(--jj-purple-deep);
+  transform: translate(-1px, -1px);
+}
+
+.resume-prompt-button-primary:active {
+  box-shadow: 2px 2px 0 var(--jj-purple-deep);
+  transform: translate(1px, 1px);
+}
+
+.resume-prompt-button-secondary {
+  color: var(--jj-purple-deep);
+  background: transparent;
+  box-shadow: none;
+}
+
+.resume-prompt-button-secondary:hover {
+  color: #fff;
+  background: var(--jj-purple);
+  box-shadow: 3px 3px 0 var(--wang-pink);
+  transform: translate(-1px, -1px);
+}
+
+.resume-prompt-button-secondary:active {
+  box-shadow: 1px 1px 0 var(--wang-pink);
+  transform: translate(1px, 1px);
+}
+
+@media (max-width: 480px) {
+  .resume-prompt-dialog {
+    min-width: 280px;
+    max-width: calc(100vw - 32px);
+    padding: 20px;
+  }
+
+  .resume-prompt-title {
+    font-size: 1.3rem;
+  }
+
+  .resume-prompt-message {
+    font-size: 0.95rem;
+  }
+
+  .resume-prompt-actions {
+    flex-direction: column;
+  }
+
+  .resume-prompt-button {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* ============================================
+   自动播放倒计时
+   ============================================ */
+
+.autoplay-countdown {
+  position: fixed;
+  bottom: 100px;
+  right: 40px;
+  z-index: 1000;
+  opacity: 0;
+  transform: translateY(20px) scale(0.9);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.autoplay-countdown.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.autoplay-countdown.is-cancelling {
+  opacity: 0;
+  transform: translateY(20px) scale(0.9);
+}
+
+.autoplay-countdown-content {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: rgba(10, 10, 15, 0.95);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 79, 154, 0.3);
+  border-radius: 16px;
+  padding: 20px 24px;
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 79, 154, 0.1) inset,
+    0 0 24px rgba(255, 79, 154, 0.15);
+  min-width: 320px;
+}
+
+.autoplay-countdown-ring {
+  position: relative;
+  flex-shrink: 0;
+  width: 60px;
+  height: 60px;
+}
+
+.autoplay-countdown-ring svg {
+  transform: rotate(-90deg);
+  width: 100%;
+  height: 100%;
+}
+
+.autoplay-countdown-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 3;
+}
+
+.autoplay-countdown-ring-progress {
+  fill: none;
+  stroke: var(--wang-pink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.1s linear;
+}
+
+.autoplay-countdown-number {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--wang-pink);
+  text-shadow: 0 0 8px rgba(255, 79, 154, 0.5);
+}
+
+.autoplay-countdown-message {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+
+.autoplay-countdown-message p {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+  color: #ffffff;
+  line-height: 1.4;
+}
+
+.autoplay-countdown-cancel {
+  align-self: flex-start;
+  padding: 6px 16px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.autoplay-countdown-cancel:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+  transform: translateY(-1px);
+}
+
+.autoplay-countdown-cancel:active {
+  transform: translateY(0);
+}
+
+/* 移动端适配 */
+@media (max-width: 640px) {
+  .autoplay-countdown {
+    bottom: 80px;
+    right: 20px;
+    left: 20px;
+  }
+
+  .autoplay-countdown-content {
+    min-width: 0;
+    padding: 16px 20px;
+    gap: 16px;
+  }
+
+  .autoplay-countdown-ring {
+    width: 50px;
+    height: 50px;
+  }
+
+  .autoplay-countdown-number {
+    font-size: 1.25rem;
+  }
+
+  .autoplay-countdown-message p {
+    font-size: 0.9rem;
+  }
+
+  .autoplay-countdown-cancel {
+    padding: 5px 14px;
+    font-size: 0.8125rem;
+  }
+}
+
+/* 减少动画 */
+@media (prefers-reduced-motion: reduce) {
+  .autoplay-countdown,
+  .autoplay-countdown-cancel {
+    transition: none;
+  }
+
+  .autoplay-countdown-ring-progress {
+    transition: none;
+  }
+}

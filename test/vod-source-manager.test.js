@@ -7,14 +7,7 @@ const {
   createVodSourceManager,
 } = require("../src/server/services/vod-source-manager");
 
-const CONFIG = {
-  searchOrigin: "https://catalog.example",
-  upstreamProxy: "http://127.0.0.1:7891,http://127.0.0.1:7892",
-  upstreamHedgeDelayMs: 300,
-  upstreamHedgeMaxProxies: 5,
-  mihomoSelectorCommand: "/scripts/select.sh",
-  mihomoRefreshCommand: "/scripts/refresh.sh",
-};
+const CONFIG = {};
 
 function source(sourceId, overrides = {}) {
   return {
@@ -23,10 +16,6 @@ function source(sourceId, overrides = {}) {
     apiBaseUrl: `https://${sourceId}.example/api.php/provide/vod/`,
     enabled: true,
     priority: 100,
-    transportMode: "direct",
-    hedgeEnabled: false,
-    hedgeDelayMs: 300,
-    hedgeMaxProxies: 5,
     publicSearchEnabled: false,
     publicSearchOrigin: "",
     ...overrides,
@@ -57,46 +46,16 @@ function createMemoryStore(initialItems) {
   };
 }
 
-test("VOD 来源请求配置会严格隔离直连、单出口代理和竞速代理", () => {
+test("VOD 来源请求配置只保留来源上游地址", () => {
   const direct = createSourceFetcherConfig(CONFIG, source("direct"));
-  const singleProxy = createSourceFetcherConfig(CONFIG, source("single", {
-    transportMode: "proxy",
-    hedgeEnabled: false,
-  }));
-  const hedgeProxy = createSourceFetcherConfig(CONFIG, source("hedge", {
-    transportMode: "proxy",
-    hedgeEnabled: true,
-    hedgeDelayMs: 180,
-    hedgeMaxProxies: 2,
-  }));
-
-  assert.equal(direct.upstreamProxyRequired, false);
-  assert.equal(direct.upstreamProxy, "");
-  assert.equal(direct.mihomoSelectorCommand, "");
-  assert.equal(singleProxy.upstreamProxyRequired, true);
-  assert.equal(singleProxy.upstreamHedgeMaxProxies, 1);
-  assert.equal(hedgeProxy.upstreamHedgeDelayMs, 180);
-  assert.equal(hedgeProxy.upstreamHedgeMaxProxies, 2);
-
-  const sourceProxyWhileOriginalIsDirect = createSourceFetcherConfig({
-    ...CONFIG,
-    upstreamProxy: "",
-    vodUpstreamProxy: "http://127.0.0.1:7999",
-  }, source("isolated", { transportMode: "proxy" }));
-  assert.equal(sourceProxyWhileOriginalIsDirect.upstreamProxy, "http://127.0.0.1:7999");
+  assert.equal(direct.upstreamOrigin, "https://direct.example");
+  assert.equal("upstreamProxy" in direct, false);
 });
 
-test("动态 VOD 请求直接命中 API 且不改变兜底服务", async () => {
+test("动态 VOD 空结果只返回采集接口内容", async () => {
   const vodRequests = [];
-  const fallbackCalls = [];
   const manager = createVodSourceManager({
     store: createMemoryStore([source("api")]),
-    fallbackService: {
-      async search(keyword) {
-        fallbackCalls.push(keyword);
-        return { results: [{ title: "原站" }] };
-      },
-    },
     config: CONFIG,
     createFetcher() {
       return {
@@ -110,10 +69,9 @@ test("动态 VOD 请求直接命中 API 且不改变兜底服务", async () => {
     createService(options) {
       return {
         ownsDetailUrl: () => false,
-        ownsPlayUrl: () => false,
         ownsSearchPageUrl: () => false,
         async search() {
-          await options.fetchText("https://api.example/vod", { referer: "https://api.example/" });
+          await options.fetchText("https://api.example/vod");
           return { results: [] };
         },
       };
@@ -121,44 +79,11 @@ test("动态 VOD 请求直接命中 API 且不改变兜底服务", async () => {
   });
 
   await manager.initialize();
-  assert.equal((await manager.search("测试")).results[0].title, "原站");
+  assert.deepEqual((await manager.search("测试")).results, []);
   assert.deepEqual(vodRequests, [[
     "https://api.example/vod",
-    { referer: "https://api.example/" },
+    undefined,
   ]]);
-  assert.deepEqual(fallbackCalls, ["测试"]);
-  await manager.close();
-});
-
-test("启动时只为启用的动态渠道预建上游 worker", async () => {
-  const initialized = [];
-  const manager = createVodSourceManager({
-    store: createMemoryStore([
-      source("enabled", { enabled: true }),
-      source("disabled", { enabled: false }),
-    ]),
-    fallbackService: { async search() { return { results: [] }; } },
-    config: CONFIG,
-    createFetcher(fetcherConfig) {
-      const sourceId = new URL(fetcherConfig.searchOrigin).hostname.split(".")[0];
-      return {
-        async initialize() {
-          initialized.push(sourceId);
-        },
-        close() {},
-      };
-    },
-    createService() {
-      return {
-        ownsDetailUrl: () => false,
-        ownsPlayUrl: () => false,
-        ownsSearchPageUrl: () => false,
-      };
-    },
-  });
-
-  await manager.initialize();
-  assert.deepEqual(initialized, ["enabled"]);
   await manager.close();
 });
 
@@ -169,24 +94,16 @@ test("VOD 注册表聚合所有启用渠道，禁用后跳过并保留来源标�
     source("empty", { priority: 10 }),
     source("hit", { priority: 20 }),
   ]);
-  const fallbackService = {
-    async search(keyword) {
-      calls.push(["fallback", keyword]);
-      return { results: [{ title: "原站" }] };
-    },
-  };
   const manager = createVodSourceManager({
     store,
-    fallbackService,
     config: CONFIG,
     createFetcher(fetcherConfig) {
-      const id = new URL(fetcherConfig.searchOrigin).hostname.split(".")[0];
+      const id = new URL(fetcherConfig.upstreamOrigin).hostname.split(".")[0];
       return { fetchText() {}, close() { closed.push(id); } };
     },
     createService(options) {
       return {
         ownsDetailUrl: () => false,
-        ownsPlayUrl: () => false,
         ownsSearchPageUrl: () => false,
         async search(keyword) {
           calls.push([options.providerId, keyword]);
@@ -208,15 +125,14 @@ test("VOD 注册表聚合所有启用渠道，禁用后跳过并保留来源标�
   assert.deepEqual(aggregated.results.map((item) => [item.title, item.channelId, item.channelName]), [
     ["空渠道也有结果", "empty", "EMPTY"],
     ["命中", "hit", "HIT"],
-    ["原站", "tskscn", "原片库"],
   ]);
-  assert.deepEqual(calls, [["empty", "繁花"], ["hit", "繁花"], ["fallback", "繁花"]]);
+  assert.deepEqual(calls, [["empty", "繁花"], ["hit", "繁花"]]);
 
   await manager.upsertSource(source("hit", { priority: 20, enabled: false }));
   calls.length = 0;
   const afterDisable = await manager.search("繁花");
-  assert.deepEqual(afterDisable.results.map((item) => item.channelId), ["empty", "tskscn"]);
-  assert.deepEqual(calls, [["empty", "繁花"], ["fallback", "繁花"]]);
+  assert.deepEqual(afterDisable.results.map((item) => item.channelId), ["empty"]);
+  assert.deepEqual(calls, [["empty", "繁花"]]);
   assert.ok(closed.includes("empty"));
   assert.ok(closed.includes("hit"));
   await manager.close();
@@ -230,15 +146,6 @@ test("聚合搜索隔离单渠道失败并生成统一分页链接", async () =>
       source("broken", { priority: 10 }),
       source("healthy", { priority: 20 }),
     ]),
-    fallbackService: {
-      async search(keyword, options) {
-        calls.push(["fallback", keyword, options.page, options.pageUrl]);
-        return {
-          results: [{ title: "原站结果", detailUrl: "https://tskscn.com/mobile/ob/1.html" }],
-          pagination: { currentPage: 2, totalPages: 4 },
-        };
-      },
-    },
     config: CONFIG,
     logger: { warn(message) { warnings.push(message); } },
     createFetcher() {
@@ -247,7 +154,6 @@ test("聚合搜索隔离单渠道失败并生成统一分页链接", async () =>
     createService(options) {
       return {
         ownsDetailUrl: () => false,
-        ownsPlayUrl: () => false,
         ownsSearchPageUrl: () => false,
         async search(keyword, searchOptions) {
           calls.push([options.providerId, keyword, searchOptions.page, searchOptions.pageUrl]);
@@ -269,38 +175,25 @@ test("聚合搜索隔离单渠道失败并生成统一分页链接", async () =>
     pageUrl: "/all/search?wd=%E7%B9%81%E8%8A%B1&page=2",
   });
 
-  assert.deepEqual(result.results.map((item) => item.title), ["动态结果", "原站结果"]);
+  assert.deepEqual(result.results.map((item) => item.title), ["动态结果"]);
   assert.equal(result.results[0].channelName, "HEALTHY");
-  assert.equal(result.results[1].channelName, "原片库");
   assert.equal(result.pagination.currentPage, 2);
-  assert.equal(result.pagination.totalPages, 4);
+  assert.equal(result.pagination.totalPages, 3);
   assert.equal(result.pagination.next.url, "/all/search?wd=%E7%B9%81%E8%8A%B1&page=3");
   assert.deepEqual(calls, [
     ["broken", "繁花", 2, ""],
     ["healthy", "繁花", 2, ""],
-    ["fallback", "繁花", 2, ""],
   ]);
   assert.match(warnings[0], /BROKEN.*接口超时/);
   await manager.close();
 });
 
-test("同剧名聚合各渠道且原片库在组内最后，原片库独有剧名随后追加", async () => {
+test("同剧名按渠道名称稳定排序", async () => {
   const manager = createVodSourceManager({
     store: createMemoryStore([
       source("channel-b", { name: "B 渠道", priority: 10 }),
       source("channel-a", { name: "A 渠道", priority: 20 }),
     ]),
-    fallbackService: {
-      async search() {
-        return {
-          results: [
-            { title: "剧A", detailUrl: "https://tskscn.com/mobile/ob/1.html" },
-            { title: "剧B", detailUrl: "https://tskscn.com/mobile/ob/2.html" },
-            { title: "剧C", detailUrl: "https://tskscn.com/mobile/ob/3.html" },
-          ],
-        };
-      },
-    },
     config: CONFIG,
     createFetcher() {
       return { fetchText() {}, close() {} };
@@ -308,7 +201,6 @@ test("同剧名聚合各渠道且原片库在组内最后，原片库独有剧�
     createService(options) {
       return {
         ownsDetailUrl: () => false,
-        ownsPlayUrl: () => false,
         ownsSearchPageUrl: () => false,
         async search() {
           return {
@@ -328,9 +220,6 @@ test("同剧名聚合各渠道且原片库在组内最后，原片库独有剧�
   assert.deepEqual(result.results.map((item) => [item.title, item.channelName]), [
     ["剧B", "A 渠道"],
     ["剧B", "B 渠道"],
-    ["剧B", "原片库"],
-    ["剧A", "原片库"],
-    ["剧C", "原片库"],
   ]);
   await manager.close();
 });
@@ -341,7 +230,6 @@ test("VOD 注册表切换配置时会等待旧快照中的请求完成再关闭�
   const store = createMemoryStore([source("slow")]);
   const manager = createVodSourceManager({
     store,
-    fallbackService: { async search() { return { results: [] }; } },
     config: CONFIG,
     createFetcher() {
       const revision = closed.length;
@@ -350,7 +238,6 @@ test("VOD 注册表切换配置时会等待旧快照中的请求完成再关闭�
     createService() {
       return {
         ownsDetailUrl: () => false,
-        ownsPlayUrl: () => false,
         ownsSearchPageUrl: () => false,
         search() {
           return new Promise((resolve) => {

@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 
-test("片源管理抽屉提供动态 CRUD 与来源级请求策略控件", async () => {
+test("片源管理抽屉提供动态 CRUD 与直连片源控件", async () => {
   const { createSearchTemplate, createVodSourceDrawerTemplate } = await import(
     "../public/assets/js/templates/search-template.js"
   );
@@ -20,15 +20,12 @@ test("片源管理抽屉提供动态 CRUD 与来源级请求策略控件", async
   assert.match(searchTemplate, /aria-controls="vodSourceDrawer"/);
   assert.match(drawerTemplate, /id="vodSourceDrawerPanel"/);
   assert.match(drawerTemplate, /role="dialog"/);
-  assert.match(drawerTemplate, /name="transportMode"[^>]+value="direct"/);
-  assert.match(drawerTemplate, /name="transportMode"[^>]+value="proxy"/);
-  assert.match(drawerTemplate, /id="vodSourceHedgeEnabled"/);
+  assert.doesNotMatch(drawerTemplate, /transportMode|vodSourceHedge|vodSourceProxy/);
   assert.match(drawerTemplate, /id="vodSourcePublicSearchEnabled"/);
   assert.match(featureSource, /apiRequest\("\/api\/vod-sources"/);
   assert.match(featureSource, /method: "DELETE"/);
   assert.doesNotMatch(featureSource, /\.innerHTML\s*=/);
   assert.match(styleSource, /\.vod-source-drawer-panel[\s\S]*width: min\(100%, 620px\)/);
-  assert.match(styleSource, /\.vod-source-segmented input:checked \+ span/);
 });
 
 test("片源列表只在管理抽屉打开后加载", async () => {

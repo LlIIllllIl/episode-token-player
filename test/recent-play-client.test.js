@@ -7,7 +7,7 @@ const test = require("node:test");
 
 const ITEM = {
   id: "a".repeat(64),
-  detailUrl: "https://tskscn.com/mobile/ob/101.html",
+  detailUrl: "/dytt/vod/101.html",
   dramaName: "繁花",
   sourceId: "1",
   episodeIndex: 2,
@@ -21,14 +21,14 @@ test("前端最近播放会过滤坏数据、去重并把最新项置顶", async
   const second = {
     ...ITEM,
     id: "b".repeat(64),
-    detailUrl: "https://tskscn.com/mobile/ob/102.html",
+    detailUrl: "/dytt/vod/102.html",
     dramaName: "漫长的季节",
     updatedAt: ITEM.updatedAt + 1,
   };
   const sameDramaFromNewUrl = {
     ...ITEM,
     id: "c".repeat(64),
-    detailUrl: "https://tskscn.com/mobile/ob/103.html",
+    detailUrl: "/dytt/vod/103.html",
     updatedAt: ITEM.updatedAt + 2,
   };
 

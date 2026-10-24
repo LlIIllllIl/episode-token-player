@@ -8,6 +8,8 @@ export const STORAGE_KEYS = {
   currentEpisode: "episode-player-current-episode-v2",
   playlist: "episode-player-current-playlist-v2",
   sourceDetail: "episode-player-source-detail-v2",
+  volume: "episode-player-volume",
+  muted: "episode-player-muted",
 };
 
 export const PAGE_COPY = {

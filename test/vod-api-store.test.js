@@ -14,10 +14,6 @@ const SOURCE = {
   apiBaseUrl: "https://caiji.example/api.php/provide/vod/",
   enabled: true,
   priority: 10,
-  transportMode: "direct",
-  hedgeEnabled: false,
-  hedgeDelayMs: 300,
-  hedgeMaxProxies: 5,
   publicSearchEnabled: true,
   publicSearchOrigin: "https://public.example",
 };
@@ -82,19 +78,15 @@ function createFakePool({ seedInserted = true, rows = [], deleteCount = 1 } = {}
   };
 }
 
-test("VOD 片源配置会校验并规范化来源级请求策略", () => {
+test("VOD 片源配置会校验并规范化直连来源", () => {
   const item = normalizeVodApiSource({
     ...SOURCE,
     sourceId: "  Dytt_2  ",
-    transportMode: "proxy",
-    hedgeEnabled: true,
-    hedgeMaxProxies: 3,
   });
 
   assert.equal(item.sourceId, "dytt_2");
   assert.equal(item.apiBaseUrl, SOURCE.apiBaseUrl);
-  assert.equal(item.transportMode, "proxy");
-  assert.equal(item.hedgeMaxProxies, 3);
+  assert.equal("transportMode" in item, false);
   assert.throws(() => normalizeVodApiSource({ ...SOURCE, sourceId: "2bad" }), /来源 ID/);
   assert.throws(() => normalizeVodApiSource({ ...SOURCE, apiBaseUrl: "file:///tmp/a" }), /地址不正确/);
   assert.throws(
@@ -128,7 +120,6 @@ test("VOD 片源仓库支持列表、更新和删除", async () => {
     rows: [{
       ...SOURCE,
       enabled: 1,
-      hedgeEnabled: 0,
       publicSearchEnabled: 1,
       createdAt: NOW,
       updatedAt: NOW,
@@ -142,7 +133,7 @@ test("VOD 片源仓库支持列表、更新和删除", async () => {
 
   assert.equal(listed[0].name, SOURCE.name);
   assert.equal(listed[0].enabled, true);
-  assert.equal(listed[0].hedgeEnabled, false);
+  assert.equal("transportMode" in listed[0], false);
   assert.equal(saved.updatedAt, NOW);
   assert.equal(removed, true);
   assert.ok(fake.calls.some((call) => /ON DUPLICATE KEY UPDATE/.test(call.sql || "")));

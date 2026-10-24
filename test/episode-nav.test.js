@@ -63,8 +63,9 @@ test("连播只在自然播完时推进，且不与换源兜底叠加", async ()
   // 最后一集停下提示，不循环。
   assert.match(source, /nextIndex >= state\.episodes\.length/);
 
-  // 直接跳下一集，不再有倒计时覆盖层。playEpisode 的第二参为 true 表示自动起播。
-  assert.match(source, /void playEpisode\(nextIndex, true\)/);
+  // 新倒计时完成后自动起播，但不能再弹出下一集的旧进度确认。
+  assert.match(source, /void playEpisode\(nextIndex, true, \{ resume: false \}\)/);
+  assert.match(source, /playbackSession !== session \|\| session\.serial !== state\.resolveSerial/);
 
   // 播放失败不由连播接管：handlePlaybackError 负责换源兜底，叠加自动跳集会
   // 掩盖真实故障，整源挂掉时还会连环跳过所有选集。
@@ -73,7 +74,7 @@ test("连播只在自然播完时推进，且不与换源兜底叠加", async ()
   assert.doesNotMatch(endedHandler, /findDyttCloudFallback|handlePlaybackError/);
 });
 
-test("倒计时覆盖层已彻底移除，不留死引用", async () => {
+test("新倒计时不重新引入已删除的旧模块与样式", async () => {
   const app = await fs.readFile(path.join(CLIENT, "app.js"), "utf8");
   const view = await fs.readFile(path.join(CLIENT, "views/player-view.js"), "utf8");
   const styles = await fs.readFile(path.join(__dirname, "../public/assets/css/player.css"), "utf8");

@@ -11,6 +11,7 @@ import {
   createManagedMediaSourceSeekRecovery,
   forceReloadMediaSource,
 } from "./hls-seek-recovery.js?v=safari-mms-seek-callback-20260831";
+import { restoreMuted, restoreVolume, saveMuted, saveVolume } from "./storage.js?v=vod-only-20261024";
 
 const HLS_MIME_TYPE = "application/x-mpegurl";
 const VIDEO_MIME_TYPES = Object.freeze({
@@ -198,6 +199,15 @@ function mountPlayer(player) {
         bufferingEnabled: controller.hlsInstance?.bufferingEnabled,
       };
     },
+    onStartLoad(instance) {
+      instance?.startLoad?.();
+    },
+    onReload() {
+      forceReloadMediaSource(player, controller);
+    },
+    onError(error) {
+      reportError(error);
+    },
     restartLoad({ time, session }) {
       if (session !== controller.session || !controller.hlsInstance) {
         return false;
@@ -362,6 +372,15 @@ function mountPlayer(player) {
     }
   };
 
+  const savedVolume = restoreVolume();
+  if (savedVolume !== null) player.volume = savedVolume;
+  player.muted = restoreMuted();
+  const handleVolumeChange = (event) => {
+    const detail = event.detail;
+    saveVolume(Number(detail?.volume ?? player.volume));
+    saveMuted(Boolean(detail?.muted ?? player.muted));
+  };
+  player.addEventListener("volume-change", handleVolumeChange);
   player.addEventListener("media-seek-request", handleSeekStart, { capture: true });
   player.addEventListener("media-live-edge-request", handleSeekStart, { capture: true });
   player.addEventListener("provider-change", handleProviderChange);
@@ -382,6 +401,7 @@ function mountPlayer(player) {
     controller.seekMediaCleanup = null;
     controller.seekMedia = null;
     controller.monitor.dispose();
+    player.removeEventListener("volume-change", handleVolumeChange);
     player.removeEventListener("media-seek-request", handleSeekStart, { capture: true });
     player.removeEventListener("media-live-edge-request", handleSeekStart, { capture: true });
     player.removeEventListener("provider-change", handleProviderChange);
@@ -400,24 +420,27 @@ function mountPlayer(player) {
   return controller;
 }
 
-function scheduleAutoplay(player, controller, session) {
+function schedulePlaybackReady(player, controller, session, { autoplay, startTime, onReady }) {
   controller.autoplayCleanup?.();
-
-  const play = () => {
-    if (controller.session !== session || player.dataset.playbackUrl !== session.url) {
-      return;
+  const ready = () => {
+    if (controller.session !== session || player.dataset.playbackUrl !== session.url) return;
+    const media = player.provider?.video || player;
+    const duration = Number(media.duration);
+    if (Number.isFinite(startTime) && startTime > 0 && Number.isFinite(duration) && duration > 0) {
+      player.currentTime = Math.min(startTime, Math.max(0, duration - 1));
     }
-
-    player.play().catch(() => {
-      // 浏览器可能阻止自动播放，用户点击播放器后仍可继续。
-    });
+    onReady?.();
+    if (autoplay) {
+      player.play().catch(() => {
+        // 浏览器可能阻止自动播放，用户点击播放器后仍可继续。
+      });
+    }
   };
-
-  player.addEventListener("can-play", play, { once: true });
-  controller.autoplayCleanup = () => player.removeEventListener("can-play", play);
+  player.addEventListener("can-play", ready, { once: true });
+  controller.autoplayCleanup = () => player.removeEventListener("can-play", ready);
 }
 
-export function setUnifiedMediaSource(player, url, { autoplay = false, onError } = {}) {
+export function setUnifiedMediaSource(player, url, { autoplay = false, startTime = 0, onReady, onError } = {}) {
   const controller = mountPlayer(player);
   if (!controller) {
     return;
@@ -454,9 +477,7 @@ export function setUnifiedMediaSource(player, url, { autoplay = false, onError }
   player.autoPlay = Boolean(autoplay);
   player.autoplay = Boolean(autoplay);
 
-  if (autoplay) {
-    scheduleAutoplay(player, controller, session);
-  }
+  schedulePlaybackReady(player, controller, session, { autoplay, startTime, onReady });
 
   player.src = source;
   rebindProviderInstance(player, controller);

@@ -8,35 +8,25 @@ function compareSources(left, right) {
 }
 
 function createSourceFetcherConfig(config, source) {
-  const useProxy = source.transportMode === "proxy";
-  const hedgeEnabled = useProxy && source.hedgeEnabled;
-
   return {
     ...config,
-    searchOrigin: new URL(source.apiBaseUrl).origin,
-    upstreamProxyMode: useProxy ? "proxy" : "direct",
-    upstreamProxy: useProxy ? (config.vodUpstreamProxy || config.upstreamProxy) : "",
-    upstreamProxyRequired: useProxy,
-    upstreamHedgeDelayMs: hedgeEnabled ? source.hedgeDelayMs : 0,
-    upstreamAffinityHedgeDelayMs: hedgeEnabled ? source.hedgeDelayMs : 0,
-    upstreamHedgeMaxProxies: hedgeEnabled ? source.hedgeMaxProxies : 1,
-    mihomoSelectorCommand: useProxy
-      ? (config.vodMihomoSelectorCommand ?? config.mihomoSelectorCommand)
-      : "",
-    mihomoRefreshCommand: useProxy ? config.mihomoRefreshCommand : "",
+    upstreamOrigin: new URL(source.apiBaseUrl).origin,
   };
 }
 
 const AGGREGATE_SEARCH_PATH = "/all/search";
-const FALLBACK_SOURCE = Object.freeze({
-  channelId: "tskscn",
-  channelName: "原片库",
-});
+
+function validationError(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
 
 function isAggregateSearchPageUrl(rawUrl) {
   try {
-    return new URL(String(rawUrl || ""), "http://aggregate.invalid").pathname
-      === AGGREGATE_SEARCH_PATH;
+    const route = String(rawUrl || "").trim();
+    if (!route.startsWith("/") || route.startsWith("//")) return false;
+    const url = new URL(route, "http://aggregate.invalid");
+    return url.origin === "http://aggregate.invalid"
+      && !url.hash && url.pathname === AGGREGATE_SEARCH_PATH;
   } catch {
     return false;
   }
@@ -96,12 +86,6 @@ function mergeSearchResults(resultGroups) {
     .sort((left, right) => {
       if (left.titleRank !== right.titleRank) {
         return left.titleRank - right.titleRank;
-      }
-
-      const leftFallback = left.result.channelId === FALLBACK_SOURCE.channelId ? 1 : 0;
-      const rightFallback = right.result.channelId === FALLBACK_SOURCE.channelId ? 1 : 0;
-      if (leftFallback !== rightFallback) {
-        return leftFallback - rightFallback;
       }
 
       const channelOrder = String(left.result.channelName || "").localeCompare(
@@ -165,7 +149,6 @@ function buildAggregatePagination(keyword, requestedPage, paginations) {
 
 function createVodSourceManager({
   store,
-  fallbackService,
   config,
   createFetcher = createUpstreamFetcher,
   createService = createVodApiService,
@@ -173,9 +156,6 @@ function createVodSourceManager({
 }) {
   if (!store) {
     throw new Error("VOD source manager requires a store");
-  }
-  if (!fallbackService) {
-    throw new Error("VOD source manager requires a fallback service");
   }
 
   let currentSnapshot = { runtimes: Object.freeze([]), readers: 0, retired: false };
@@ -190,17 +170,13 @@ function createVodSourceManager({
         providerId: source.sourceId,
         providerName: source.name,
         apiBaseUrl: source.apiBaseUrl,
-        canonicalOrigin: config.searchOrigin,
         publicSearchEnabled: source.publicSearchEnabled,
         publicSearchOrigin: source.publicSearchOrigin,
         publicSearchCacheTtlMs: config.dyttPublicSearchCacheTtlMs,
-        publicSearchMinIntervalMs: config.dyttPublicSearchMinIntervalMs,
         fetchText: fetcher.fetchText,
         searchRequestTimeoutMs: config.searchRequestTimeoutMs,
-        searchRetryLimit: config.searchRetryLimit,
         searchCacheTtlMs: config.searchCacheTtlMs,
         detailRequestTimeoutMs: config.detailRequestTimeoutMs,
-        detailRetryLimit: config.detailRetryLimit,
         detailCacheTtlMs: config.detailCacheTtlMs,
         detailStaleTtlMs: config.detailStaleTtlMs,
       });
@@ -281,24 +257,6 @@ function createVodSourceManager({
     return sources;
   }
 
-  async function prewarmSnapshot(snapshot) {
-    const tasks = snapshot.runtimes
-      .filter((runtime) => runtime.config.enabled)
-      .map(async (runtime) => {
-        if (typeof runtime.fetcher.initialize !== "function") {
-          return;
-        }
-        try {
-          await runtime.fetcher.initialize();
-        } catch (error) {
-          logger.warn(
-            `${runtime.config.name} 上游 worker 预建失败，真实请求时将自动重试：${error.message || error}`,
-          );
-        }
-      });
-    await Promise.all(tasks);
-  }
-
   function enqueueMutation(operation) {
     if (closed) {
       return Promise.reject(new Error("VOD 片源管理器已关闭"));
@@ -314,40 +272,40 @@ function createVodSourceManager({
 
   async function search(keyword, options = {}) {
     return withSnapshot(async (runtimes) => {
+      if (options.pageUrl && isAggregateSearchPageUrl(options.pageUrl)) {
+        const pageUrl = new URL(options.pageUrl.trim(), "http://aggregate.invalid");
+        const expectedPage = Number.isSafeInteger(options.page) && options.page > 0 ? options.page : 1;
+        if (pageUrl.searchParams.get("wd") !== String(keyword || "").trim()
+          || pageUrl.searchParams.get("page") !== String(expectedPage)) {
+          throw validationError("分页链接与搜索条件不匹配");
+        }
+      }
       if (options.pageUrl && !isAggregateSearchPageUrl(options.pageUrl)) {
         const owner = findOwner(
           runtimes,
           (service) => service.ownsSearchPageUrl?.(options.pageUrl),
         );
-        const result = owner
-          ? await owner.service.search(keyword, options)
-          : await fallbackService.search(keyword, options);
+        if (!owner?.config.enabled) {
+          throw validationError("不支持的分页链接");
+        }
+        const result = await owner.service.search(keyword, options);
         return {
           ...result,
           results: (Array.isArray(result.results) ? result.results : [])
-            .map((item) => annotateSearchResult(item, owner
-              ? { channelId: owner.config.sourceId, channelName: owner.config.name }
-              : FALLBACK_SOURCE)),
+            .map((item) => annotateSearchResult(item, {
+              channelId: owner.config.sourceId, channelName: owner.config.name,
+            })),
         };
       }
 
       const enabledRuntimes = runtimes.filter((runtime) => runtime.config.enabled);
-      const searches = [
-        ...enabledRuntimes.map((runtime) => ({
-          source: { channelId: runtime.config.sourceId, channelName: runtime.config.name },
-          search: Promise.resolve().then(() => runtime.service.search(keyword, {
-            ...options,
-            pageUrl: "",
-          })),
+      const searches = enabledRuntimes.map((runtime) => ({
+        source: { channelId: runtime.config.sourceId, channelName: runtime.config.name },
+        search: Promise.resolve().then(() => runtime.service.search(keyword, {
+          ...options,
+          pageUrl: "",
         })),
-        {
-          source: FALLBACK_SOURCE,
-          search: Promise.resolve().then(() => fallbackService.search(keyword, {
-            ...options,
-            pageUrl: "",
-          })),
-        },
-      ];
+      }));
       const settled = await Promise.allSettled(searches.map((item) => item.search));
       const resultGroups = [];
       const paginations = [];
@@ -390,35 +348,22 @@ function createVodSourceManager({
   async function getDetail(detailUrl) {
     return withSnapshot(async (runtimes) => {
       const owner = findOwner(runtimes, (service) => service.ownsDetailUrl?.(detailUrl));
-      return owner
-        ? owner.service.getDetail(detailUrl)
-        : fallbackService.getDetail(detailUrl);
+      if (!owner) throw validationError("详情链接不属于已配置的采集片源");
+      return owner.service.getDetail(detailUrl);
     });
   }
 
   async function importSource(detailUrl, sourceId, dramaName) {
     return withSnapshot(async (runtimes) => {
       const owner = findOwner(runtimes, (service) => service.ownsDetailUrl?.(detailUrl));
-      return owner
-        ? owner.service.importSource(detailUrl, sourceId, dramaName)
-        : fallbackService.importSource(detailUrl, sourceId, dramaName);
-    });
-  }
-
-  async function resolveEpisode(playUrl) {
-    return withSnapshot(async (runtimes) => {
-      const owner = findOwner(runtimes, (service) => service.ownsPlayUrl?.(playUrl));
-      return owner
-        ? owner.service.resolveEpisode(playUrl)
-        : fallbackService.resolveEpisode(playUrl);
+      if (!owner) throw validationError("详情链接不属于已配置的采集片源");
+      return owner.service.importSource(detailUrl, sourceId, dramaName);
     });
   }
 
   async function initialize() {
     await store.initialize?.();
-    const sources = await enqueueMutation(reload);
-    await prewarmSnapshot(currentSnapshot);
-    return sources;
+    return enqueueMutation(reload);
   }
 
   async function listSources() {
@@ -462,7 +407,6 @@ function createVodSourceManager({
     initialize,
     listSources,
     removeSource,
-    resolveEpisode,
     search,
     upsertSource,
   };

@@ -1,11 +1,5 @@
 "use strict";
 
-function validationError(message) {
-  const error = new Error(message);
-  error.statusCode = 400;
-  return error;
-}
-
 function decodeHtml(input) {
   return String(input || "")
     .replace(/&nbsp;/g, " ")
@@ -87,25 +81,8 @@ function absoluteUrl(rawUrl, base) {
   return new URL(decodeHtml(rawUrl), base).toString();
 }
 
-function assertSameOriginPath(rawUrl, origin, allowedPathPattern) {
-  let parsed;
-
-  try {
-    parsed = new URL(rawUrl, origin);
-  } catch {
-    throw validationError("URL 格式不正确");
-  }
-
-  if (parsed.origin !== origin || !allowedPathPattern.test(parsed.pathname)) {
-    throw validationError("只允许解析 tskscn.com 的搜索结果链接");
-  }
-
-  return parsed.toString();
-}
-
 module.exports = {
   absoluteUrl,
-  assertSameOriginPath,
   decodeHtml,
   getAttr,
   normalizeDramaName,

@@ -192,38 +192,6 @@ export function createVodSourceDrawerTemplate() {
             </div>
 
             <fieldset class="vod-source-fieldset">
-              <legend>请求方式</legend>
-              <div class="vod-source-segmented">
-                <label>
-                  <input name="transportMode" type="radio" value="direct" checked />
-                  <span>直连</span>
-                </label>
-                <label>
-                  <input name="transportMode" type="radio" value="proxy" />
-                  <span>代理池</span>
-                </label>
-              </div>
-            </fieldset>
-
-            <fieldset id="vodSourceProxyFields" class="vod-source-fieldset" hidden>
-              <legend>竞速策略</legend>
-              <label class="vod-source-check">
-                <input id="vodSourceHedgeEnabled" name="hedgeEnabled" type="checkbox" checked />
-                <span>启用出口竞速</span>
-              </label>
-              <div id="vodSourceHedgeFields" class="vod-source-field-grid vod-source-subfields">
-                <label class="vod-source-field">
-                  <span>启动间隔（毫秒）</span>
-                  <input id="vodSourceHedgeDelayMs" name="hedgeDelayMs" type="number" min="0" max="60000" step="1" value="300" required />
-                </label>
-                <label class="vod-source-field">
-                  <span>最大出口数</span>
-                  <input id="vodSourceHedgeMaxProxies" name="hedgeMaxProxies" type="number" min="1" max="10" step="1" value="5" required />
-                </label>
-              </div>
-            </fieldset>
-
-            <fieldset class="vod-source-fieldset">
               <legend>公开站搜索</legend>
               <label class="vod-source-check">
                 <input id="vodSourcePublicSearchEnabled" name="publicSearchEnabled" type="checkbox" />

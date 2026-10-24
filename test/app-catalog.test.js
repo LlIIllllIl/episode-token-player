@@ -24,12 +24,6 @@ test("应用装配使用动态 VOD 注册表处理搜索和导入", async () => 
     },
     async listSources() { return []; },
   };
-  const tskscnService = {
-    async search(keyword) {
-      calls.push(["tskscn", keyword]);
-      return { results: [{ title: "原站命中" }], pagination: {} };
-    },
-  };
   const server = createApp(
     loadConfig({
       PLAYER_TOKEN: "test-token",
@@ -37,9 +31,7 @@ test("应用装配使用动态 VOD 注册表处理搜索和导入", async () => 
       ACCESS_LOG_DB_ENABLED: "0",
     }),
     {
-      upstreamFetcher: { close() {} },
       vodSourceManager,
-      tskscnService,
       recentPlayStore: createStore(),
       watchlistStore: createStore(),
       announcementStore: createStore(),
@@ -69,6 +61,10 @@ test("应用装配使用动态 VOD 注册表处理搜索和导入", async () => 
 
     assert.equal(importResponse.status, 200);
     assert.equal(imported.detailUrl, detailUrl);
+    const removedResponse = await fetch(`http://127.0.0.1:${address.port}/api/resolve`, {
+      headers: { authorization: "Bearer test-token" },
+    });
+    assert.equal(removedResponse.status, 404);
     assert.deepEqual(calls, [
       ["vod", "繁花"],
       ["vod-import", detailUrl, "dyttm3u8", "繁花"],
@@ -79,22 +75,15 @@ test("应用装配使用动态 VOD 注册表处理搜索和导入", async () => 
   }
 });
 
-test("生产代理模式下 VOD 渠道直连，原站保持独立代理配置", async () => {
+test("应用仅创建采集片源请求器并遵循独立直连配置", async () => {
   const fetcherConfigs = [];
-  const originalRequests = [];
   const dyttRequests = [];
   const closedFetchers = [];
   const createFetcher = (fetcherConfig) => {
     fetcherConfigs.push(fetcherConfig);
-    const isDirectDytt = fetcherConfig.upstreamProxyRequired === false;
-    const label = isDirectDytt ? "dytt-direct" : "original-proxy";
     return {
       async fetchText(url) {
-        const requests = isDirectDytt ? dyttRequests : originalRequests;
-        requests.push(url);
-        if (!isDirectDytt) {
-          throw new Error("原站请求器不应被调用");
-        }
+        dyttRequests.push(url);
 
         const requestUrl = new URL(url);
         if (requestUrl.origin === "https://dyttzyw.com") {
@@ -128,7 +117,7 @@ test("生产代理模式下 VOD 渠道直连，原站保持独立代理配置", 
         };
       },
       close() {
-        closedFetchers.push(label);
+        closedFetchers.push("dytt-direct");
       },
     };
   };
@@ -141,10 +130,6 @@ test("生产代理模式下 VOD 渠道直连，原站保持独立代理配置", 
         apiBaseUrl: "https://caiji.dyttzyapi.com/api.php/provide/vod/",
         enabled: true,
         priority: 10,
-        transportMode: "direct",
-        hedgeEnabled: false,
-        hedgeDelayMs: 300,
-        hedgeMaxProxies: 5,
         publicSearchEnabled: true,
         publicSearchOrigin: "https://dyttzyw.com",
       }];
@@ -180,14 +165,8 @@ test("生产代理模式下 VOD 渠道直连，原站保持独立代理配置", 
 
     assert.equal(response.status, 200);
     assert.equal(data.results[0].actors, "邱以太");
-    assert.equal(fetcherConfigs.length, 2);
-    assert.equal(fetcherConfigs[0].upstreamProxyRequired, true);
-    assert.equal(fetcherConfigs[1].upstreamProxyMode, "direct");
-    assert.equal(fetcherConfigs[1].upstreamProxyRequired, false);
-    assert.equal(fetcherConfigs[1].upstreamProxy, "");
-    assert.equal(fetcherConfigs[1].mihomoSelectorCommand, "");
-    assert.equal(fetcherConfigs[1].mihomoRefreshCommand, "");
-    assert.equal(originalRequests.length, 1);
+    assert.equal(fetcherConfigs.length, 1);
+    assert.equal(fetcherConfigs[0].upstreamOrigin, "https://caiji.dyttzyapi.com");
     assert.deepEqual(
       dyttRequests.map((url) => new URL(url).origin),
       ["https://caiji.dyttzyapi.com", "https://dyttzyw.com", "https://caiji.dyttzyapi.com"],
@@ -198,5 +177,5 @@ test("生产代理模式下 VOD 渠道直连，原站保持独立代理配置", 
     await server.dispose();
   }
 
-  assert.deepEqual(closedFetchers.sort(), ["dytt-direct", "original-proxy"]);
+  assert.deepEqual(closedFetchers, ["dytt-direct"]);
 });

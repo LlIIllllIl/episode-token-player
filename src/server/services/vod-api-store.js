@@ -92,14 +92,7 @@ function normalizeVodApiSource(input) {
     throw validationError("来源 ID 只能包含小写字母、数字、下划线和短横线，且必须以字母开头");
   }
 
-  const transportMode = String(source.transportMode || "direct").trim().toLowerCase();
-  if (!new Set(["direct", "proxy"]).has(transportMode)) {
-    throw validationError("请求模式只支持 direct 或 proxy");
-  }
-
   const publicSearchEnabled = normalizeBoolean(source.publicSearchEnabled, false, "公开搜索开关");
-  const hedgeEnabled = transportMode === "proxy"
-    && normalizeBoolean(source.hedgeEnabled, true, "竞速开关");
 
   return {
     sourceId,
@@ -107,10 +100,6 @@ function normalizeVodApiSource(input) {
     apiBaseUrl: normalizeBaseUrl(source.apiBaseUrl),
     enabled: normalizeBoolean(source.enabled, true, "启用开关"),
     priority: normalizeInteger(source.priority, 100, "优先级", 0, 10000),
-    transportMode,
-    hedgeEnabled,
-    hedgeDelayMs: normalizeInteger(source.hedgeDelayMs, 300, "竞速延迟", 0, 60000),
-    hedgeMaxProxies: normalizeInteger(source.hedgeMaxProxies, 5, "竞速出口数", 1, 10),
     publicSearchEnabled,
     publicSearchOrigin: normalizePublicSearchOrigin(source.publicSearchOrigin, publicSearchEnabled),
   };
@@ -123,10 +112,6 @@ function mapRow(row) {
     apiBaseUrl: String(row.apiBaseUrl),
     enabled: Number(row.enabled) === 1,
     priority: Number(row.priority),
-    transportMode: String(row.transportMode),
-    hedgeEnabled: Number(row.hedgeEnabled) === 1,
-    hedgeDelayMs: Number(row.hedgeDelayMs),
-    hedgeMaxProxies: Number(row.hedgeMaxProxies),
     publicSearchEnabled: Number(row.publicSearchEnabled) === 1,
     publicSearchOrigin: String(row.publicSearchOrigin || ""),
     createdAt: Number(row.createdAt),
@@ -208,10 +193,6 @@ function createVodApiStore({ pool, defaultSource = null, now = Date.now }) {
       api_base_url AS apiBaseUrl,
       enabled,
       priority,
-      transport_mode AS transportMode,
-      hedge_enabled AS hedgeEnabled,
-      hedge_delay_ms AS hedgeDelayMs,
-      hedge_max_proxies AS hedgeMaxProxies,
       public_search_enabled AS publicSearchEnabled,
       public_search_origin AS publicSearchOrigin,
       created_at AS createdAt,
@@ -235,19 +216,18 @@ function createVodApiStore({ pool, defaultSource = null, now = Date.now }) {
             source_id, name, api_base_url, enabled, priority, transport_mode,
             hedge_enabled, hedge_delay_ms, hedge_max_proxies,
             public_search_enabled, public_search_origin, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, 'direct', 0, 0, 1, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
-            name = ?, api_base_url = ?, enabled = ?, priority = ?, transport_mode = ?,
-            hedge_enabled = ?, hedge_delay_ms = ?, hedge_max_proxies = ?,
-            public_search_enabled = ?, public_search_origin = ?, updated_at = ?`,
+            name = ?, api_base_url = ?, enabled = ?, priority = ?,
+            transport_mode = 'direct', hedge_enabled = 0, hedge_delay_ms = 0,
+            hedge_max_proxies = 1, public_search_enabled = ?,
+            public_search_origin = ?, updated_at = ?`,
           [
             item.sourceId, item.name, item.apiBaseUrl, Number(item.enabled), item.priority,
-            item.transportMode, Number(item.hedgeEnabled), item.hedgeDelayMs,
-            item.hedgeMaxProxies, Number(item.publicSearchEnabled), item.publicSearchOrigin,
+            Number(item.publicSearchEnabled), item.publicSearchOrigin,
             updatedAt, updatedAt,
             item.name, item.apiBaseUrl, Number(item.enabled), item.priority,
-            item.transportMode, Number(item.hedgeEnabled), item.hedgeDelayMs,
-            item.hedgeMaxProxies, Number(item.publicSearchEnabled), item.publicSearchOrigin,
+            Number(item.publicSearchEnabled), item.publicSearchOrigin,
             updatedAt,
           ],
         );

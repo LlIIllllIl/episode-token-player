@@ -7,7 +7,7 @@ const test = require("node:test");
 
 const ITEM = {
   id: "a".repeat(64),
-  detailUrl: "https://tskscn.com/mobile/ob/101.html#episode",
+  detailUrl: "/dytt/vod/101.html",
   dramaName: "繁花",
   updatedAt: 10,
 };
@@ -22,23 +22,23 @@ test("前端待看模型会规范化、去重并把最新条目置顶", async ()
   const second = {
     ...ITEM,
     id: "b".repeat(64),
-    detailUrl: "https://tskscn.com/mobile/ob/102.html",
+    detailUrl: "/dytt/vod/102.html",
     dramaName: "漫长的季节",
     updatedAt: 20,
   };
   const sameDramaFromNewUrl = {
     ...ITEM,
     id: "c".repeat(64),
-    detailUrl: "https://tskscn.com/mobile/ob/103.html",
+    detailUrl: "/dytt/vod/103.html",
     updatedAt: 30,
   };
 
   const normalized = normalizeWatchlistItems([ITEM, second, sameDramaFromNewUrl, { broken: true }]);
   assert.deepEqual(normalized.map((item) => item.id), [sameDramaFromNewUrl.id, second.id]);
-  assert.equal(canonicalWatchlistUrl(`${ITEM.detailUrl}#other`), "https://tskscn.com/mobile/ob/101.html");
+  assert.equal(canonicalWatchlistUrl(`${ITEM.detailUrl}#other`), "");
   assert.equal(canonicalWatchlistUrl("/gs/vod/44327.html"), "/gs/vod/44327.html");
   assert.equal(canonicalWatchlistUrl("/gs/vod/44327.html?source=other"), "");
-  assert.equal(canonicalWatchlistUrl("https://tskscn.com/gs/vod/44327.html"), "");
+  assert.equal(canonicalWatchlistUrl("https://api.example/gs/vod/44327.html"), "");
   assert.equal(findWatchlistItem(normalized, ITEM.detailUrl), null);
   assert.equal(findWatchlistItem(normalized, sameDramaFromNewUrl.detailUrl)?.dramaName, "繁花");
 

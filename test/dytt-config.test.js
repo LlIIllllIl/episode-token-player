@@ -15,19 +15,17 @@ test("DYTT API 默认启用 HTTPS 地址并支持覆盖", () => {
   assert.equal(defaults.dyttPublicSearchEnabled, true);
   assert.equal(defaults.dyttPublicSearchOrigin, "https://dyttzyw.com");
   assert.equal(defaults.dyttPublicSearchCacheTtlMs, 900000);
-  assert.equal(defaults.dyttPublicSearchMinIntervalMs, 3000);
   assert.equal(custom.dyttApiBaseUrl, "http://example.test/api.php/provide/vod/");
   assert.doesNotThrow(() => assertConfig(defaults));
   assert.doesNotThrow(() => assertConfig(custom));
 });
 
-test("DYTT 公开搜索支持关闭，并校验站点源地址和风控计时配置", () => {
+test("DYTT 公开搜索支持关闭，并校验站点源地址", () => {
   const disabled = loadConfig({
     PLAYER_TOKEN: "test-token",
     DYTT_PUBLIC_SEARCH_ENABLED: "0",
     DYTT_PUBLIC_SEARCH_ORIGIN: "http://example.test",
     DYTT_PUBLIC_SEARCH_CACHE_TTL_MS: "1000",
-    DYTT_PUBLIC_SEARCH_MIN_INTERVAL_MS: "0",
   });
 
   assert.equal(disabled.dyttPublicSearchEnabled, false);
@@ -38,11 +36,6 @@ test("DYTT 公开搜索支持关闭，并校验站点源地址和风控计时配
     assert.throws(() => assertConfig(config), /DYTT_PUBLIC_SEARCH_ORIGIN/);
   }
 
-  const invalidTimer = loadConfig({
-    PLAYER_TOKEN: "test-token",
-    DYTT_PUBLIC_SEARCH_MIN_INTERVAL_MS: "-1",
-  });
-  assert.throws(() => assertConfig(invalidTimer), /DYTT_PUBLIC_SEARCH_MIN_INTERVAL_MS/);
 });
 
 test("DYTT_API_BASE_URL 拒绝非 HTTP 协议、凭据、查询和片段", () => {

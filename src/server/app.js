@@ -9,9 +9,9 @@ const { createAnnouncementStore } = require("./services/announcement-store");
 const { createChatUserMessageStore } = require("./services/chat-user-message-store");
 const { createMysqlPool } = require("./services/mysql-pool");
 const { createRecentPlayStore } = require("./services/recent-play-store");
+const { createSourceQualityTracker } = require("./services/source-quality-tracker");
 const { createWatchlistStore } = require("./services/watchlist-store");
 const { createAiChatService } = require("./services/ai-chat-service");
-const { createTskscnService } = require("./services/tskscn-service");
 const { createUpstreamFetcher } = require("./services/upstream-fetcher");
 const { createVodApiStore } = require("./services/vod-api-store");
 const { createVodSourceManager } = require("./services/vod-source-manager");
@@ -24,10 +24,6 @@ function createDefaultVodSource(config) {
     apiBaseUrl: config.dyttApiBaseUrl,
     enabled: true,
     priority: 10,
-    transportMode: "direct",
-    hedgeEnabled: false,
-    hedgeDelayMs: config.upstreamHedgeDelayMs,
-    hedgeMaxProxies: config.upstreamHedgeMaxProxies,
     publicSearchEnabled: config.dyttPublicSearchEnabled,
     publicSearchOrigin: config.dyttPublicSearchOrigin,
   };
@@ -35,8 +31,6 @@ function createDefaultVodSource(config) {
 
 function createApp(config, dependencies = {}) {
   const createFetcher = dependencies.createUpstreamFetcher || createUpstreamFetcher;
-  const upstreamFetcher = dependencies.upstreamFetcher || createFetcher(config);
-  const tskscnService = dependencies.tskscnService || createTskscnService({ ...config, fetchText: upstreamFetcher.fetchText });
   const hasAccessLogStore = Object.prototype.hasOwnProperty.call(dependencies, "accessLogStore");
   const needsDefaultAccessLogStore = config.accessLogEnabled && config.accessLogDbEnabled && !hasAccessLogStore;
   const needsDefaultVodManager = !dependencies.catalogService && !dependencies.vodSourceManager;
@@ -50,11 +44,9 @@ function createApp(config, dependencies = {}) {
   const ownsMysqlPool = Boolean(mysqlPool && !dependencies.mysqlPool);
   const recentPlayStore = dependencies.recentPlayStore || createRecentPlayStore({
     pool: mysqlPool,
-    searchOrigin: config.searchOrigin,
   });
   const watchlistStore = dependencies.watchlistStore || createWatchlistStore({
     pool: mysqlPool,
-    searchOrigin: config.searchOrigin,
   });
   const vodApiStore = dependencies.vodApiStore || (needsDefaultVodManager
     ? createVodApiStore({ pool: mysqlPool, defaultSource: createDefaultVodSource(config) })
@@ -62,12 +54,16 @@ function createApp(config, dependencies = {}) {
   const vodSourceManager = dependencies.vodSourceManager || (needsDefaultVodManager
     ? createVodSourceManager({
       store: vodApiStore,
-      fallbackService: tskscnService,
       config,
       createFetcher,
     })
     : null);
-  const catalogService = dependencies.catalogService || vodSourceManager;
+  const rawCatalogService = dependencies.catalogService || vodSourceManager;
+  const sourceQualityTracker = dependencies.sourceQualityTracker || (mysqlPool && createSourceQualityTracker({
+    pool: mysqlPool,
+    getDetail: (url) => rawCatalogService.getDetail(url),
+  }));
+  const catalogService = sourceQualityTracker?.wrapCatalogService(rawCatalogService) || rawCatalogService;
   const aiChatService = dependencies.aiChatService || createAiChatService(config, {
     // 无 catalogService 时不注入 searchDramas，drama_search 工具随之不下发，
     // 而不是等模型调用时才在工具执行里炸。
@@ -88,8 +84,9 @@ function createApp(config, dependencies = {}) {
     announcementStore,
     chatUserMessageStore,
     aiChatService,
-    tskscnService: catalogService,
+    catalogService,
     vodSourceManager,
+    sourceQualityTracker,
   });
   const sendStatic = createStaticHandler(config);
 
@@ -114,7 +111,6 @@ function createApp(config, dependencies = {}) {
       return disposePromise;
     }
 
-    upstreamFetcher.close?.();
     disposePromise = Promise.resolve()
       .then(() => vodSourceManager?.close?.())
       .catch((error) => {
@@ -132,12 +128,12 @@ function createApp(config, dependencies = {}) {
   };
 
   server.initialize = async () => {
+    await sourceQualityTracker?.initialize?.();
     await recentPlayStore.initialize?.();
     await watchlistStore.initialize?.();
     await announcementStore.initialize?.();
     await chatUserMessageStore.initialize?.();
     await accessLogStore?.initialize?.();
-    await upstreamFetcher.initialize?.();
     await vodSourceManager?.initialize?.();
   };
   server.dispose = dispose;
@@ -169,9 +165,7 @@ async function startServer(server, config) {
       }
 
       console.log("视频流量说明：本服务不代理视频，浏览器会直连第三方播放 URL。");
-      console.log(
-        `上游请求模式：采集片源按各自配置，原片库${config.upstreamProxyRequired ? "使用代理池" : "直连"}`,
-      );
+      console.log("上游请求模式：所有采集片源统一直连。");
       console.log(`最近播放/待看清单：MySQL ${config.mysqlHost}:${config.mysqlPort}/${config.mysqlDatabase}`);
       resolve(server);
     });

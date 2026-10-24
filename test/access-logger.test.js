@@ -25,10 +25,7 @@ function logRequest(
   const request = {
     method: "GET",
     url,
-    headers: {
-      "x-forwarded-for": "198.51.100.99, 203.0.113.8",
-      "x-real-ip": "203.0.113.8",
-    },
+    headers: {},
     socket: { remoteAddress },
   };
   const response = createResponse();
@@ -70,7 +67,6 @@ test("访问日志会同时写入文件和数据库且敏感参数保持脱敏",
     {
       accessLogEnabled: true,
       accessLogFile: logFile,
-      accessLogTrustedProxies: ["172.18.0.5"],
     },
     { accessLogStore: { append: async (entry) => databaseEntries.push(entry) } },
   );
@@ -85,7 +81,7 @@ test("访问日志会同时写入文件和数据库且敏感参数保持脱敏",
   assert.equal(databaseEntries.length, 1);
   assert.equal(fileEntries.length, 1);
   assert.deepEqual(fileEntries[0], databaseEntries[0]);
-  assert.equal(databaseEntries[0].ip, "203.0.113.8");
+  assert.equal(databaseEntries[0].ip, "172.18.0.5");
   assert.equal(databaseEntries[0].params.token, "***masked***");
   assert.equal(databaseEntries[0].params.api_key, "***masked***");
   assert.equal(databaseEntries[0].params.wd, "test");
@@ -104,49 +100,6 @@ test("数据库日志写入失败只告警一次且不抛给请求", async (t) =
 
   assert.equal(consoleWarn.mock.callCount(), 1);
   assert.match(consoleWarn.mock.calls[0].arguments[0], /访问日志数据库写入失败/);
-});
-
-test("非本机反向代理连接不能用转发头伪造审计 IP", () => {
-  const ip = getClientIp({
-    headers: {
-      "x-forwarded-for": "203.0.113.200",
-      "x-real-ip": "203.0.113.201",
-    },
-    socket: { remoteAddress: "198.51.100.22" },
-  });
-
-  assert.equal(ip, "198.51.100.22");
-});
-
-test("显式信任 Docker 反向代理后读取其设置的真实客户端 IP", () => {
-  const trustedProxies = ["127.0.0.1", "::1", "172.18.0.5"];
-  const fromRealIp = getClientIp({
-    headers: {
-      "x-forwarded-for": "198.51.100.80",
-      "x-real-ip": "198.51.100.80",
-    },
-    socket: { remoteAddress: "172.18.0.5" },
-  }, trustedProxies);
-  const fromForwardedChain = getClientIp({
-    headers: {
-      "x-forwarded-for": "198.51.100.81, 172.18.0.5",
-    },
-    socket: { remoteAddress: "172.18.0.5" },
-  }, trustedProxies);
-
-  assert.equal(fromRealIp, "198.51.100.80");
-  assert.equal(fromForwardedChain, "198.51.100.81");
-});
-
-test("未列入可信代理的内网来源仍不能伪造客户端 IP", () => {
-  const ip = getClientIp({
-    headers: {
-      "x-real-ip": "198.51.100.82",
-    },
-    socket: { remoteAddress: "172.18.0.6" },
-  }, ["172.18.0.5"]);
-
-  assert.equal(ip, "172.18.0.6");
 });
 
 test("关闭访问日志后文件和数据库都不写入", async () => {

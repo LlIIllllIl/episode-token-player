@@ -2,7 +2,7 @@
 // → playEpisode(next) → 播放器切到下一集的源并继续播放。
 //
 // 不桩 handlePlaybackEnded，也不手动调 playEpisode：整个应用按正常启动路径跑，
-// 播放列表用 localStorage 播种（episode 带 url + resolved，绕开需要后端的解析），
+// 播放列表用 localStorage 播种（episode 使用采集接口返回的播放地址），
 // /api/verify 由本地服务器伪造。这样断言的是用户真正会走的那条路。
 //
 // 用法：node scripts/verify-episode-autoplay.mjs
@@ -107,7 +107,6 @@ await page.addInitScript(() => {
     dramaName: "连播验证",
     sourceId: "1",
     sourceName: "播放1",
-    lazyResolve: false,
     // 3 集是关键：2 集测不出"跳集"——一次自然播完会连发两次 ended，
     // 去重失效时会从 01 直接跳到 03。
     episodes: [

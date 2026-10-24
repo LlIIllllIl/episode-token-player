@@ -92,18 +92,75 @@ RSYNC_RSH="$RSYNC_SSH" rsync -a --delete \
   --exclude ".git" --exclude "node_modules" --exclude "logs" \
   --exclude "backups" --exclude "tmp" --exclude "output" \
   --exclude ".runtime.env" \
-  ./src ./public ./scripts ./test ./deploy ./mihomo ./server.js ./package.json ./package-lock.json ./README.md \
+  ./.runtime.env.example \
+  ./src ./public ./scripts ./test ./deploy ./server.js ./package.json ./package-lock.json ./README.md \
   "$REMOTE_HOST:$REMOTE_DIR/"
 
-echo "==> [4/6] 远端检查"
+echo "==> [4/7] 清理项目代理运行环境"
+remote "set -e
+BACKUP_DIR='$REMOTE_DIR/backups/${TS}-pre-deploy/proxy-systemd'
+mkdir -p \"\$BACKUP_DIR\"
+for path in \
+  /etc/systemd/system/episode-mihomo.service \
+  /etc/systemd/system/episode-mihomo-provider-refresh.service \
+  /etc/systemd/system/episode-mihomo-provider-refresh.timer \
+  /etc/systemd/system/episode-trusted-proxy.service \
+  /etc/systemd/system/episode-token-player.service.d/30-trusted-proxy.conf \
+  /etc/systemd/system/episode-trusted-proxy.service.d; do
+  if [ -e \"\$path\" ]; then
+    cp -a \"\$path\" \"\$BACKUP_DIR/\$(basename \"\$path\")\"
+  fi
+done
+for unit in \
+  episode-mihomo.service \
+  episode-mihomo-provider-refresh.timer \
+  episode-mihomo-provider-refresh.service \
+  episode-trusted-proxy.service; do
+  systemctl disable --now \"\$unit\" 2>/dev/null || true
+done
+rm -f \
+  /etc/systemd/system/episode-mihomo.service \
+  /etc/systemd/system/episode-mihomo-provider-refresh.service \
+  /etc/systemd/system/episode-mihomo-provider-refresh.timer \
+  /etc/systemd/system/episode-trusted-proxy.service \
+  /etc/systemd/system/episode-token-player.service.d/30-trusted-proxy.conf
+rm -rf \
+  /etc/systemd/system/episode-trusted-proxy.service.d \
+  /etc/systemd/system/episode-mihomo.service.d \
+  /etc/systemd/system/episode-mihomo-provider-refresh.service.d
+for path in \
+  /etc/systemd/system/episode-mihomo*.bak*; do
+  if [ -e \"\$path\" ]; then
+    cp -a \"\$path\" \"\$BACKUP_DIR/\$(basename \"\$path\")\"
+    rm -rf -- \"\$path\"
+  fi
+done
+rm -rf -- '$REMOTE_DIR/mihomo'
+rm -rf /run/episode-token-player-proxy
+for env_file in '$REMOTE_DIR/.runtime.env' '$REMOTE_DIR/.runtime.env.example'; do
+  if [ -f \"\$env_file\" ]; then
+    TMP_FILE=\$(mktemp)
+    awk '!/^(UPSTREAM_PROXY|MIHOMO_|ACCESS_LOG_TRUSTED_)/' \"\$env_file\" > \"\$TMP_FILE\"
+    chmod --reference=\"\$env_file\" \"\$TMP_FILE\" 2>/dev/null || true
+    mv \"\$TMP_FILE\" \"\$env_file\"
+  fi
+done
+systemctl daemon-reload
+systemctl reset-failed \
+  episode-mihomo.service \
+  episode-mihomo-provider-refresh.service \
+  episode-mihomo-provider-refresh.timer \
+  episode-trusted-proxy.service 2>/dev/null || true"
+
+echo "==> [5/7] 远端检查"
 remote "set -e; cd '$REMOTE_DIR'; npm run check"
 
-echo "==> [5/6] 重启服务"
+echo "==> [6/7] 重启服务"
 remote "systemctl restart '$SERVICE_NAME'"
 sleep 3
 remote "systemctl is-active '$SERVICE_NAME'"
 
-echo "==> [6/6] 线上探测"
+echo "==> [7/7] 线上探测"
 LISTEN=$(remote "grep -oP '(?<=^HOST=).*' '$REMOTE_DIR/.runtime.env' 2>/dev/null || echo 172.17.0.1")
 PORT=$(remote "grep -oP '(?<=^PORT=).*' '$REMOTE_DIR/.runtime.env' 2>/dev/null || echo 18082")
 remote "curl -s -m 5 http://$LISTEN:$PORT/api/health && echo && curl -s -o /dev/null -w 'GET / -> %{http_code}\n' http://$LISTEN:$PORT/"

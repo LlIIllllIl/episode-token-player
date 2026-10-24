@@ -1,3 +1,5 @@
+import { canonicalCatalogDetailUrl } from "./catalog-url.js?v=vod-only-20261024";
+
 const RECENT_ID_PATTERN = /^[a-f0-9]{64}$/;
 
 function cleanString(value) {
@@ -10,7 +12,7 @@ function sortRecentPlays(left, right) {
 
 export function normalizeRecentPlay(item = {}) {
   const id = cleanString(item.id).toLowerCase();
-  const detailUrl = cleanString(item.detailUrl);
+  const detailUrl = canonicalCatalogDetailUrl(item.detailUrl);
   const dramaName = cleanString(item.dramaName);
   const episodeIndex = Number(item.episodeIndex);
   const rawEpisodeNumber = Number(item.episodeNumber);
@@ -33,6 +35,8 @@ export function normalizeRecentPlay(item = {}) {
     episodeIndex,
     episodeNumber,
     episodeTitle: cleanString(item.episodeTitle) || `第 ${episodeNumber} 集`,
+    progressSeconds: Number.isFinite(Number(item.progressSeconds)) ? Math.max(0, Number(item.progressSeconds)) : 0,
+    durationSeconds: Number.isFinite(Number(item.durationSeconds)) ? Math.max(0, Number(item.durationSeconds)) : 0,
     updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
   };
 }

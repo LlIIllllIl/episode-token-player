@@ -8,7 +8,7 @@ const { createApiHandler } = require("../src/server/http/api-handler");
 const TOKEN = "watch-token";
 const ITEM = {
   id: "b".repeat(64),
-  detailUrl: "https://tskscn.com/mobile/ob/202.html",
+  detailUrl: "/dytt/vod/202.html",
   dramaName: "漫长的季节",
   cover: "https://img.example/202.webp",
   remark: "完结",
@@ -55,7 +55,7 @@ async function withApiServer(store, callback) {
     watchlistStore: store,
     announcementStore: { async getCurrent() { return null; } },
     aiChatService: null,
-    tskscnService: {},
+    catalogService: {},
   });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res)).catch((error) => {

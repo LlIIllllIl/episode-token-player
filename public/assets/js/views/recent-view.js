@@ -44,6 +44,25 @@ function buildRecentItem(item, onSelect, onRemove) {
   episode.className = "recent-episode";
   episode.textContent = item.episodeTitle;
   copy.append(title, episode);
+
+  // 播放进度条
+  if (item.durationSeconds > 0 && item.progressSeconds > 0) {
+    const progress = document.createElement("div");
+    progress.className = "recent-progress";
+
+    const progressBar = document.createElement("div");
+    progressBar.className = "recent-progress-bar";
+    const percentage = Math.min(100, (item.progressSeconds / item.durationSeconds) * 100);
+    progressBar.style.width = `${percentage}%`;
+
+    const progressText = document.createElement("span");
+    progressText.className = "recent-progress-text";
+    progressText.textContent = `${formatTime(item.progressSeconds)} / ${formatTime(item.durationSeconds)}`;
+
+    progress.append(progressBar, progressText);
+    copy.appendChild(progress);
+  }
+
   jumpButton.append(playMark, copy);
   jumpButton.addEventListener("click", () => onSelect(item, row));
 
@@ -56,6 +75,12 @@ function buildRecentItem(item, onSelect, onRemove) {
 
   row.append(jumpButton, removeButton);
   return row;
+}
+
+function formatTime(seconds) {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 export async function animateRecentRemoval(row) {

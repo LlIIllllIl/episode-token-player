@@ -47,15 +47,6 @@ function createTextElement(tagName, className, text) {
   return element;
 }
 
-function transportLabel(source) {
-  if (source.transportMode !== "proxy") {
-    return "直连";
-  }
-  return source.hedgeEnabled
-    ? `代理池 · ${source.hedgeMaxProxies} 路竞速`
-    : "代理池 · 单出口";
-}
-
 export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
   if (typeof apiRequest !== "function") {
     throw new Error("片源管理抽屉缺少 API 请求器");
@@ -81,11 +72,6 @@ export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
   const apiBaseUrlInput = findRequiredElement(root, "#vodSourceApiBaseUrl");
   const priorityInput = findRequiredElement(root, "#vodSourcePriority");
   const enabledInput = findRequiredElement(root, "#vodSourceEnabled");
-  const proxyFields = findRequiredElement(root, "#vodSourceProxyFields");
-  const hedgeEnabledInput = findRequiredElement(root, "#vodSourceHedgeEnabled");
-  const hedgeFields = findRequiredElement(root, "#vodSourceHedgeFields");
-  const hedgeDelayInput = findRequiredElement(root, "#vodSourceHedgeDelayMs");
-  const hedgeMaxInput = findRequiredElement(root, "#vodSourceHedgeMaxProxies");
   const publicSearchEnabledInput = findRequiredElement(root, "#vodSourcePublicSearchEnabled");
   const publicSearchField = findRequiredElement(root, "#vodSourcePublicSearchField");
   const publicSearchOriginInput = findRequiredElement(root, "#vodSourcePublicSearchOrigin");
@@ -110,15 +96,6 @@ export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
   }
 
   function syncConditionalFields() {
-    const transportMode = form.elements.transportMode.value;
-    const useProxy = transportMode === "proxy";
-    proxyFields.hidden = !useProxy;
-    hedgeEnabledInput.disabled = !useProxy;
-    const useHedge = useProxy && hedgeEnabledInput.checked;
-    hedgeFields.hidden = !useHedge;
-    hedgeDelayInput.disabled = !useHedge;
-    hedgeMaxInput.disabled = !useHedge;
-
     const usePublicSearch = publicSearchEnabledInput.checked;
     publicSearchField.hidden = !usePublicSearch;
     publicSearchOriginInput.disabled = !usePublicSearch;
@@ -145,11 +122,6 @@ export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
     apiBaseUrlInput.value = source?.apiBaseUrl || "";
     priorityInput.value = String(source?.priority ?? 100);
     enabledInput.checked = source?.enabled ?? true;
-    const transportMode = source?.transportMode === "proxy" ? "proxy" : "direct";
-    form.elements.transportMode.value = transportMode;
-    hedgeEnabledInput.checked = source?.hedgeEnabled ?? true;
-    hedgeDelayInput.value = String(source?.hedgeDelayMs ?? 300);
-    hedgeMaxInput.value = String(source?.hedgeMaxProxies ?? 5);
     publicSearchEnabledInput.checked = source?.publicSearchEnabled ?? false;
     publicSearchOriginInput.value = source?.publicSearchOrigin || "";
     setMessage(formMessage);
@@ -179,7 +151,7 @@ export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
     const meta = createTextElement(
       "p",
       "vod-source-item-meta",
-      `${transportLabel(source)} · 优先级 ${source.priority}`,
+      `直连 · 优先级 ${source.priority}`,
     );
     const url = createTextElement("p", "vod-source-item-url", source.apiBaseUrl);
     url.title = source.apiBaseUrl;
@@ -254,10 +226,6 @@ export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
       apiBaseUrl: apiBaseUrlInput.value.trim(),
       enabled: enabledInput.checked,
       priority: Number(priorityInput.value),
-      transportMode: form.elements.transportMode.value,
-      hedgeEnabled: hedgeEnabledInput.checked,
-      hedgeDelayMs: Number(hedgeDelayInput.value),
-      hedgeMaxProxies: Number(hedgeMaxInput.value),
       publicSearchEnabled: publicSearchEnabledInput.checked,
       publicSearchOrigin: publicSearchOriginInput.value.trim(),
     };
@@ -433,8 +401,6 @@ export function mountVodSourceDrawer(root = document, { apiRequest } = {}) {
   cancelButton.addEventListener("click", () => showList({ focus: true }));
   discardButton.addEventListener("click", () => showList({ focus: true }));
   form.addEventListener("submit", saveSource);
-  form.elements.transportMode.forEach((input) => input.addEventListener("change", syncConditionalFields));
-  hedgeEnabledInput.addEventListener("change", syncConditionalFields);
   publicSearchEnabledInput.addEventListener("change", syncConditionalFields);
   root.addEventListener("keydown", handleKeydown);
   renderList();

@@ -5,6 +5,9 @@ const { normalizeDramaName } = require("../utils/html");
 const { normalizeCatalogDetailUrl } = require("../utils/detail-url");
 
 const DEFAULT_MAX_ITEMS = 10;
+// 单集最多接受 7 天，避免异常媒体元数据或超大数字进入数据库。
+const MAX_PLAYBACK_SECONDS = 7 * 24 * 60 * 60;
+const PROGRESS_COLUMN_NAMES = ["progress_seconds", "duration_seconds"];
 const RECENT_KEY_PATTERN = /^[a-f0-9]{64}$/;
 const ACTIVE_STATUS = "active";
 const DELETED_STATUS = "deleted";
@@ -38,17 +41,40 @@ function cleanOptionalString(value, label, maxLength) {
   return text;
 }
 
-function normalizeDetailUrl(value, searchOrigin) {
+function normalizeDetailUrl(value) {
   const raw = cleanRequiredString(value, "详情地址", 2048);
-  const normalized = normalizeCatalogDetailUrl(raw, searchOrigin);
+  const normalized = normalizeCatalogDetailUrl(raw);
   if (!normalized) {
     throw validationError("详情地址不属于允许的片库");
   }
   return normalized;
 }
 
-function normalizeRecentPlay(input, searchOrigin) {
-  const detailUrl = normalizeDetailUrl(input.detailUrl, searchOrigin);
+function parsePlaybackSeconds(value) {
+  // 兼容旧客户端未发送字段，以及数据库返回的数值字符串。
+  if (value == null || (typeof value === "string" && !value.trim())) {
+    return 0;
+  }
+  if (typeof value !== "number" && typeof value !== "string") {
+    return null;
+  }
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 && seconds <= MAX_PLAYBACK_SECONDS ? seconds : null;
+}
+
+function cleanPlaybackSeconds(value, label) {
+  const seconds = parsePlaybackSeconds(value);
+  if (seconds === null) {
+    throw validationError(`${label}必须是 0 至 ${MAX_PLAYBACK_SECONDS} 之间的有限秒数`);
+  }
+  return seconds;
+}
+
+function normalizeRecentPlay(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw validationError("最近播放记录必须为对象");
+  }
+  const detailUrl = normalizeDetailUrl(input.detailUrl);
   const episodeIndex = Number(input.episodeIndex);
   const rawEpisodeNumber = Number(input.episodeNumber);
 
@@ -60,6 +86,9 @@ function normalizeRecentPlay(input, searchOrigin) {
     ? rawEpisodeNumber
     : episodeIndex + 1;
 
+  const progressSeconds = cleanPlaybackSeconds(input.progressSeconds, "播放进度");
+  const durationSeconds = cleanPlaybackSeconds(input.durationSeconds, "视频时长");
+
   return {
     id: crypto.createHash("sha256").update(detailUrl).digest("hex"),
     detailUrl,
@@ -68,11 +97,15 @@ function normalizeRecentPlay(input, searchOrigin) {
     episodeIndex,
     episodeNumber,
     episodeTitle: cleanOptionalString(input.episodeTitle, "集标题", 200) || `第 ${episodeNumber} 集`,
+    progressSeconds: durationSeconds > 0 ? Math.min(progressSeconds, durationSeconds) : progressSeconds,
+    durationSeconds,
   };
 }
 
 function mapRow(row) {
   const rawDramaName = String(row.dramaName);
+  const progressSeconds = parsePlaybackSeconds(row.progressSeconds) ?? 0;
+  const durationSeconds = parsePlaybackSeconds(row.durationSeconds) ?? 0;
   return {
     id: String(row.id),
     detailUrl: String(row.detailUrl),
@@ -81,11 +114,13 @@ function mapRow(row) {
     episodeIndex: Number(row.episodeIndex),
     episodeNumber: Number(row.episodeNumber),
     episodeTitle: String(row.episodeTitle || ""),
+    progressSeconds: durationSeconds > 0 ? Math.min(progressSeconds, durationSeconds) : progressSeconds,
+    durationSeconds,
     updatedAt: Number(row.updatedAt),
   };
 }
 
-function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEMS, now = Date.now }) {
+function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.now }) {
   if (!pool) {
     throw new Error("recent play store requires a MySQL pool");
   }
@@ -120,7 +155,7 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
     }
   }
 
-  async function ensureSoftDeleteSchema(connection) {
+  async function ensureSoftDeleteSchema(connection, { progressOnly = false } = {}) {
     const [columns] = await connection.execute(
       `SELECT
         COLUMN_NAME AS columnName,
@@ -128,96 +163,106 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         COLUMN_TYPE AS columnType,
         CHARACTER_MAXIMUM_LENGTH AS maxLength,
         IS_NULLABLE AS isNullable,
-        COLUMN_DEFAULT AS columnDefault
+        COLUMN_DEFAULT AS columnDefault,
+        EXTRA AS extra
       FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME = 'recent_plays'
-        AND COLUMN_NAME IN ('status', 'deleted_at')`,
+        AND TABLE_NAME = 'recent_plays'`,
     );
-    const columnMap = new Map(columns.map((column) => [String(column.columnName), column]));
-    const statusColumn = columnMap.get("status");
-    const deletedAtColumn = columnMap.get("deleted_at");
-
-    if (statusColumn) {
-      const compatible = String(statusColumn.dataType).toLowerCase() === "varchar"
-        && Number(statusColumn.maxLength) === 16
-        && String(statusColumn.isNullable).toUpperCase() === "NO"
-        && String(statusColumn.columnDefault) === ACTIVE_STATUS;
-      if (!compatible) {
-        throw new Error("recent_plays.status 字段结构不兼容，请先人工迁移");
+    const columnMap = new Map(columns.map((column) => [String(column.columnName).toLowerCase(), column]));
+    const columnDefinitions = [
+      ...PROGRESS_COLUMN_NAMES.map((name) => ({
+        name,
+        definition: "DOUBLE NOT NULL DEFAULT 0",
+        compatible: (column) => String(column.dataType).toLowerCase() === "double"
+          && String(column.columnType).toLowerCase() === "double"
+          && String(column.isNullable).toUpperCase() === "NO"
+          // MySQL 用 NULL 表示没有 DEFAULT；Number(null) === 0 不能用于此处。
+          && column.columnDefault != null
+          && String(column.columnDefault).trim() !== ""
+          && Number(column.columnDefault) === 0,
+      })),
+      {
+        name: "status",
+        definition: "VARCHAR(16) NOT NULL DEFAULT 'active' AFTER updated_at",
+        compatible: (column) => String(column.dataType).toLowerCase() === "varchar"
+          && Number(column.maxLength) === 16
+          && String(column.isNullable).toUpperCase() === "NO"
+          && String(column.columnDefault) === ACTIVE_STATUS,
+      },
+      {
+        name: "deleted_at",
+        definition: "BIGINT UNSIGNED NULL DEFAULT NULL AFTER status",
+        compatible: (column) => String(column.columnType).toLowerCase() === "bigint unsigned"
+          && String(column.isNullable).toUpperCase() === "YES"
+          && column.columnDefault === null,
+      },
+    ];
+    const incompatible = [];
+    for (const { name, compatible } of columnDefinitions) {
+      const column = columnMap.get(name);
+      if (column && (!compatible(column) || String(column.extra || "") !== "")) {
+        incompatible.push(`recent_plays.${name} 字段结构不兼容`);
       }
-    } else {
-      await connection.execute(
-        "ALTER TABLE recent_plays ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'active' AFTER updated_at",
-      );
     }
 
-    if (deletedAtColumn) {
-      const compatible = String(deletedAtColumn.columnType).toLowerCase() === "bigint unsigned"
-        && String(deletedAtColumn.isNullable).toUpperCase() === "YES";
-      if (!compatible) {
-        throw new Error("recent_plays.deleted_at 字段结构不兼容，请先人工迁移");
-      }
-    } else {
-      await connection.execute(
-        "ALTER TABLE recent_plays ADD COLUMN deleted_at BIGINT UNSIGNED NULL DEFAULT NULL AFTER status",
+    const missingIndexes = new Set();
+    for (const [name, expectedColumns, nonUnique] of [
+      [STATUS_INDEX_NAME, ["status", "updated_at"], 1],
+      [DRAMA_NAME_INDEX_NAME, ["drama_name"], 0],
+    ]) {
+      const [indexRows] = await connection.execute(
+        `SELECT
+          INDEX_NAME AS indexName,
+          SEQ_IN_INDEX AS seqInIndex,
+          COLUMN_NAME AS columnName,
+          NON_UNIQUE AS nonUnique,
+          SUB_PART AS subPart,
+          INDEX_TYPE AS indexType
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'recent_plays'
+          AND INDEX_NAME = ?
+        ORDER BY SEQ_IN_INDEX`,
+        [name],
       );
+      if (indexRows.length === 0) {
+        missingIndexes.add(name);
+      } else if (indexRows.length !== expectedColumns.length || !indexRows.every((row, index) => (
+        Number(row.seqInIndex) === index + 1
+        && String(row.columnName).toLowerCase() === expectedColumns[index]
+        && Number(row.nonUnique) === nonUnique
+        && row.subPart == null
+        && String(row.indexType).toUpperCase() === "BTREE"
+      ))) {
+        incompatible.push(`${name} 索引结构不兼容`);
+      }
     }
 
-    const [indexRows] = await connection.execute(
-      `SELECT
-        INDEX_NAME AS indexName,
-        SEQ_IN_INDEX AS seqInIndex,
-        COLUMN_NAME AS columnName,
-        NON_UNIQUE AS nonUnique
-      FROM information_schema.STATISTICS
-      WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME = 'recent_plays'
-        AND INDEX_NAME = ?
-      ORDER BY SEQ_IN_INDEX`,
-      [STATUS_INDEX_NAME],
-    );
-
-    if (indexRows.length === 0) {
+    // MySQL DDL 会隐式提交，必须先校验全部已有字段和同名索引，再执行任何 DDL/DML。
+    if (incompatible.length > 0) {
+      throw new Error(`${incompatible.join("；")}，请先人工迁移`);
+    }
+    if (columnMap.size === 0) {
+      await createTable(connection);
+      return;
+    }
+    for (const { name, definition } of columnDefinitions) {
+      if (!columnMap.has(name) && (!progressOnly || PROGRESS_COLUMN_NAMES.includes(name))) {
+        await connection.execute(`ALTER TABLE recent_plays ADD COLUMN ${name} ${definition}`);
+      }
+    }
+    // 独立进度迁移只补列，不触发完整初始化中的剧名规范化、去重和唯一索引升级。
+    if (progressOnly) {
+      return;
+    }
+    if (missingIndexes.has(STATUS_INDEX_NAME)) {
       await connection.execute(
         `ALTER TABLE recent_plays
         ADD INDEX ${STATUS_INDEX_NAME} (status, updated_at)`,
       );
-    } else {
-      const expectedColumns = ["status", "updated_at"];
-      const compatible = indexRows.length === expectedColumns.length
-        && indexRows.every((row, index) => (
-          Number(row.seqInIndex) === index + 1
-          && String(row.columnName) === expectedColumns[index]
-          && Number(row.nonUnique) === 1
-        ));
-      if (!compatible) {
-        throw new Error(`${STATUS_INDEX_NAME} 索引结构不兼容，请先人工迁移`);
-      }
     }
-
-    const [dramaNameIndexRows] = await connection.execute(
-      `SELECT
-        INDEX_NAME AS indexName,
-        SEQ_IN_INDEX AS seqInIndex,
-        COLUMN_NAME AS columnName,
-        NON_UNIQUE AS nonUnique
-      FROM information_schema.STATISTICS
-      WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME = 'recent_plays'
-        AND INDEX_NAME = ?
-      ORDER BY SEQ_IN_INDEX`,
-      [DRAMA_NAME_INDEX_NAME],
-    );
-
-    if (dramaNameIndexRows.length > 0) {
-      const compatible = dramaNameIndexRows.length === 1
-        && Number(dramaNameIndexRows[0].seqInIndex) === 1
-        && String(dramaNameIndexRows[0].columnName) === "drama_name"
-        && Number(dramaNameIndexRows[0].nonUnique) === 0;
-      if (!compatible) {
-        throw new Error(`${DRAMA_NAME_INDEX_NAME} 索引结构不兼容，请先人工迁移`);
-      }
+    if (!missingIndexes.has(DRAMA_NAME_INDEX_NAME)) {
       return;
     }
 
@@ -253,8 +298,8 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
     );
   }
 
-  async function initialize() {
-    await pool.query(`
+  async function createTable(connection) {
+    await connection.execute(`
       CREATE TABLE IF NOT EXISTS recent_plays (
         id CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
         detail_url TEXT NOT NULL,
@@ -263,6 +308,8 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         episode_index INT UNSIGNED NOT NULL,
         episode_number INT UNSIGNED NOT NULL,
         episode_title VARCHAR(200) NOT NULL,
+        progress_seconds DOUBLE NOT NULL DEFAULT 0,
+        duration_seconds DOUBLE NOT NULL DEFAULT 0,
         updated_at BIGINT UNSIGNED NOT NULL,
         status VARCHAR(16) NOT NULL DEFAULT 'active',
         deleted_at BIGINT UNSIGNED NULL DEFAULT NULL,
@@ -272,11 +319,21 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         KEY recent_plays_status_updated_at_idx (status, updated_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+  }
 
-    await withNamedLock(
+  function initialize() {
+    return withNamedLock(
       SCHEMA_LOCK_NAME,
       "最近播放表结构迁移繁忙，请稍后重试",
       ensureSoftDeleteSchema,
+    );
+  }
+
+  function migratePlaybackProgress() {
+    return withNamedLock(
+      SCHEMA_LOCK_NAME,
+      "最近播放表结构迁移繁忙，请稍后重试",
+      (connection) => ensureSoftDeleteSchema(connection, { progressOnly: true }),
     );
   }
 
@@ -290,14 +347,17 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         episode_index AS episodeIndex,
         episode_number AS episodeNumber,
         episode_title AS episodeTitle,
+        progress_seconds AS progressSeconds,
+        duration_seconds AS durationSeconds,
         updated_at AS updatedAt
       FROM recent_plays
       WHERE status = ?
-      ORDER BY updated_at DESC, id ASC
+      ORDER BY updated_at DESC, id DESC
       LIMIT ${limit}`,
       [ACTIVE_STATUS],
     );
-    return rows.map(mapRow);
+
+    return rows.filter((row) => normalizeCatalogDetailUrl(row.detailUrl)).map(mapRow);
   }
 
   function withWriteLock(operation) {
@@ -305,7 +365,7 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
   }
 
   async function upsert(input) {
-    const item = normalizeRecentPlay(input, searchOrigin);
+    const item = normalizeRecentPlay(input);
     const updatedAt = Number(now());
     return withWriteLock(async (connection) => {
       let transactionStarted = false;
@@ -315,8 +375,9 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
         await connection.execute(
           `INSERT INTO recent_plays (
             id, detail_url, drama_name, source_id, episode_index,
-            episode_number, episode_title, updated_at, status, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            episode_number, episode_title, progress_seconds, duration_seconds,
+            updated_at, status, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
           ON DUPLICATE KEY UPDATE
             detail_url = ?,
             drama_name = ?,
@@ -324,6 +385,8 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
             episode_index = ?,
             episode_number = ?,
             episode_title = ?,
+            progress_seconds = ?,
+            duration_seconds = ?,
             updated_at = ?,
             status = ?,
             deleted_at = NULL`,
@@ -335,6 +398,8 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
             item.episodeIndex,
             item.episodeNumber,
             item.episodeTitle,
+            item.progressSeconds,
+            item.durationSeconds,
             updatedAt,
             ACTIVE_STATUS,
             item.detailUrl,
@@ -343,6 +408,8 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
             item.episodeIndex,
             item.episodeNumber,
             item.episodeTitle,
+            item.progressSeconds,
+            item.durationSeconds,
             updatedAt,
             ACTIVE_STATUS,
           ],
@@ -420,12 +487,14 @@ function createRecentPlayStore({ pool, searchOrigin, maxItems = DEFAULT_MAX_ITEM
     clear,
     initialize,
     list,
+    migratePlaybackProgress,
     remove,
     upsert,
   };
 }
 
 module.exports = {
+  MAX_PLAYBACK_SECONDS,
   createRecentPlayStore,
   normalizeRecentPlay,
 };

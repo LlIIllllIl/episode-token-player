@@ -18,13 +18,12 @@ function createHandler(aiChatService, chatUserMessageStore) {
   return createApiHandler({
     config: {
       playerToken: TOKEN,
-      accessLogTrustedProxies: ["127.0.0.1", "::1"],
     },
     aiChatService,
     chatUserMessageStore,
     recentPlayStore: {},
     announcementStore: {},
-    tskscnService: {},
+    catalogService: {},
   });
 }
 
@@ -60,7 +59,7 @@ test("AI 对话接口要求播放器鉴权且只接受 POST", async () => {
   });
 });
 
-test("AI 对话接口转发产品 SSE 事件并传入可信客户端 IP", async () => {  const calls = [];
+test("AI 对话接口转发产品 SSE 事件并传入连接客户端 IP", async () => {  const calls = [];
   const aiChatService = {
     async openStream(input, options) {
       calls.push({ input, options });
@@ -96,7 +95,7 @@ test("AI 对话接口转发产品 SSE 事件并传入可信客户端 IP", async 
       persona: "pangbao",
       messages: [{ role: "user", content: "你好" }],
     });
-    assert.equal(calls[0].options.clientKey, "203.0.113.8");
+    assert.equal(calls[0].options.clientKey, "127.0.0.1");
     assert.equal(calls[0].options.signal instanceof AbortSignal, true);
   });
 });
@@ -143,7 +142,7 @@ test("AI 对话接口只保存本次用户输入，不保存历史和 AI 输出"
   }, chatUserMessageStore);
 
   assert.deepEqual(storedMessages, [{
-    ip: "203.0.113.8",
+    ip: "127.0.0.1",
     persona: "pangbao",
     content: "本次用户输入",
   }]);
@@ -256,13 +255,12 @@ test("静默期按配置间隔发送 SSE 心跳注释行", async () => {
   const handler = createApiHandler({
     config: {
       playerToken: TOKEN,
-      accessLogTrustedProxies: ["127.0.0.1", "::1"],
       aiHeartbeatMs: 20,
     },
     aiChatService,
     recentPlayStore: {},
     announcementStore: {},
-    tskscnService: {},
+    catalogService: {},
   });
 
   const server = http.createServer((req, res) => {
@@ -349,12 +347,12 @@ test("drama_search 的 activity 与 results 事件原样透传", async () => {
         yield {
           type: "results",
           keyword: "繁花",
-          items: [{ title: "繁花", detailUrl: "https://tskscn.com/mobile/ob/1.html" }],
+          items: [{ title: "繁花", detailUrl: "/dytt/vod/1.html" }],
           pagination: {
             currentPage: 1,
             totalPages: 2,
             previous: null,
-            next: { page: 2, url: "https://tskscn.com/mobile/search/-------------.html?wd=%E7%B9%81%E8%8A%B1&page=2" },
+            next: { page: 2, url: "/all/search?wd=%E7%B9%81%E8%8A%B1&page=2" },
           },
         };
       }());
@@ -374,7 +372,7 @@ test("drama_search 的 activity 与 results 事件原样透传", async () => {
     assert.match(body, /event: results\ndata: /);
     assert.match(body, /"keyword":"繁花"/);
     assert.match(body, /"totalPages":2/);
-    assert.match(body, /"next":\{"page":2,"url":"https:\/\/tskscn\.com\/mobile\/search\/[^\"]+page=2"\}/);
+    assert.match(body, /"next":\{"page":2,"url":"\/all\/search\?[^\"]+page=2"\}/);
     assert.match(body, /event: done\ndata: \{\}/);
   });
 });

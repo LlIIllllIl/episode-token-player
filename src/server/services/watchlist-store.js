@@ -34,9 +34,9 @@ function cleanOptionalString(value, label, maxLength) {
   return text;
 }
 
-function normalizeDetailUrl(value, searchOrigin) {
+function normalizeDetailUrl(value) {
   const raw = cleanRequiredString(value, "详情地址", 2048);
-  const normalized = normalizeCatalogDetailUrl(raw, searchOrigin);
+  const normalized = normalizeCatalogDetailUrl(raw);
   if (!normalized) {
     throw validationError("详情地址不属于允许的片库");
   }
@@ -60,9 +60,9 @@ function normalizeCoverUrl(value) {
   }
 }
 
-function normalizeWatchlistItem(input, searchOrigin) {
+function normalizeWatchlistItem(input) {
   const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
-  const detailUrl = normalizeDetailUrl(source.detailUrl, searchOrigin);
+  const detailUrl = normalizeDetailUrl(source.detailUrl);
   return {
     id: crypto.createHash("sha256").update(detailUrl).digest("hex"),
     detailUrl,
@@ -89,7 +89,7 @@ function mapRow(row) {
   };
 }
 
-function createWatchlistStore({ pool, searchOrigin, now = Date.now }) {
+function createWatchlistStore({ pool, now = Date.now }) {
   if (!pool) {
     throw new Error("watchlist store requires a MySQL pool");
   }
@@ -217,11 +217,11 @@ function createWatchlistStore({ pool, searchOrigin, now = Date.now }) {
       FROM watchlist_items
       ORDER BY updated_at DESC, id ASC`,
     );
-    return rows.map(mapRow);
+    return rows.filter((row) => normalizeCatalogDetailUrl(row.detailUrl)).map(mapRow);
   }
 
   async function upsert(input) {
-    const item = normalizeWatchlistItem(input, searchOrigin);
+    const item = normalizeWatchlistItem(input);
     const updatedAt = Number(now());
 
     return withNamedLock(

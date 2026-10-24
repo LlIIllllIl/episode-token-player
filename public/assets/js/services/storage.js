@@ -1,5 +1,5 @@
 import { STORAGE_KEYS } from "../core/constants.js?v=auth-message-fix-20260705";
-import { normalizePlaylist, normalizeSourceDetail } from "../core/normalizers.js?v=auth-message-fix-20260705";
+import { normalizePlaylist, normalizeSourceDetail } from "../core/normalizers.js?v=vod-only-20261024";
 
 export function saveToken(token) {
   localStorage.setItem(STORAGE_KEYS.token, token);
@@ -54,4 +54,44 @@ export function clearPlaybackCache() {
   clearCurrentEpisode();
   localStorage.removeItem(STORAGE_KEYS.playlist);
   localStorage.removeItem(STORAGE_KEYS.sourceDetail);
+}
+
+export function saveVolume(volume) {
+  if (typeof volume === "number" && volume >= 0 && volume <= 1) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.volume, String(volume));
+    } catch {
+      // 隐私模式或存储配额不足不能打断播放。
+    }
+  }
+}
+
+export function restoreVolume() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.volume);
+    if (saved === null) {
+      return null;
+    }
+    const volume = Number(saved);
+    return Number.isFinite(volume) && volume >= 0 && volume <= 1 ? volume : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMuted(muted) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.muted, muted ? "1" : "0");
+  } catch {
+    // 存储不可用时仍保留当前播放器中的设置。
+  }
+}
+
+export function restoreMuted() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.muted);
+    return saved === "1";
+  } catch {
+    return false;
+  }
 }

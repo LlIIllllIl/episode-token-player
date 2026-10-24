@@ -168,10 +168,6 @@ function parsePublicSearchPage(body, publicOrigin, requestedPage) {
   };
 }
 
-function delay(ms) {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
-}
-
 function parseApiPayload(body, providerName) {
   let payload;
 
@@ -369,17 +365,13 @@ function createVodApiService({
   providerId,
   providerName,
   apiBaseUrl,
-  canonicalOrigin,
   publicSearchEnabled = false,
   publicSearchOrigin = "",
   publicSearchCacheTtlMs = 15 * 60 * 1000,
-  publicSearchMinIntervalMs = 3000,
   fetchText,
   searchRequestTimeoutMs,
-  searchRetryLimit,
   searchCacheTtlMs,
   detailRequestTimeoutMs,
-  detailRetryLimit,
   detailCacheTtlMs,
   detailStaleTtlMs,
 }) {
@@ -392,12 +384,11 @@ function createVodApiService({
 
   const normalizedProviderName = stripTags(providerName || providerId).slice(0, 120) || providerId;
   const apiBase = normalizeBaseUrl(apiBaseUrl, `${normalizedProviderName} API_BASE_URL`);
-  const canonicalBase = normalizeBaseUrl(canonicalOrigin, "SEARCH_ORIGIN");
   const publicSearchBase = publicSearchEnabled
     ? normalizeBaseUrl(publicSearchOrigin, `${normalizedProviderName} PUBLIC_SEARCH_ORIGIN`)
     : null;
   const normalizedApiBaseUrl = apiBase.toString();
-  const normalizedCanonicalOrigin = canonicalBase.origin;
+  const internalOrigin = "http://catalog.internal";
   const normalizedPublicSearchOrigin = publicSearchBase?.origin || "";
   const searchPath = `/${providerId}/search`;
   const searchCache = createTtlCache({ ttlMs: searchCacheTtlMs, maxSize: 100 });
@@ -407,8 +398,6 @@ function createVodApiService({
     staleTtlMs: Number(detailStaleTtlMs || 0),
     maxSize: 100,
   });
-  let publicSearchQueue = Promise.resolve();
-  let publicSearchLastRequestAt = 0;
 
   function parseSearchPageRoute(rawRoute) {
     const route = String(rawRoute || "").trim();
@@ -417,8 +406,8 @@ function createVodApiService({
     }
 
     try {
-      const url = new URL(route, normalizedCanonicalOrigin);
-      return url.origin === normalizedCanonicalOrigin && !url.hash ? url : null;
+      const url = new URL(route, internalOrigin);
+      return url.origin === internalOrigin && !url.hash ? url : null;
     } catch {
       return null;
     }
@@ -476,33 +465,20 @@ function createVodApiService({
   }
 
   async function fetchPublicSearchPage(keyword, requestedPage) {
-    const execute = async () => {
-      const now = Date.now();
-      const waitMs = Math.max(0, publicSearchMinIntervalMs - (now - publicSearchLastRequestAt));
-      await delay(waitMs);
-      publicSearchLastRequestAt = Date.now();
-
-      const requestUrl = buildPublicSearchUrl(keyword, requestedPage, normalizedPublicSearchOrigin);
-      const response = await fetchText(requestUrl, {
-        referer: `${normalizedPublicSearchOrigin}/`,
-        timeoutMs: searchRequestTimeoutMs,
-        attempts: 0,
-      });
-      assertPublicSearchResponse(response.finalUrl, response.body);
-      const publicPage = parsePublicSearchPage(
-        response.body,
-        normalizedPublicSearchOrigin,
-        requestedPage,
-      );
-      if (publicPage.pageVerified && publicPage.currentPage !== requestedPage) {
-        throw new Error(`${normalizedProviderName}公开搜索返回了错误页码`);
-      }
-      return publicPage;
-    };
-
-    const task = publicSearchQueue.then(execute, execute);
-    publicSearchQueue = task.catch(() => {});
-    return task;
+    const requestUrl = buildPublicSearchUrl(keyword, requestedPage, normalizedPublicSearchOrigin);
+    const response = await fetchText(requestUrl, {
+      timeoutMs: searchRequestTimeoutMs,
+    });
+    assertPublicSearchResponse(response.finalUrl, response.body);
+    const publicPage = parsePublicSearchPage(
+      response.body,
+      normalizedPublicSearchOrigin,
+      requestedPage,
+    );
+    if (publicPage.pageVerified && publicPage.currentPage !== requestedPage) {
+      throw new Error(`${normalizedProviderName}公开搜索返回了错误页码`);
+    }
+    return publicPage;
   }
 
   async function searchPublicCatalog(keyword, requestedPage) {
@@ -552,9 +528,7 @@ function createVodApiService({
         ids: batch.join(","),
       });
       const response = await fetchText(requestUrl, {
-        referer: normalizedApiBaseUrl,
         timeoutMs: detailRequestTimeoutMs,
-        attempts: Math.max(0, Number(detailRetryLimit || 0)),
       });
       assertResponseOrigin(response.finalUrl);
       const payload = parseApiPayload(response.body, normalizedProviderName);
@@ -602,7 +576,7 @@ function createVodApiService({
         return detail ? mergeSearchDetail(result, detail) : result;
       });
     } catch {
-      // 详情补全是增强路径，失败时仍返回列表结果并保留原站回退语义。
+      // 详情补全失败时仍返回已有的采集列表结果。
       return results;
     }
   }
@@ -624,9 +598,7 @@ function createVodApiService({
         pg: requestedPage,
       });
       const response = await fetchText(requestUrl, {
-        referer: normalizedApiBaseUrl,
         timeoutMs: searchRequestTimeoutMs,
-        attempts: Math.max(0, Number(searchRetryLimit || 0)),
       });
       assertResponseOrigin(response.finalUrl);
       const payload = parseApiPayload(response.body, normalizedProviderName);
@@ -693,7 +665,6 @@ function createVodApiService({
     const episodes = source.episodes.map((episode) => ({
       number: episode.number,
       title: episode.title,
-      playUrl: "",
       mediaUrl: isHlsUrl(episode.url) ? episode.url : "",
       url: episode.url,
       resolved: true,
@@ -711,22 +682,15 @@ function createVodApiService({
       sourceName: source.sourceName,
       episodePanelTitle: `${dramaName} · ${source.sourceName}`,
       episodeCountText: `共 ${episodes.length} 集`,
-      lazyResolve: false,
       episodes,
     };
-  }
-
-  async function resolveEpisode() {
-    throw validationError(`${normalizedProviderName}已返回播放直链，无需再次解析`);
   }
 
   return {
     getDetail,
     importSource,
     ownsDetailUrl,
-    ownsPlayUrl: () => false,
     ownsSearchPageUrl,
-    resolveEpisode,
     search,
   };
 }

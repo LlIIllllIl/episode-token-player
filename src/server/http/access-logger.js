@@ -4,17 +4,8 @@ const fs = require("fs");
 const net = require("node:net");
 const path = require("path");
 
-const DEFAULT_TRUSTED_PROXY_IPS = ["127.0.0.1", "::1"];
 const MAX_PARAM_VALUE_LENGTH = 1000;
 const SENSITIVE_PARAM_PATTERN = /(authorization|auth|password|passwd|secret|token|cookie|credential|session|jwt|api[_-]?key|signature)/i;
-
-function firstHeaderValue(value) {
-  if (Array.isArray(value)) {
-    return value[0] || "";
-  }
-
-  return String(value || "");
-}
 
 function normalizeIp(rawIp) {
   let ip = String(rawIp || "").trim();
@@ -34,44 +25,11 @@ function normalizeIp(rawIp) {
   return net.isIP(normalized) ? normalized : "";
 }
 
-function createTrustedProxySet(values = DEFAULT_TRUSTED_PROXY_IPS) {
-  const items = values instanceof Set
-    ? [...values]
-    : (Array.isArray(values) ? values : String(values || "").split(","));
-  return new Set(items.map(normalizeIp).filter(Boolean));
-}
-
-function getClientIp(req, trustedProxyIps = DEFAULT_TRUSTED_PROXY_IPS) {
-  const headers = req.headers || {};
-  const trustedProxies = trustedProxyIps instanceof Set
-    ? trustedProxyIps
-    : createTrustedProxySet(trustedProxyIps);
+function getClientIp(req) {
   const remoteIp = [req.socket?.remoteAddress, req.connection?.remoteAddress]
     .map(normalizeIp)
     .find(Boolean);
-
-  if (!remoteIp || !trustedProxies.has(remoteIp)) {
-    return remoteIp || "unknown";
-  }
-
-  const realIp = normalizeIp(firstHeaderValue(headers["x-real-ip"]));
-  if (realIp && !trustedProxies.has(realIp)) {
-    return realIp;
-  }
-
-  const forwardedIps = firstHeaderValue(headers["x-forwarded-for"])
-    .split(",")
-    .map(normalizeIp)
-    .filter(Boolean);
-
-  // 从最近一跳向客户端回溯，跳过明确配置为可信的代理地址。
-  for (let index = forwardedIps.length - 1; index >= 0; index -= 1) {
-    if (!trustedProxies.has(forwardedIps[index])) {
-      return forwardedIps[index];
-    }
-  }
-
-  return remoteIp;
+  return remoteIp || "unknown";
 }
 
 function getRequestPath(req) {
@@ -133,12 +91,10 @@ function shouldLogAccess(req) {
 function createAccessLogger({
   accessLogEnabled = true,
   accessLogFile,
-  accessLogTrustedProxies = DEFAULT_TRUSTED_PROXY_IPS,
 }, { accessLogStore } = {}) {
   const logFile = accessLogFile ? path.resolve(accessLogFile) : "";
   const logDir = logFile ? path.dirname(logFile) : "";
   const hasDatabaseStore = typeof accessLogStore?.append === "function";
-  const trustedProxyIps = createTrustedProxySet(accessLogTrustedProxies);
 
   if (!accessLogEnabled || (!logFile && !hasDatabaseStore)) {
     return function noopAccessLogger() {};
@@ -208,7 +164,7 @@ function createAccessLogger({
     const startedAt = Date.now();
     const entryBase = {
       time: new Date(startedAt).toISOString(),
-      ip: getClientIp(req, trustedProxyIps),
+      ip: getClientIp(req),
       method: req.method || "GET",
       path: getRequestPath(req),
       params: getRequestParams(req),

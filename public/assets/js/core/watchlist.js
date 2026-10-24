@@ -1,4 +1,4 @@
-import { canonicalCatalogDetailUrl } from "./catalog-url.js?v=relative-vod-detail-20260829";
+import { canonicalCatalogDetailUrl } from "./catalog-url.js?v=vod-only-20261024";
 
 const WATCHLIST_KEY_PATTERN = /^[a-f0-9]{64}$/;
 

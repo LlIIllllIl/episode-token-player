@@ -1,7 +1,7 @@
 // vidstack（约 848KB）+ hls.js（约 522KB 压缩后）只有真正播放时才需要。
 // 静态导入会让登录页和搜索页也付下载、解析、编译字节码的代价，因此这里做
 // 单飞动态导入，并用意图序号丢弃等待期间已失效的播放请求。
-const MODULE_URL = "./unified-media-player.js?v=lazy-player-frontflush-20260901";
+const MODULE_URL = "./unified-media-player.js?v=vod-only-20261024";
 
 let modulePromise = null;
 let loadedModule = null;

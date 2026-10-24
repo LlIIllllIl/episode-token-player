@@ -126,7 +126,7 @@ test("移动端搜索结果使用竖版海报卡片并支持横向滑动", async
   assert.match(mobileSource, /\.result-watchlist-toggle\s*\{[\s\S]*?width: 100%;[\s\S]*?min-height: 44px;/);
 });
 
-test("播放切换交给 Vidstack 重置直链源并取消过期解析", async () => {
+test("播放切换交给 Vidstack 重置直链源并取消过期准备任务", async () => {
   const [playerSource, appSource] = await Promise.all([
     fs.readFile(path.join(__dirname, "../public/assets/js/views/player-view.js"), "utf8"),
     fs.readFile(path.join(__dirname, "../public/assets/js/app.js"), "utf8"),
@@ -135,8 +135,8 @@ test("播放切换交给 Vidstack 重置直链源并取消过期解析", async (
   assert.match(playerSource, /function useUnifiedVideo\([\s\S]*?showUnifiedPlaybackSurface\(dom\)/);
   assert.doesNotMatch(playerSource, /function useUnifiedVideo\([\s\S]*?resetPlaybackSurface\(dom\)[\s\S]*?setUnifiedMediaSource/);
   assert.match(playerSource, /function useWebPlayer\(dom, url\) \{[\s\S]*?resetPlaybackSurface\(dom\)/);
-  assert.match(appSource, /activeEpisodeResolveController\?\.abort\(\)/);
-  assert.match(appSource, /pendingEpisodeResolves\.get\(playUrl\) === entry/);
+  assert.match(appSource, /activePlaybackController\?\.abort\(\)/);
+  assert.doesNotMatch(appSource, /api\/resolve|requestEpisodeResolve/);
 });
 
 // mascot 链路此前缺少版本串约定：改 mascot-markdown.js 不会触发缓存失效。

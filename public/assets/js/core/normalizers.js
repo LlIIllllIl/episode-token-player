@@ -14,7 +14,6 @@ function normalizeEpisode(item, index, total) {
   const isLegacyUrl = typeof item === "string";
   const source = isLegacyUrl ? { url: item, resolved: true } : item || {};
   const url = toCleanString(source.url);
-  const playUrl = toCleanString(source.playUrl);
   const mediaUrl = toCleanString(source.mediaUrl);
   const number = Number(source.number || index + 1);
 
@@ -23,9 +22,8 @@ function normalizeEpisode(item, index, total) {
     number: Number.isFinite(number) && number > 0 ? number : index + 1,
     title: toCleanString(source.title) || formatEpisodeTitle(index, total),
     url,
-    playUrl,
     mediaUrl,
-    resolved: Boolean(source.resolved || (url && !playUrl)),
+    resolved: Boolean(url),
   };
 }
 
@@ -33,7 +31,7 @@ export function normalizePlaylist(data = {}) {
   const rawEpisodes = Array.isArray(data.episodes) ? data.episodes : [];
   const episodes = rawEpisodes
     .map((item, index) => normalizeEpisode(item, index, rawEpisodes.length))
-    .filter((episode) => episode.url || episode.playUrl);
+    .filter((episode) => episode.url);
   const dramaName = data.dramaName || data.title || PAGE_COPY.loginTitle;
 
   return {
@@ -43,21 +41,8 @@ export function normalizePlaylist(data = {}) {
     sourceName: data.sourceName || "",
     episodePanelTitle: data.episodePanelTitle || `${dramaName} 选集`,
     episodeCountText: data.episodeCountText || `共 ${episodes.length} 集`,
-    lazyResolve: Boolean(data.lazyResolve),
     episodes,
   };
-}
-
-export function normalizeResolvedEpisode(currentEpisode, data = {}) {
-  return normalizeEpisode(
-    {
-      ...currentEpisode,
-      ...data,
-      resolved: true,
-    },
-    currentEpisode.index || 0,
-    1,
-  );
 }
 
 export function normalizeSourceDetail(detail = {}, fallbackDramaName = "") {

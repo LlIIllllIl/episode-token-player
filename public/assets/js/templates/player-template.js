@@ -50,6 +50,10 @@ export function createPlayerTemplate() {
             <p class="muted">正在播放 · 胖宝陪看中</p>
             <h2 id="nowTitle">未选择</h2>
             <p id="playerStatus" class="player-status" role="status" aria-live="polite" aria-atomic="true">等待播放</p>
+            <div id="playbackRecoveryActions" class="playback-recovery-actions hidden">
+              <button id="retryPlaybackButton" type="button">重试本集</button>
+              <button id="switchPlaybackSourceButton" type="button">切换播放源</button>
+            </div>
           </div>
         </div>
       </article>

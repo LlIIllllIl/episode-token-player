@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { createVodApiService } = require("../src/server/services/dytt-service");
 
-const SEARCH_ORIGIN = "https://tskscn.com";
+const UPSTREAM_ORIGIN = "https://api.example";
 const API_BASE_URL = "https://caiji.dyttzyapi.com/api.php/provide/vod/";
 
 function createService(fetchText, overrides = {}) {
@@ -12,19 +12,15 @@ function createService(fetchText, overrides = {}) {
     providerId: "dytt",
     providerName: "电影天堂",
     apiBaseUrl: API_BASE_URL,
-    canonicalOrigin: SEARCH_ORIGIN,
     fetchText,
     searchRequestTimeoutMs: 1000,
-    searchRetryLimit: 0,
     searchCacheTtlMs: 60000,
     detailRequestTimeoutMs: 1000,
-    detailRetryLimit: 0,
     detailCacheTtlMs: 60000,
     detailStaleTtlMs: 0,
     publicSearchEnabled: true,
     publicSearchOrigin: "https://dyttzyw.com",
     publicSearchCacheTtlMs: 60000,
-    publicSearchMinIntervalMs: 0,
     ...overrides,
   });
 }
@@ -91,8 +87,6 @@ test("DYTT API 无结果时通过公开站演员搜索提取 ID，并用 API 批
   const publicRequest = requests[1];
   assert.equal(new URL(publicRequest.url).pathname, "/index.php/vod/search.html");
   assert.equal(new URL(publicRequest.url).searchParams.get("wd"), "邱以太");
-  assert.equal(publicRequest.options.referer, "https://dyttzyw.com/");
-  assert.equal(publicRequest.options.attempts, 0);
   assert.equal(new URL(requests[2].url).searchParams.get("ids"), "83819");
 
   const detail = await service.getDetail(result.results[0].detailUrl);
@@ -286,7 +280,6 @@ test("DYTT 搜索映射结果并生成内部分页链接，不过滤 type_id=34"
           ],
         }),
         finalUrl: url,
-        upstreamProxy: "direct",
       };
     }
     return {
@@ -314,7 +307,6 @@ test("DYTT 搜索映射结果并生成内部分页链接，不过滤 type_id=34"
         ],
       }),
       finalUrl: url,
-      upstreamProxy: "direct",
     };
   });
 
@@ -334,18 +326,16 @@ test("DYTT 搜索映射结果并生成内部分页链接，不过滤 type_id=34"
   assert.equal(first.pagination.next.page, 2);
   assert.equal(first.pagination.next.url, "/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=2");
   assert.equal(service.ownsSearchPageUrl(first.pagination.next.url), true);
-  assert.equal(service.ownsSearchPageUrl(`${SEARCH_ORIGIN}/dytt/search?wd=x&page=2`), false);
+  assert.equal(service.ownsSearchPageUrl(`${UPSTREAM_ORIGIN}/dytt/search?wd=x&page=2`), false);
 
   const searchRequestUrl = new URL(requests[0].url);
   assert.equal(searchRequestUrl.origin + searchRequestUrl.pathname, API_BASE_URL);
   assert.equal(searchRequestUrl.searchParams.get("ac"), "list");
   assert.equal(searchRequestUrl.searchParams.get("wd"), "测试");
   assert.equal(searchRequestUrl.searchParams.get("pg"), "1");
-  assert.equal(requests[0].options.referer, API_BASE_URL);
   const detailRequestUrl = new URL(requests[1].url);
   assert.equal(detailRequestUrl.searchParams.get("ac"), "detail");
   assert.equal(detailRequestUrl.searchParams.get("ids"), "34,35");
-  assert.equal(requests[1].options.referer, API_BASE_URL);
 
   const cachedDetail = await service.getDetail("/dytt/vod/34.html");
   assert.equal(cachedDetail.actors, "演员甲,演员乙");
@@ -406,7 +396,7 @@ test("DYTT 搜索拒绝伪造的分页链接", async () => {
   await assert.rejects(
     service.search("测试", {
       page: 2,
-      pageUrl: `${SEARCH_ORIGIN}/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=2`,
+      pageUrl: `${UPSTREAM_ORIGIN}/dytt/search?wd=%E6%B5%8B%E8%AF%95&page=2`,
     }),
     /只允许/,
   );
@@ -443,7 +433,6 @@ test("DYTT 详情解析多播放源并默认优先 M3U8 直播", async () => {
         }],
       }),
       finalUrl: url,
-      upstreamProxy: "direct",
     };
   });
   const detailUrl = "/dytt/vod/83819.html";
@@ -458,11 +447,9 @@ test("DYTT 详情解析多播放源并默认优先 M3U8 直播", async () => {
   assert.deepEqual(detail.sources.map((source) => source.count), [2, 1]);
   assert.equal(imported.dramaName, "列表页剧名");
   assert.equal(imported.sourceId, "dyttm3u8");
-  assert.equal(imported.lazyResolve, false);
   assert.deepEqual(imported.episodes[0], {
     number: 1,
     title: "第1集",
-    playUrl: "",
     mediaUrl: "https://media.example/1/index.m3u8",
     url: "https://media.example/1/index.m3u8",
     resolved: true,
@@ -472,8 +459,8 @@ test("DYTT 详情解析多播放源并默认优先 M3U8 直播", async () => {
   assert.equal(cloud.episodes[0].mediaUrl, "");
   assert.equal(cloud.episodes[0].url, "https://share.example/episode-1");
   assert.equal(service.ownsDetailUrl(detailUrl), true);
-  assert.equal(service.ownsDetailUrl(`${SEARCH_ORIGIN}${detailUrl}`), false);
-  assert.equal(service.ownsDetailUrl(`${SEARCH_ORIGIN}/mobile/ob/83819.html`), false);
+  assert.equal(service.ownsDetailUrl(`${UPSTREAM_ORIGIN}${detailUrl}`), false);
+  assert.equal(service.ownsDetailUrl("/other/vod/83819.html"), false);
 });
 
 test("DYTT 详情必须精确匹配 vod_id，并拒绝无效响应和跨域重定向", async () => {

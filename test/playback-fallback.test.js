@@ -20,7 +20,7 @@ test("DYTT M3U8 播放失败时选择电影天堂云作为兜底", async () => {
   assert.equal(fallback?.sourceId, "dytt");
   assert.equal(
     findDyttCloudFallback({
-      detailUrl: "https://tskscn.com/mobile/ob/83819.html",
+      detailUrl: "/other/vod/83819.html",
       currentSourceId: "dyttm3u8",
       sources: [{ sourceId: "dytt", sourceName: "电影天堂云", count: 7 }],
     }),
@@ -36,7 +36,7 @@ test("DYTT M3U8 播放失败时选择电影天堂云作为兜底", async () => {
   );
   assert.equal(
     findDyttCloudFallback({
-      detailUrl: "https://tskscn.com/dytt/vod/83819.html",
+      detailUrl: "https://api.example/dytt/vod/83819.html",
       currentSourceId: "dyttm3u8",
       sources: [{ sourceId: "dytt", sourceName: "电影天堂云", count: 7 }],
     }),

@@ -1,4 +1,19 @@
+import { copyAddress, mountContextMenu, safeActionUrl } from "../features/context-menu.js?v=ui-enhancements-20260908";
+
+const searchLifecycles = new WeakMap();
+
+export function destroySearchResults(dom) {
+  searchLifecycles.get(dom.searchResults)?.forEach(dispose => dispose());
+  searchLifecycles.delete(dom.searchResults);
+}
+
+function clearSearchLoading(dom) {
+  dom.searchResults.classList.remove("is-loading");
+  dom.searchResults.removeAttribute("aria-busy");
+}
+
 export function resetSearchUi(dom, setSearchMessage) {
+  destroySearchResults(dom);
   dom.searchResults.innerHTML = "";
   dom.searchResults.classList.add("hidden");
   dom.searchResults.classList.remove("is-loading");
@@ -6,7 +21,7 @@ export function resetSearchUi(dom, setSearchMessage) {
   setSearchMessage("");
 }
 
-function buildCover(item) {
+function buildCover(item, disposers) {
   const coverWrap = document.createElement("span");
   coverWrap.className = "result-cover";
 
@@ -17,17 +32,66 @@ function buildCover(item) {
   }
 
   const image = document.createElement("img");
-  image.src = item.cover;
+  let disposed = false;
+  let settled = false;
   image.alt = `${item.title || "剧集"} 剧照`;
   image.loading = "lazy";
+  image.decoding = "async";
   image.referrerPolicy = "no-referrer";
-  image.addEventListener("error", () => {
+  coverWrap.classList.add("is-loading");
+  function loaded() {
+    if (disposed || settled) return;
+    settled = true;
+    coverWrap.classList.remove("is-loading");
+    coverWrap.classList.add("is-loaded");
+  }
+  function failed() {
+    if (disposed || settled) return;
+    settled = true;
     image.remove();
+    coverWrap.classList.remove("is-loading");
     coverWrap.classList.add("is-empty");
     coverWrap.textContent = "剧照失效";
-  });
+  }
+  image.addEventListener("load", loaded);
+  image.addEventListener("error", failed);
   coverWrap.appendChild(image);
+  image.src = item.cover;
+  // Cached images can finish before a later render frame. A complete image
+  // with no natural width is a failure, not an invisible permanent skeleton.
+  if (image.complete) queueMicrotask(() => image.naturalWidth > 0 ? loaded() : failed());
+  disposers.push(() => {
+    disposed = true;
+    image.removeEventListener("load", loaded);
+    image.removeEventListener("error", failed);
+  });
   return coverWrap;
+}
+
+export function renderSearchLoading(dom, message = "正在搜索…") {
+  destroySearchResults(dom);
+  dom.searchResults.replaceChildren();
+  dom.searchResults.classList.remove("hidden");
+  dom.searchResults.classList.add("is-loading");
+  dom.searchResults.setAttribute("aria-busy", "true");
+  const status = document.createElement("p");
+  status.className = "enhancement-loading-status";
+  status.setAttribute("role", "status");
+  status.textContent = message;
+  const list = document.createElement("div");
+  list.className = "result-list";
+  list.setAttribute("aria-hidden", "true");
+  for (let index = 0; index < 6; index += 1) {
+    const card = document.createElement("div");
+    const cover = document.createElement("span");
+    const lines = document.createElement("span");
+    card.className = "result-item result-skeleton";
+    cover.className = "result-cover";
+    lines.className = "result-skeleton-lines";
+    card.append(cover, lines);
+    list.appendChild(card);
+  }
+  dom.searchResults.append(status, list);
 }
 
 function buildActors(actorsText) {
@@ -178,7 +242,11 @@ export function renderSearchResults(
   setSearchMessage,
   options = {},
 ) {
+  destroySearchResults(dom);
+  clearSearchLoading(dom);
   dom.searchResults.innerHTML = "";
+  const disposers = [];
+  searchLifecycles.set(dom.searchResults, disposers);
 
   if (!results.length) {
     dom.searchResults.classList.add("hidden");
@@ -189,7 +257,7 @@ export function renderSearchResults(
   const list = document.createElement("div");
   list.className = "result-list";
 
-  results.forEach((item) => {
+  results.forEach((item, index) => {
     const article = document.createElement("article");
     const playButton = document.createElement("button");
     const body = document.createElement("span");
@@ -199,6 +267,7 @@ export function renderSearchResults(
     const desc = document.createElement("span");
 
     article.className = "result-item";
+    article.dataset.index = String(index);
     playButton.type = "button";
     playButton.className = "result-play";
     body.className = "result-body";
@@ -215,7 +284,7 @@ export function renderSearchResults(
     if (meta.textContent) body.append(meta);
     if (actors) body.append(actors);
     if (desc.textContent) body.append(desc);
-    playButton.append(buildCover(item), body);
+    playButton.append(buildCover(item, disposers), body);
     playButton.addEventListener("click", () => onSelect(item, playButton));
     article.append(
       playButton,
@@ -229,6 +298,28 @@ export function renderSearchResults(
   });
 
   dom.searchResults.appendChild(list);
+  const menu = mountContextMenu(list, {
+    selector: ".result-play",
+    isEnabled: button => !button.disabled && dom.searchResults.getAttribute("aria-busy") !== "true",
+    onError: error => setSearchMessage(error.message || "操作失败", "warn"),
+    onMessage: message => setSearchMessage(message, "ok"),
+    getItems(button) {
+      const article = button.closest(".result-item");
+      const item = results[Number(article.dataset.index)];
+      const watchlistButton = article.querySelector(".result-watchlist-toggle");
+      const active = options.isWatchlisted?.(item.detailUrl) ?? watchlistButton.getAttribute("aria-pressed") === "true";
+      const url = safeActionUrl(item.detailUrl);
+      return [
+        {
+          label: active ? "已加入待看" : "加入待看",
+          disabled: active || !options.onToggleWatchlist || watchlistButton.disabled,
+          run: () => options.onToggleWatchlist(item, watchlistButton),
+        },
+        { label: "复制地址", disabled: !url, run: async () => { await copyAddress(url, list.ownerDocument); return "地址已复制"; } },
+      ];
+    },
+  });
+  disposers.push(() => menu.destroy());
   const paginationElement = buildPagination(pagination, onPage);
   if (paginationElement) {
     dom.searchResults.appendChild(paginationElement);

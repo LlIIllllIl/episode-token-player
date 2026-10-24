@@ -2,7 +2,7 @@ import { PAGE_COPY, ROUTES } from "../core/constants.js?v=auth-message-fix-20260
 import {
   clearUnifiedMediaSource,
   preloadUnifiedMediaPlayer,
-} from "../services/unified-media-player-loader.js?v=lazy-player-frontflush-20260901";
+} from "../services/unified-media-player-loader.js?v=vod-only-20261024";
 
 const MESSAGE_TYPES = ["warn", "error", "ok", "success"];
 
