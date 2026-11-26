@@ -99,8 +99,15 @@
 
   .search-empty-state {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 16px;
     margin-top: 8px;
+  }
+
+  .search-history,
+  .search-recent-section {
+    min-width: 0;
   }
 
   .search-history-head,
@@ -217,6 +224,7 @@
 
   .search-recent-card-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     flex: 1;
     min-width: 0;
     gap: 4px;
@@ -243,6 +251,8 @@
 
   .search-recent-progress {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 4px;
     margin-top: 4px;
   }
@@ -258,7 +268,7 @@
     display: block;
     width: var(--progress-width, 0%);
     height: 100%;
-    background: var(--brand-pink-deep);
+    background: linear-gradient(90deg, var(--brand-pink), var(--brand-purple));
   }
 
   .search-recent-card-time {
@@ -2372,6 +2382,101 @@
   @media (prefers-reduced-motion: reduce) {
     .mascot-chat-prompt-chip {
       transition: none;
+    }
+  }
+
+  /* =========================================================
+     双担紧凑歌词票根底栏（单行不喧宾夺主）
+     ========================================================= */
+  .fan-ticket-strip {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    min-height: 42px;
+    padding: 8px 12px;
+    border: 1px dashed rgba(149, 103, 199, 0.38);
+    border-radius: var(--radius-md);
+    background: linear-gradient(90deg, rgba(255, 216, 233, 0.24), rgba(233, 220, 246, 0.28));
+    color: var(--ink-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+  }
+
+  .fan-ticket-strip.is-sulong {
+    border-color: rgba(255, 79, 154, 0.42);
+  }
+
+  .fan-ticket-strip.is-pangbao {
+    border-color: rgba(149, 103, 199, 0.48);
+  }
+
+  .fan-ticket-strip:hover {
+    background: linear-gradient(90deg, rgba(255, 216, 233, 0.42), rgba(233, 220, 246, 0.44));
+    transform: translateY(-1px);
+  }
+
+  .fan-ticket-stub {
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-family: var(--font-accent);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #fff;
+    background: var(--brand-pink);
+    border-right: 1px dashed rgba(255, 255, 255, 0.5);
+    white-space: nowrap;
+  }
+
+  .fan-ticket-strip.is-pangbao .fan-ticket-stub {
+    background: var(--brand-purple);
+  }
+
+  .fan-ticket-line {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.88rem;
+    color: var(--ink-primary);
+  }
+
+  .fan-ticket-cue {
+    font-size: 0.8rem;
+    color: var(--brand-purple-deep);
+    white-space: nowrap;
+  }
+
+  .fan-ticket-strip.is-sulong .fan-ticket-cue {
+    color: var(--brand-pink-deep);
+  }
+
+  @media (max-width: 639px) {
+    .search-card > .card-sticker {
+      display: none;
+    }
+
+    .fan-ticket-strip {
+      gap: 8px;
+      padding: 7px 10px;
+    }
+
+    .fan-ticket-stub {
+      font-size: 0.72rem;
+      padding: 2px 6px;
+    }
+
+    .fan-ticket-line {
+      font-size: 0.82rem;
+    }
+
+    .fan-ticket-cue {
+      font-size: 0.76rem;
     }
   }
 }

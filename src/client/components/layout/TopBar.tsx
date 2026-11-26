@@ -19,7 +19,7 @@ export function TopBar() {
           ← 返回
         </button>
       ) : null}
-      <span class="toolbar-brand" aria-hidden="true">SANCTUARY</span>
+      <span class="toolbar-brand" aria-hidden="true">ROMANOVA × SANCTUARY</span>
       {auth === "authenticated" ? (
         <button
           type="button"

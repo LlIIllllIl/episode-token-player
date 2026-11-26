@@ -1,5 +1,5 @@
 @layer views {
-  /* 注入 Vidstack 控制条的上下集按钮 */
+  /* 注入 Vidstack 控制条的上下集按钮与粉紫荧光进度条主题 */
   .etp-episode-nav {
     min-height: auto;
     padding: var(--media-button-padding, 0);
@@ -21,5 +21,9 @@
     --media-button-hover-transform: translateY(25%);
     transform: translateY(25%);
     pointer-events: auto;
+  }
+
+  .vds-slider-track-fill {
+    background: linear-gradient(90deg, #ff4f9a, #a78bfa);
   }
 }

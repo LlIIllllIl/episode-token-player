@@ -8,9 +8,9 @@
     --brand-purple-deep: #70459f;
     --brand-purple-soft: #e9dcf6;
     --brand-gold: #ffd166;
-    --brand-mint: #72c9a1;
-    --brand-green: #4f8d3d;
-    --brand-green-ink: #356a28;
+    --brand-mint: #b794f4;
+    --brand-green: #d92f79;
+    --brand-green-ink: #c22568;
 
     /* 墨色与纸面中性色 */
     --ink-strong: #291f29;
@@ -30,10 +30,10 @@
     --surface-placeholder: #f7edf1;
 
     /* 语义状态色 */
-    --color-success: #dff2cf;
+    --color-success: #fce7f3;
     --color-warning: #fff0a8;
     --color-error: #d94871;
-    --color-info: #d9ecf5;
+    --color-info: #f3e8ff;
 
     /* 原版手绘舞台字体栈 */
     --font-sans: 'Patrick Hand', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
@@ -47,9 +47,9 @@
     --space-md: 22px;
     --space-lg: 32px;
 
-    --radius-sm: 5px;
-    --radius-md: 7px;
-    --radius-lg: 8px;
+    --radius-sm: 6px;
+    --radius-md: 9px;
+    --radius-lg: 11px;
 
     --shadow-sm: 2px 3px 0 rgba(71, 52, 63, 0.88);
     --shadow-md: 4px 5px 0 rgba(71, 52, 63, 0.9);

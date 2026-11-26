@@ -191,64 +191,41 @@ function sampleHistories() {
   };
 }
 
-test("Phase 1.5 两角色文本与搜片可刷新恢复，快照不含 Base64 或临时状态", async () => {
+test("Phase 1.5 AI 对话不持久化到 sessionStorage，刷新后自动清空并清理遗留快照", async () => {
   const storage = memoryStorage();
+  storage.setItem("etp-mascot-chat-v1", JSON.stringify(sampleHistories()));
   const first = await loadPersistence(storage);
   first.persistChatHistories(sampleHistories());
-  const raw = storage.getItem(first.CHAT_SESSION_KEY);
-  assert.doesNotMatch(raw, /base64|streaming|paging|images/);
+  assert.equal(storage.getItem(first.CHAT_SESSION_KEY), null);
+  storage.setItem(first.CHAT_SESSION_KEY, JSON.stringify({ sulong: [{ id: "old", role: "user", content: "遗留内容" }] }));
   const refreshed = await loadPersistence(storage);
   const restored = refreshed.readChatHistories();
-  assert.equal(restored.sulong[0].content, "想看音乐电影");
-  assert.equal(restored.pangbao[0].searches[0].results[0].detailUrl, "/api/vod/42.html");
-  assert.equal(restored.pangbao[0].searches[0].pagination.next.page, 2);
+  assert.equal(restored.sulong.length, 0);
+  assert.equal(restored.pangbao.length, 0);
+  assert.equal(storage.getItem(refreshed.CHAT_SESSION_KEY), null);
 });
 
-test("Phase 1.5 损坏快照、禁用存储及配额不足均可降级，并限制历史体积", async () => {
-  const storage = memoryStorage();
-  const persistence = await loadPersistence(storage);
-  storage.setItem(persistence.CHAT_SESSION_KEY, "{broken");
-  assert.equal(persistence.readChatHistories().sulong.length, 0);
-  storage.setItem(persistence.CHAT_SESSION_KEY, JSON.stringify({ sulong: [null, { id: "bad", role: "admin" }] }));
-  assert.equal(persistence.readChatHistories().sulong.length, 0);
-  const large = sampleHistories();
-  large.sulong = Array.from({ length: 80 }, (_, id) => ({ id: `${id}`, role: "user", content: "文".repeat(3000) }));
-  persistence.persistChatHistories(large);
-  const restored = persistence.readChatHistories();
-  assert.ok(restored.sulong.length <= 24);
-  assert.ok(restored.sulong.reduce((sum, item) => sum + item.content.length, 0) <= 13000);
-  assert.ok(storage.getItem(persistence.CHAT_SESSION_KEY).length <= 256 * 1024);
-  const results = Array.from({ length: 50 }, (_, id) => ({
-    title: `影片${id}`, detailUrl: `/api/vod/${id}.html`, desc: "文".repeat(1000), actors: "人".repeat(500),
-  }));
-  const manyResults = { sulong: [], pangbao: [] };
-  for (const persona of Object.keys(manyResults)) {
-    manyResults[persona] = Array.from({ length: 12 }, (_, id) => ({
-      id: `${persona}-${id}`, role: "assistant", content: "搜片结果", searches: [{ keyword: "电影", results }],
-    }));
-  }
-  persistence.persistChatHistories(manyResults);
-  assert.ok(storage.getItem(persistence.CHAT_SESSION_KEY).length <= 256 * 1024);
+test("Phase 1.5 存储禁用或异常时读写空对话均安全降级", async () => {
   const broken = await loadPersistence({ getItem() { throw Error("denied"); }, setItem() { throw Error("quota"); }, removeItem() { throw Error("denied"); } });
-  assert.equal(broken.readChatHistories().sulong.length, 0);
+  const restored = broken.readChatHistories();
+  assert.equal(restored.sulong.length, 0);
+  assert.equal(restored.pangbao.length, 0);
   assert.doesNotThrow(() => broken.persistChatHistories(sampleHistories()));
-  const quota = await loadPersistence({ ...storage, setItem() { throw Error("quota"); } });
-  quota.persistChatHistories(sampleHistories());
-  assert.equal(storage.getItem(persistence.CHAT_SESSION_KEY), null);
 });
 
-test("Phase 1.5 清空当前角色同步持久化，logout 使用 resetChat 清除整个会话", async () => {
+test("Phase 1.5 清空当前角色仅重置当前内存对话，logout 使用 resetChat 清除全部", async () => {
   const storage = memoryStorage();
   const persistence = await loadPersistence(storage);
-  persistence.persistChatHistories(sampleHistories());
   const chat = await loadClient("stores/chat.ts", ["clearChatConversation", "resetChat", "chatHistories", "loadChatSearchPage"], {
     ...persistence,
     createSpeechController: () => ({ isSupported: () => false, stop() {} }),
     confirmAction: async () => true,
   });
+  chat.chatHistories.value = sampleHistories();
   await chat.clearChatConversation();
-  assert.equal(persistence.readChatHistories().sulong.length, 0);
-  assert.equal(persistence.readChatHistories().pangbao.length, 1);
+  assert.equal(chat.chatHistories.value.sulong.length, 0);
+  assert.equal(chat.chatHistories.value.pangbao.length, 1);
+  assert.equal(storage.getItem(persistence.CHAT_SESSION_KEY), null);
   const auth = await loadClient("stores/auth.ts", ["logout"], {
     resetChat: chat.resetChat, token: signal("test"),
     resetPlayer() {}, resetLibrary() {}, clearSearchResults() {}, resetVodSources() {},
@@ -259,19 +236,19 @@ test("Phase 1.5 清空当前角色同步持久化，logout 使用 resetChat 清�
   assert.equal(storage.getItem(persistence.CHAT_SESSION_KEY), null);
 });
 
-test("Phase 1.5 退出后迟到的搜片分页响应不能重新写回会话", async () => {
+test("Phase 1.5 退出后迟到的搜片分页响应不能重新写回内存或会话存储", async () => {
   const storage = memoryStorage();
   const persistence = await loadPersistence(storage);
-  persistence.persistChatHistories(sampleHistories());
   let finishRequest;
   const document = Object.assign(new Events(), { body: { classList: { remove() {} } } });
-  const chat = await loadClient("stores/chat.ts", ["chatOpen", "chatStatus", "activePersona", "resetChat", "loadChatSearchPage"], {
+  const chat = await loadClient("stores/chat.ts", ["chatOpen", "chatStatus", "activePersona", "chatHistories", "resetChat", "loadChatSearchPage"], {
     ...persistence, document,
     CustomEvent: class { constructor(type) { this.type = type; } },
     createSpeechController: () => ({ isSupported: () => false, stop() {} }),
     apiRequest: () => new Promise((resolve) => { finishRequest = resolve; }),
     URLSearchParams, normalizeChatPagination: (value) => value,
   });
+  chat.chatHistories.value = sampleHistories();
   chat.chatOpen.value = true;
   chat.activePersona.value = "pangbao";
   const pending = chat.loadChatSearchPage("a1", 0, { page: 2, url: "/api/search?page=2" });
@@ -279,6 +256,7 @@ test("Phase 1.5 退出后迟到的搜片分页响应不能重新写回会话", a
   chat.resetChat();
   finishRequest({ results: [{ title: "迟到的影片", detailUrl: "/api/vod/2.html" }] });
   await pending;
+  assert.equal(chat.chatHistories.value.pangbao.length, 0);
   assert.equal(storage.getItem(persistence.CHAT_SESSION_KEY), null);
 });
 

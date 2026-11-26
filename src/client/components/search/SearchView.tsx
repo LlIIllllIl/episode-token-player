@@ -1,5 +1,6 @@
 import { copyAddress, safeActionUrl } from "@legacy/features/context-menu.js";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { FanMerchShelf } from "./FanMerchShelf";
 import {
   isWatchlisted,
   isWatchlistToggling,
@@ -227,7 +228,7 @@ export function SearchView() {
   return (
     <main class="search-page">
       <section class="card search-card">
-        <span class="card-sticker card-sticker-purple" aria-hidden="true">SEARCH</span>
+        <span class="card-sticker card-sticker-purple" aria-hidden="true">ROMANOVA × JJ20</span>
 
         <div class="search-head">
           <h3>搜索影片</h3>
@@ -408,6 +409,8 @@ export function SearchView() {
               ) : null}
             </section>
             ) : null}
+
+            {typeof FanMerchShelf !== "undefined" ? <FanMerchShelf /> : null}
           </section>
         ) : null}
 

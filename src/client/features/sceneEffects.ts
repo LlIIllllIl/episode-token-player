@@ -1,7 +1,7 @@
 import { effect, signal, type ReadonlySignal } from "@preact/signals";
 import type { MediaPlayerElement, PlaybackPhase } from "../types";
 
-const SCENE_COLORS = ["#ff4f9a", "#a678d5", "#ffd166", "#72c9a1"];
+const SCENE_COLORS = ["#ff66ab", "#9f75e0", "#f5b942", "#f472b6"];
 const FADE_DURATION = 180;
 
 interface Particle {
@@ -28,7 +28,7 @@ function createAmbientParticle(width: number, height: number): Particle {
     size: randomBetween(2, 5),
     speedX: randomBetween(-0.08, 0.08), speedY: randomBetween(-0.18, -0.05),
     rotation: randomBetween(0, Math.PI * 2), rotationSpeed: randomBetween(-0.004, 0.004),
-    alpha: randomBetween(0.16, 0.42),
+    alpha: randomBetween(0.12, 0.28),
     color: SCENE_COLORS[Math.floor(Math.random() * SCENE_COLORS.length)],
     shape: Math.floor(Math.random() * 3), life: Infinity,
   };

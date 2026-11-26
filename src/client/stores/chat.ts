@@ -7,7 +7,7 @@ import { signal } from "@preact/signals";
 import type { ChatMessage, ChatSearchGroup, MascotId, SearchResultItem, StatusTone } from "../types";
 import { apiRequest, token } from "./api";
 import { confirmAction } from "./toast";
-import { persistChatHistories, readChatHistories } from "./chatPersistence";
+import { readChatHistories } from "./chatPersistence";
 
 export const PERSONAS = Object.freeze({
   sulong: {
@@ -46,7 +46,6 @@ function nextMessageId(): string {
 export const chatOpen = signal<boolean>(false);
 export const activePersona = signal<MascotId>("sulong");
 export const chatHistories = signal<Record<MascotId, ChatMessage[]>>(readChatHistories());
-chatHistories.subscribe(persistChatHistories);
 export const chatBusy = signal<boolean>(false);
 export const chatPageBusy = signal<boolean>(false);
 export const chatStatus = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });

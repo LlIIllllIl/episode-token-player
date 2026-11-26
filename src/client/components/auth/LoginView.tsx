@@ -15,7 +15,7 @@ export function LoginView() {
   return (
     <main class="search-page">
       <form class="card auth-card" onSubmit={handleSubmit}>
-        <span class="card-sticker" aria-hidden="true">PASSCODE</span>
+        <span class="card-sticker" aria-hidden="true">0917 × 0327</span>
         <label for="tokenInput">黎明换来什么</label>
         <div class="token-row">
           <input
