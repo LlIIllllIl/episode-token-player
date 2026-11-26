@@ -66,13 +66,8 @@ const node = (tree, predicate) => nodes(tree, predicate)[0];
 const text = (tree) => typeof tree === "string" || typeof tree === "number" ? String(tree)
   : tree && typeof tree === "object" ? [tree.props?.children].flat(Infinity).map(text).join("") : "";
 
-test("Phase 3 时段问候语覆盖五个时段并在 HeroStage 中展示核心主题", async () => {
-  const companion = await loadClient("features/companion.ts", ["getSanctuaryGreeting", "MASCOT_QUICK_PROMPTS", "MASCOT_BUBBLE_LINES"]);
-  assert.equal(companion.getSanctuaryGreeting(7), "早安");
-  assert.equal(companion.getSanctuaryGreeting(12), "午安");
-  assert.equal(companion.getSanctuaryGreeting(15), "下午好");
-  assert.equal(companion.getSanctuaryGreeting(20), "晚上好");
-  assert.equal(companion.getSanctuaryGreeting(1), "晚安");
+test("Phase 3 陪看语料与 HeroStage 展示核心主题且无时段问候语", async () => {
+  const companion = await loadClient("features/companion.ts", ["MASCOT_QUICK_PROMPTS", "MASCOT_BUBBLE_LINES"]);
   assert.ok(companion.MASCOT_QUICK_PROMPTS.sulong.length >= 3);
   assert.ok(companion.MASCOT_QUICK_PROMPTS.pangbao.length >= 3);
 
@@ -80,12 +75,11 @@ test("Phase 3 时段问候语覆盖五个时段并在 HeroStage 中展示核心�
   const { HeroStage } = await loadClient("components/layout/HeroStage.tsx", ["HeroStage"], {
     ...hooks.bindings,
     MascotButton: "mascot",
-    getSanctuaryGreeting: () => "晚上好",
   });
   const loginTree = HeroStage();
   assert.match(text(loginTree), /發發的放映室/);
   assert.match(text(loginTree), /SANCTUARY/);
-  assert.match(text(loginTree), /晚上好/);
+  assert.equal(node(loginTree, (entry) => entry.props?.class === "hero-greeting"), undefined);
 
   const searchTree = HeroStage({ title: "忙忙碌碌寻宝藏" });
   assert.match(text(searchTree), /忙忙碌碌寻宝藏/);
