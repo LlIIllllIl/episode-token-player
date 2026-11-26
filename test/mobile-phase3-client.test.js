@@ -1,0 +1,380 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const vm = require("node:vm");
+const { signal, effect, computed, batch } = require("@preact/signals");
+
+const ROOT = path.resolve(__dirname, "..");
+
+async function loadClient(file, names, bindings = {}) {
+  const { transformWithOxc } = await import("vite");
+  const source = await fs.readFile(path.join(ROOT, "src/client", file), "utf8");
+  const { code } = await transformWithOxc(source, file, { jsx: { runtime: "automatic", importSource: "preact" } });
+  const executable = code
+    .replace(/^import[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "")
+    .replace(/\bexport (?=(?:async )?(?:function|const|class))/g, "");
+  const context = vm.createContext({ signal, effect, computed, batch, console, URL, URLSearchParams, AbortController, ...bindings });
+  vm.runInContext(`${executable}\nglobalThis.result = { ${names.join(", ")} };`, context, { filename: file });
+  return context.result;
+}
+
+class Events {
+  listeners = new Map();
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
+  fire(type, data = {}) { for (const fn of this.listeners.get(type) || []) fn({ type, ...data }); }
+  get count() { return [...this.listeners.values()].reduce((sum, entries) => sum + entries.size, 0); }
+}
+
+function componentHooks() {
+  const refs = [], effects = [], states = [], memos = [];
+  let refIndex = 0, stateIndex = 0, memoIndex = 0;
+  const jsx = (type, props) => ({ type, props });
+  return {
+    refs, effects, states,
+    reset() { refIndex = 0; stateIndex = 0; memoIndex = 0; effects.length = 0; },
+    bindings: {
+      _jsx: jsx, _jsxs: jsx, _Fragment: "fragment", useId: () => "test-id",
+      useRef: (initial) => refs[refIndex++] ||= { current: initial },
+      useEffect: (fn) => { effects.push(fn); },
+      useLayoutEffect: (fn) => { effects.push(fn); },
+      useMemo: (fn, deps) => {
+        const index = memoIndex++;
+        if (!memos[index] || deps.some((dep, pos) => dep !== memos[index].deps[pos])) memos[index] = { deps, value: fn() };
+        return memos[index].value;
+      },
+      useState: (initial) => {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+        return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+      },
+    },
+  };
+}
+
+function nodes(tree, predicate) {
+  if (!tree || typeof tree !== "object") return [];
+  return [...(predicate(tree) ? [tree] : []), ...[tree.props?.children].flat(Infinity).flatMap((child) => nodes(child, predicate))];
+}
+const node = (tree, predicate) => nodes(tree, predicate)[0];
+const text = (tree) => typeof tree === "string" || typeof tree === "number" ? String(tree)
+  : tree && typeof tree === "object" ? [tree.props?.children].flat(Infinity).map(text).join("") : "";
+
+test("Phase 3 时段问候语覆盖五个时段并在 HeroStage 中展示核心主题", async () => {
+  const companion = await loadClient("features/companion.ts", ["getSanctuaryGreeting", "MASCOT_QUICK_PROMPTS", "MASCOT_BUBBLE_LINES"]);
+  assert.equal(companion.getSanctuaryGreeting(7), "早安 · 圣所放映厅已亮灯");
+  assert.equal(companion.getSanctuaryGreeting(12), "午间小憩 · 素龙陪你下饭");
+  assert.equal(companion.getSanctuaryGreeting(15), "午后片刻 · 挑部好片放松下");
+  assert.equal(companion.getSanctuaryGreeting(20), "夜幕开映 · 胖宝和素龙已就座");
+  assert.equal(companion.getSanctuaryGreeting(1), "深夜放映室 · 黎明前再看一集");
+  assert.ok(companion.MASCOT_QUICK_PROMPTS.sulong.length >= 3);
+  assert.ok(companion.MASCOT_QUICK_PROMPTS.pangbao.length >= 3);
+
+  const hooks = componentHooks();
+  const { HeroStage } = await loadClient("components/layout/HeroStage.tsx", ["HeroStage"], {
+    ...hooks.bindings,
+    MascotButton: "mascot",
+    getSanctuaryGreeting: () => "夜幕开映 · 胖宝和素龙已就座",
+  });
+  const tree = HeroStage();
+  assert.match(text(tree), /發發的放映室/);
+  assert.match(text(tree), /SANCTUARY/);
+  assert.match(text(tree), /夜幕开映 · 胖宝和素龙已就座/);
+});
+
+test("Phase 3 吉祥物气泡保留汪老师与胖宝核心文案并循环展示", async () => {
+  const hooks = componentHooks();
+  const seen = [];
+  const window = {
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  const { MascotButton } = await loadClient("components/layout/MascotButton.tsx", ["MascotButton"], {
+    ...hooks.bindings,
+    window,
+    aiChatEnabled: signal(false),
+    token: signal(""),
+    openChat() {},
+  });
+
+  for (let i = 0; i < 4; i += 1) {
+    hooks.reset();
+    const tree = MascotButton({ mascot: "sulong" });
+    node(tree, (entry) => entry.type === "button").props.onClick();
+    seen.push(hooks.states[0]);
+  }
+  assert.ok(seen.includes("汪老师陪你看"));
+  assert.ok(seen.includes("十万伏特充电中"));
+
+  const hooksPangbao = componentHooks();
+  const { MascotButton: PangbaoButton } = await loadClient("components/layout/MascotButton.tsx", ["MascotButton"], {
+    ...hooksPangbao.bindings,
+    window,
+    aiChatEnabled: signal(false),
+    token: signal(""),
+    openChat() {},
+  });
+  const seenPangbao = [];
+  for (let i = 0; i < 4; i += 1) {
+    hooksPangbao.reset();
+    const tree = PangbaoButton({ mascot: "pangbao" });
+    node(tree, (entry) => entry.type === "button").props.onClick();
+    seenPangbao.push(hooksPangbao.states[0]);
+  }
+  assert.ok(seenPangbao.includes("胖宝陪你看"));
+  assert.ok(seenPangbao.includes("黎明前再看一集"));
+});
+
+test("Phase 3 聊天空态快捷提问、一键切换角色（繁忙禁用）与关闭聚焦恢复", async () => {
+  const companion = await loadClient("features/companion.ts", ["MASCOT_QUICK_PROMPTS"]);
+  const chatStore = await loadClient("stores/chat.ts", [
+    "chatOpen", "activePersona", "switchChatPersona", "chatBusy", "chatStatus", "PERSONAS",
+  ], {
+    readChatHistories: () => ({ sulong: [], pangbao: [] }),
+    persistChatHistories() {},
+    createSpeechController: () => ({ isSupported: () => false, stop() {}, isSpeaking: () => false }),
+  });
+  chatStore.chatOpen.value = true;
+  chatStore.activePersona.value = "sulong";
+  chatStore.chatBusy.value = true;
+  chatStore.switchChatPersona("pangbao");
+  assert.equal(chatStore.activePersona.value, "sulong", "生成中不能切换角色");
+  chatStore.chatBusy.value = false;
+  chatStore.switchChatPersona("pangbao");
+  assert.equal(chatStore.activePersona.value, "pangbao");
+
+  const hooks = componentHooks();
+  const sent = [];
+  const window = Object.assign(new Events(), { requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
+  class HTMLElement {
+    isConnected = true;
+    focus() { document.activeElement = this; }
+  }
+  const previousButton = new HTMLElement();
+  const document = { activeElement: previousButton, body: { style: { overflow: "" } } };
+  const activePersona = signal("sulong");
+  const chatBusy = signal(false);
+
+  const { MascotChatSheet } = await loadClient("components/chat/MascotChatSheet.tsx", ["MascotChatSheet"], {
+    ...hooks.bindings,
+    window,
+    document,
+    HTMLElement,
+    MASCOT_QUICK_PROMPTS: companion.MASCOT_QUICK_PROMPTS,
+    chatOpen: signal(true),
+    activePersona,
+    PERSONAS: chatStore.PERSONAS,
+    chatHistories: signal({ sulong: [], pangbao: [] }),
+    chatBusy,
+    chatPageBusy: signal(false),
+    chatStatus: signal({ text: "", tone: "" }),
+    pendingImages: signal([]),
+    speakingMessageId: signal(""),
+    speechSupported: signal(false),
+    MAX_USER_IMAGES: 4,
+    closeChat() {},
+    stopChatGeneration() {},
+    switchChatPersona: (next) => { activePersona.value = next; },
+    sendChatMessage: (msg) => sent.push(msg),
+    clearChatConversation() {},
+  });
+
+  const tree = MascotChatSheet();
+  assert.equal(node(tree, (entry) => entry.props?.class?.includes("mascot-chat-persona-switch")).props.children, "换胖宝");
+  const chips = nodes(tree, (entry) => entry.props?.class === "mascot-chat-prompt-chip");
+  assert.equal(chips.length, 3);
+  chips[0].props.onClick();
+  assert.equal(sent[0], companion.MASCOT_QUICK_PROMPTS.sulong[0]);
+
+  node(tree, (entry) => entry.props?.class?.includes("mascot-chat-persona-switch")).props.onClick();
+  assert.equal(activePersona.value, "pangbao");
+
+  const cleanup = hooks.effects[0]();
+  document.activeElement = null;
+  cleanup();
+  assert.equal(document.activeElement, previousButton);
+});
+
+test("Phase 3 AutoplayCountdown 保留胖宝陪看连播提示", async () => {
+  const hooks = componentHooks();
+  const { AutoplayCountdown } = await loadClient("components/player/AutoplayCountdown.tsx", ["AutoplayCountdown"], {
+    ...hooks.bindings,
+    autoplayCountdown: signal({ nextIndex: 1, nextTitle: "第 2 集", duration: 5, sessionSerial: 1 }),
+    cancelAutoplayCountdown() {},
+    confirmAutoplayNext() {},
+  });
+  const tree = AutoplayCountdown();
+  assert.match(text(tree), /胖宝帮你切下一集/);
+  assert.match(text(tree), /5 秒后播放：第 2 集/);
+});
+
+test("Phase 3 BottomSheet 支持快速轻扫关闭（慢滑短距回弹）与 Tab 焦点环", async () => {
+  const hooks = componentHooks();
+  const window = Object.assign(new Events(), { requestAnimationFrame: (fn) => { fn(); return 1; }, cancelAnimationFrame() {} });
+  class HTMLElement {
+    isConnected = true;
+    focus() { document.activeElement = this; }
+  }
+  const previous = new HTMLElement();
+  const closeBtn = new HTMLElement();
+  const confirmBtn = new HTMLElement();
+  const document = { activeElement: previous, body: { style: { overflow: "" } } };
+  let closed = 0;
+
+  let currentNow = 1000;
+  const { BottomSheet } = await loadClient("components/primitives/BottomSheet.tsx", ["BottomSheet"], {
+    ...hooks.bindings,
+    window,
+    document,
+    HTMLElement,
+    Date: { now: () => currentNow },
+    onClose() { closed++; },
+  });
+
+  const tree = BottomSheet({ open: true, title: "选集", onClose: () => { closed++; }, children: "body" });
+  hooks.refs[0].current = closeBtn; // closeButtonRef
+  hooks.refs[5].current = {
+    querySelectorAll: () => [closeBtn, confirmBtn],
+    contains: (el) => el === closeBtn || el === confirmBtn,
+  }; // panelRef
+
+  const cleanup = hooks.effects[0]();
+  assert.equal(document.activeElement, closeBtn);
+  window.fire("keydown", { key: "Tab", shiftKey: true, preventDefault() {} });
+  assert.equal(document.activeElement, confirmBtn);
+  window.fire("keydown", { key: "Tab", shiftKey: false, preventDefault() {} });
+  assert.equal(document.activeElement, closeBtn);
+
+  const handle = node(tree, (entry) => entry.props?.class === "sheet-handle-area");
+  // 短距慢滑：50px / 500ms => velocity = 0.1 <= 0.45，不关闭
+  currentNow = 1000;
+  handle.props.onPointerDown({ button: 0, pointerType: "touch", clientY: 100, currentTarget: {} });
+  currentNow = 1500;
+  handle.props.onPointerMove({ clientY: 150 });
+  handle.props.onPointerUp();
+  assert.equal(closed, 0);
+
+  // 短距快扫：45px / 50ms => velocity = 0.9 > 0.45，关闭
+  currentNow = 2000;
+  handle.props.onPointerDown({ button: 0, pointerType: "touch", clientY: 100, currentTarget: {} });
+  currentNow = 2050;
+  handle.props.onPointerMove({ clientY: 145 });
+  handle.props.onPointerUp();
+  assert.equal(closed, 1);
+
+  cleanup();
+  assert.equal(document.activeElement, previous);
+});
+
+test("Phase 3 定位当前清空筛选并触发虚拟列表滚动；快捷键提示仅桌面展示", async () => {
+  const store = await loadClient("stores/episodeSelection.ts", [
+    "episodeFilter", "episodeRevealTick", "requestLocateCurrentEpisode", "setEpisodeFilter",
+    "episodeSortOrder", "toggleEpisodeSort", "clearEpisodeFilter",
+  ], { currentSourceId: signal("a"), dramaName: signal("剧"), sourceDetail: signal({ detailUrl: "u" }) });
+
+  store.setEpisodeFilter("15");
+  const prevTick = store.episodeRevealTick.value;
+  store.requestLocateCurrentEpisode();
+  assert.equal(store.episodeFilter.value, "");
+  assert.equal(store.episodeRevealTick.value, prevTick + 1);
+
+  const hooks = componentHooks();
+  const episodes = signal(Array(15).fill({}));
+  let located = 0;
+  const { EpisodeControls } = await loadClient("components/player/EpisodeControls.tsx", ["EpisodeControls"], {
+    ...hooks.bindings, ...store, episodes,
+  });
+  let tree = EpisodeControls({ onLocateCurrent: () => { located++; } });
+  const locateBtn = node(tree, (entry) => entry.props?.class?.includes("episode-locate-current"));
+  assert.ok(locateBtn);
+  locateBtn.props.onClick();
+  assert.equal(located, 1);
+  episodes.value = Array(12).fill({});
+  tree = EpisodeControls({ onLocateCurrent: () => { located++; } });
+  assert.equal(node(tree, (entry) => entry.props?.class?.includes("episode-locate-current")), undefined);
+
+  const pHooks = componentHooks();
+  const isDesktop = signal(true);
+  const { PlayerView } = await loadClient("components/player/PlayerView.tsx", ["PlayerView"], {
+    ...pHooks.bindings,
+    dramaName: signal("剧"), episodes: signal([{ number: 1, title: "一" }]), currentIndex: signal(0),
+    sourceDetail: signal({ sources: [] }), currentSourceId: signal("a"), switchingSourceId: signal(""),
+    isDesktop, sourceStatus: signal({ text: "" }), showRecoveryActions: signal(false), episodeSheetOpen: signal(false),
+    surfaceMode: signal("video"), playbackRate: signal(1), registeredMediaPlayer: signal({}),
+    watchlist: signal([]), togglingWatchlistUrls: signal([]), nowTitle: signal("一"), playerStatusState: signal("ready"),
+    playerStatus: signal("就绪"), episodePanelTitle: signal("选集"), PLAYBACK_RATE_PRESETS: [0.75, 1, 1.25, 1.5, 2],
+    getCurrentWatchlistCandidate: () => ({}), isWatchlisted: () => false, isWatchlistToggling: () => false,
+    canSeekPlayback: () => true, mountPlayerKeyboardShortcuts: () => () => {}, mountEpisodeSelectionReset: () => () => {},
+    requestLocateCurrentEpisode() {}, playPreviousEpisode() {}, playNextEpisode() {}, seekBySeconds: () => true,
+    showToast() {}, setPlaybackRate() {}, MascotButton: "mascot", VideoSurface: "video",
+    BottomSheet: "sheet", EpisodeGrid: "episodes", EpisodeControls: "controls", ResumePrompt: "resume",
+  });
+
+  let pTree = PlayerView();
+  const hintToggle = node(pTree, (entry) => entry.props?.class?.includes("keyboard-hints-toggle"));
+  assert.ok(hintToggle);
+  assert.equal(node(pTree, (entry) => entry.props?.class === "keyboard-hints-panel"), undefined);
+  hintToggle.props.onClick();
+  pHooks.reset();
+  pTree = PlayerView();
+  assert.match(text(node(pTree, (entry) => entry.props?.class === "keyboard-hints-panel")), /Shift\+N/);
+
+  isDesktop.value = false;
+  pHooks.reset();
+  pTree = PlayerView();
+  assert.equal(node(pTree, (entry) => entry.props?.class?.includes("keyboard-hints-toggle")), undefined);
+});
+
+test("Phase 3 App 监听网络通断提示并在卸载时清理监听", async () => {
+  const hooks = componentHooks();
+  const window = new Events();
+  const document = Object.assign(new Events(), { visibilityState: "visible" });
+  const toasts = [];
+  const { App } = await loadClient("App.tsx", ["App"], {
+    ...hooks.bindings,
+    window,
+    document,
+    token: signal(""),
+    authStatus: signal("guest"),
+    route: signal("search"),
+    boot() {},
+    bindViewportListeners: () => () => {},
+    mountPlayerDocumentTitle: () => () => {},
+    cancelPlaybackTasks() {},
+    routeToCurrentHash() {},
+    savePlaybackProgress() {},
+    showToast: (msg, tone) => toasts.push([msg, tone]),
+    AmbientCanvas: "canvas",
+    TopBar: "topbar",
+    HeroStage: "hero",
+    LoginView: "login",
+    SearchView: "search",
+    PlayerView: "player",
+    LibrarySheet: "lib",
+    VodSourceSheet: "vod",
+    MascotChatSheet: "chat",
+    UpdateAnnouncementModal: "announce",
+    ConfirmSheet: "confirm",
+    ToastHost: "toast",
+    ErrorBoundary: "eb",
+  });
+
+  App();
+  const cleanup = hooks.effects[1]();
+  window.fire("offline");
+  window.fire("online");
+  assert.deepEqual(toasts, [
+    ["网络已断开，恢复后可继续观看", "warn"],
+    ["网络已恢复", "ok"],
+  ]);
+  cleanup();
+  assert.equal(window.count, 0);
+  assert.equal(document.count, 0);
+});

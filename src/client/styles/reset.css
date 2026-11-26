@@ -1,0 +1,55 @@
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* 恢复文档根自然滚动，释放移动端浏览器动态地址栏视口并支持原生回顶/下拉 */
+  html {
+    min-height: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100dvh;
+    width: 100%;
+    overflow-x: hidden;
+    color: var(--ink-primary);
+    background-color: var(--surface-page);
+    background-image:
+      linear-gradient(rgba(255, 79, 154, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(149, 103, 199, 0.05) 1px, transparent 1px);
+    background-size: 36px 36px;
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  img {
+    max-width: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}

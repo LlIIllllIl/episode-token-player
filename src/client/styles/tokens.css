@@ -1,0 +1,65 @@
+@layer tokens {
+  :root {
+    /* 品牌主色：粉紫双主角舞台手账色板 */
+    --brand-pink: #ff4f9a;
+    --brand-pink-deep: #d92f79;
+    --brand-pink-soft: #ffd8e9;
+    --brand-purple: #9567c7;
+    --brand-purple-deep: #70459f;
+    --brand-purple-soft: #e9dcf6;
+    --brand-gold: #ffd166;
+    --brand-mint: #72c9a1;
+    --brand-green: #4f8d3d;
+    --brand-green-ink: #356a28;
+
+    /* 墨色与纸面中性色 */
+    --ink-strong: #291f29;
+    --ink-primary: #3b2b34;
+    --ink-secondary: #6d5964;
+    --ink-muted: #9a838e;
+    --border-strong: #47343f;
+    --border-subtle: #765f6c;
+
+    --surface-page: #fff7f5;
+    --surface-paper: #fffaf7;
+    --surface-card: #fffefd;
+    --surface-input: #fffefd;
+    --surface-input-focus: #fff2f7;
+    --surface-element: #f8eff3;
+    --surface-hover: #fff0f6;
+    --surface-placeholder: #f7edf1;
+
+    /* 语义状态色 */
+    --color-success: #dff2cf;
+    --color-warning: #fff0a8;
+    --color-error: #d94871;
+    --color-info: #d9ecf5;
+
+    /* 原版手绘舞台字体栈 */
+    --font-sans: 'Patrick Hand', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
+    --font-serif: 'Permanent Marker', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
+    --font-accent: 'Caveat', 'ZCOOL KuaiLe', 'Wawati SC', 'HanziPen SC', cursive;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* 间距 / 圆角 / 阴影 / 动效 */
+    --space-xs: 8px;
+    --space-sm: 14px;
+    --space-md: 22px;
+    --space-lg: 32px;
+
+    --radius-sm: 5px;
+    --radius-md: 7px;
+    --radius-lg: 8px;
+
+    --shadow-sm: 2px 3px 0 rgba(71, 52, 63, 0.88);
+    --shadow-md: 4px 5px 0 rgba(71, 52, 63, 0.9);
+    --shadow-lg: 6px 7px 0 rgba(71, 52, 63, 0.9);
+
+    --transition-fast: 160ms ease;
+    --transition-normal: 240ms ease;
+
+    --scene-x: 0px;
+    --scene-y: 0px;
+    --episode-row-height: 82px;
+  }
+}

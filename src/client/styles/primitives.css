@@ -1,0 +1,380 @@
+@layer primitives {
+  /* =========================================================
+     统一 BottomSheet 抽屉原语（移动端可拖拽关闭底部弹层 / 桌面浮层）
+     ========================================================= */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: max(0px, env(safe-area-inset-top, 0px)) 0 0;
+    background: rgba(41, 31, 41, 0.52);
+    animation: sheet-fade-in 180ms ease both;
+  }
+
+  .sheet-panel {
+    position: relative;
+    width: 100%;
+    max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px));
+    min-height: 0;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    border: 2px solid var(--ink-strong);
+    border-bottom: 0;
+    border-left: 0;
+    border-right: 0;
+    border-radius: 14px 14px 0 0;
+    color: var(--ink-strong);
+    background: var(--surface-paper);
+    box-shadow: 0 -6px 0 rgba(41, 31, 41, 0.28);
+    animation: sheet-slide-up 210ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    will-change: transform;
+  }
+
+  .sheet-panel.is-dragging {
+    transition: none;
+  }
+
+  .sheet-panel.is-snapping {
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .sheet-handle-area {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 8px 0 4px;
+    cursor: grab;
+    touch-action: none;
+    background: var(--ink-strong);
+  }
+
+  .sheet-handle {
+    width: 46px;
+    height: 4px;
+    border-radius: 4px;
+    background: rgba(255, 250, 247, 0.55);
+  }
+
+  .sheet-head {
+    padding: 8px 14px 12px 16px;
+    border-bottom: 2px solid var(--brand-pink);
+    color: var(--surface-paper);
+    background: var(--ink-strong);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .sheet-panel[data-accent="green"] .sheet-head {
+    border-bottom-color: var(--brand-green);
+  }
+
+  .sheet-panel[data-accent="purple"] .sheet-head {
+    border-bottom-color: var(--brand-purple);
+  }
+
+  .sheet-head h2 {
+    color: inherit;
+    font-size: 1.24rem;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sheet-close {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 1px solid rgba(255, 250, 247, 0.34);
+    border-radius: 6px;
+    color: var(--surface-paper);
+    background: rgba(255, 250, 247, 0.1);
+    box-shadow: none;
+    font-size: 1.4rem;
+    line-height: 1;
+  }
+
+  .sheet-close:active {
+    background: var(--brand-pink-deep);
+    border-style: solid;
+  }
+
+  .sheet-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 12px 14px max(16px, env(safe-area-inset-bottom, 0px));
+    -webkit-overflow-scrolling: touch;
+  }
+
+  @media (min-width: 640px) {
+    .sheet-backdrop {
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 18px;
+      backdrop-filter: blur(2px);
+    }
+
+    .sheet-panel {
+      width: min(100%, 480px);
+      max-height: min(740px, calc(100dvh - 36px));
+      border: 2px solid var(--ink-strong);
+      border-radius: 10px;
+      box-shadow: 7px 8px 0 rgba(41, 31, 41, 0.9);
+    }
+
+    .sheet-panel[data-size="lg"] {
+      width: min(100%, 620px);
+    }
+
+    #librarySheet .sheet-panel {
+      min-height: min(500px, calc(100dvh - 56px));
+    }
+
+    .sheet-handle-area {
+      display: none;
+    }
+
+    .sheet-head {
+      padding: 14px 14px 12px 18px;
+    }
+
+    .sheet-body {
+      padding: 14px 18px 18px;
+    }
+  }
+
+  /* =========================================================
+     ConfirmSheet 确认动作单（替代 window.confirm）
+     ========================================================= */
+  .confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    background: rgba(41, 31, 41, 0.62);
+    backdrop-filter: blur(3px);
+    animation: sheet-fade-in 160ms ease both;
+  }
+
+  .confirm-dialog {
+    width: 100%;
+    padding: 20px 18px max(20px, env(safe-area-inset-bottom, 0px));
+    border: 2px solid var(--ink-strong);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    background: var(--surface-paper);
+    box-shadow: 0 -6px 0 rgba(41, 31, 41, 0.35);
+    animation: sheet-slide-up 180ms ease both;
+  }
+
+  .confirm-title {
+    font-size: 1.25rem;
+    color: var(--ink-strong);
+    margin-bottom: 8px;
+  }
+
+  .confirm-message {
+    font-size: 0.96rem;
+    color: var(--ink-secondary);
+    line-height: 1.5;
+    margin-bottom: 18px;
+  }
+
+  .confirm-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (min-width: 640px) {
+    .confirm-backdrop {
+      align-items: center;
+      padding: 18px;
+    }
+
+    .confirm-dialog {
+      width: min(100%, 400px);
+      padding: 22px 24px;
+      border-bottom: 2px solid var(--ink-strong);
+      border-radius: 10px;
+      box-shadow: -6px 6px 0 var(--brand-pink), 6px -6px 0 var(--brand-purple), 0 20px 50px rgba(41, 31, 41, 0.45);
+    }
+  }
+
+  /* =========================================================
+     Toast 轻提示体系
+     ========================================================= */
+  .toast-host {
+    position: fixed;
+    left: 50%;
+    bottom: max(18px, env(safe-area-inset-bottom, 0px));
+    z-index: 90;
+    transform: translateX(-50%);
+    width: min(calc(100vw - 24px), 420px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+
+  .toast-item {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border: 2px solid var(--ink-strong);
+    border-radius: 8px;
+    background: var(--ink-strong);
+    color: var(--surface-paper);
+    box-shadow: 3px 3px 0 var(--brand-pink);
+    font-size: 0.92rem;
+    animation: toast-pop 180ms ease both;
+  }
+
+  .toast-item[data-type="warn"] {
+    box-shadow: 3px 3px 0 var(--color-error);
+  }
+
+  .toast-item[data-type="ok"] {
+    box-shadow: 3px 3px 0 var(--brand-mint);
+  }
+
+  .toast-action {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 3px 10px;
+    border: 1px solid var(--brand-gold);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--brand-gold);
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  /* =========================================================
+     ActionMenu 上下文动作菜单（移动端 BottomSheet / 桌面定位浮层）
+     ========================================================= */
+  .context-menu-floating {
+    position: fixed;
+    z-index: 75;
+    min-width: 184px;
+    max-width: calc(100vw - 16px);
+    padding: 6px;
+    border: 2px solid var(--ink-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-card);
+    box-shadow: var(--shadow-md);
+    display: grid;
+    gap: 2px;
+  }
+
+  .context-menu-action {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 14px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-primary);
+    text-align: left;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+  }
+
+  .context-menu-action:hover:not(:disabled),
+  .context-menu-action:focus-visible {
+    background: var(--brand-purple-soft);
+    outline: 2px solid var(--brand-purple);
+    outline-offset: -2px;
+  }
+
+  .context-menu-action:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .sheet-action-list {
+    display: grid;
+    gap: 8px;
+  }
+
+  .sheet-action-button {
+    width: 100%;
+    min-height: 48px;
+    justify-content: flex-start;
+  }
+
+  /* =========================================================
+     骨架屏
+     ========================================================= */
+  .skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: var(--surface-element);
+  }
+
+  .skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 15%, rgba(255, 255, 255, 0.7) 50%, transparent 85%);
+    transform: translateX(-100%);
+    animation: skeleton-sweep 1.5s ease-in-out infinite;
+  }
+
+  @keyframes skeleton-sweep {
+    to { transform: translateX(100%); }
+  }
+
+  @keyframes sheet-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes sheet-slide-up {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes toast-pop {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .error-boundary-card {
+    display: grid;
+    gap: 12px;
+    padding-top: 28px;
+  }
+
+  .error-boundary-detail {
+    color: var(--ink-secondary);
+    font-size: 0.92rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .error-boundary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "發發的放映室 · SANCTUARY",
+  "short_name": "SANCTUARY",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#fff7f9",
+  "background_color": "#fff7f5",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
