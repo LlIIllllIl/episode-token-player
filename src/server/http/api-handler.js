@@ -13,6 +13,82 @@ function sendMethodNotAllowed(res, methods) {
   sendJson(res, 405, { ok: false, message: "请求方法不允许" });
 }
 
+function decodePathSegment(rawSegment) {
+  if (!rawSegment) {
+    return null;
+  }
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawSegment);
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.includes("/") || decoded.includes("\0")) {
+    return null;
+  }
+  return decoded;
+}
+
+function createAuthFailureTracker({
+  windowMs = 15 * 60 * 1000,
+  maxFailures = 10,
+  maxClients = 1000,
+  now = Date.now,
+} = {}) {
+  for (const value of [windowMs, maxFailures, maxClients]) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new TypeError("鉴权失败窗口、次数和客户端容量必须为正整数");
+    }
+  }
+
+  const clients = new Map();
+  const retryAfter = (expiresAt, currentTime) => Math.max(1, Math.ceil((expiresAt - currentTime) / 1000));
+
+  function getRetryAfterSeconds(clientIp) {
+    const currentTime = now();
+    const failures = (clients.get(clientIp) || []).filter((time) => time > currentTime - windowMs);
+    return failures.length >= maxFailures ? retryAfter(failures[0] + windowMs, currentTime) : 0;
+  }
+
+  function recordFailure(clientIp) {
+    const currentTime = now();
+    const cutoff = currentTime - windowMs;
+    const failures = (clients.get(clientIp) || []).filter((time) => time > cutoff);
+
+    if (failures.length === 0 && clients.size >= maxClients) {
+      let earliestExpiry = Infinity;
+      for (const [key, times] of clients) {
+        const expiresAt = times[times.length - 1] + windowMs;
+        if (expiresAt <= currentTime) {
+          clients.delete(key);
+        } else {
+          earliestExpiry = Math.min(earliestExpiry, expiresAt);
+        }
+      }
+      // 不淘汰活跃 IP，避免轮换地址挤掉旧记录、绕过限制；正确认证仍可通过。
+      if (!clients.has(clientIp) && clients.size >= maxClients) {
+        return retryAfter(earliestExpiry, currentTime);
+      }
+    }
+
+    // 达到阈值后不再追加时间戳，限制单个 IP 的内存占用且不为被拒重试续期。
+    if (failures.length >= maxFailures) {
+      clients.set(clientIp, failures);
+      return retryAfter(failures[0] + windowMs, currentTime);
+    }
+
+    failures.push(currentTime);
+    clients.set(clientIp, failures);
+    return failures.length >= maxFailures ? retryAfter(failures[0] + windowMs, currentTime) : 0;
+  }
+
+  return {
+    getRetryAfterSeconds,
+    recordFailure,
+    clear(clientIp) { clients.delete(clientIp); },
+  };
+}
+
 function sendRecentPlayError(res, error) {
   const statusCode = Number(error.statusCode || 503);
   if (statusCode >= 500) {
@@ -128,7 +204,9 @@ async function handleChatRequest(req, res, { config, aiChatService, chatUserMess
   try {
     // 图片随历史每轮重传，请求体要容纳 MAX_INPUT_IMAGE_TOTAL_CHARS(6MB) 的
      // Base64 加上文本历史与 JSON 转义开销；超限由服务层给出具体的中文提示。
-    const clientIp = getClientIp(req);
+    const clientIp = getClientIp(req, {
+      trustedProxyHops: config.accessLogTrustedProxyHops,
+    });
     const input = await readJsonBody(req, { maxBytes: CHAT_REQUEST_MAX_BYTES });
     controller = new AbortController();
     req.once("aborted", () => controller.abort());
@@ -241,7 +319,10 @@ function createApiHandler({
   catalogService,
   vodSourceManager,
   sourceQualityTracker,
+  authFailureLimit = {},
+  now = Date.now,
 }) {
+  const authFailures = createAuthFailureTracker({ ...authFailureLimit, now });
   const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
     ? Boolean(aiChatService.isConfigured())
     : Boolean(aiChatService);
@@ -259,12 +340,30 @@ function createApiHandler({
       return;
     }
 
-    const token = getBearerToken(req);
-
-    if (!safeCompare(token, config.playerToken)) {
-      sendJson(res, 401, { ok: false, message: "暗号错误, 拒绝接收！" });
+    const clientIp = getClientIp(req, {
+      trustedProxyHops: config.accessLogTrustedProxyHops,
+    });
+    const retryAfterSeconds = authFailures.getRetryAfterSeconds(clientIp);
+    if (retryAfterSeconds > 0) {
+      res.setHeader("retry-after", String(retryAfterSeconds));
+      sendJson(res, 429, { ok: false, message: "尝试次数过多，请稍后再试" });
       return;
     }
+
+    const token = getBearerToken(req);
+    if (!safeCompare(token, config.playerToken)) {
+      const retryAfterSeconds = authFailures.recordFailure(clientIp);
+      if (retryAfterSeconds > 0) {
+        res.setHeader("retry-after", String(retryAfterSeconds));
+        sendJson(res, 429, { ok: false, message: "尝试次数过多，请稍后再试" });
+        return;
+      }
+      sendJson(res, 401, { ok: false, message: "暗号错误，请重试" });
+      return;
+    }
+
+    // 仅未锁定且认证成功时清除失败计数。
+    authFailures.clear(clientIp);
 
     if (parsed.pathname === "/api/source-metrics") {
       if (req.method !== "PUT") {
@@ -356,8 +455,13 @@ function createApiHandler({
         return;
       }
 
+      const id = decodePathSegment(parsed.pathname.slice("/api/watchlist/".length));
+      if (!id) {
+        sendJson(res, 400, { ok: false, message: "资源标识无效" });
+        return;
+      }
+
       try {
-        const id = parsed.pathname.slice("/api/watchlist/".length);
         const removed = await watchlistStore.remove(id);
         sendJson(res, 200, { ok: true, removed });
       } catch (error) {
@@ -372,8 +476,13 @@ function createApiHandler({
         return;
       }
 
+      const id = decodePathSegment(parsed.pathname.slice("/api/recent-plays/".length));
+      if (!id) {
+        sendJson(res, 400, { ok: false, message: "资源标识无效" });
+        return;
+      }
+
       try {
-        const id = parsed.pathname.slice("/api/recent-plays/".length);
         const removed = await recentPlayStore.remove(id);
         sendJson(res, 200, { ok: true, removed });
       } catch (error) {
@@ -410,8 +519,13 @@ function createApiHandler({
         return;
       }
 
+      const sourceId = decodePathSegment(parsed.pathname.slice("/api/vod-sources/".length));
+      if (!sourceId) {
+        sendJson(res, 400, { ok: false, message: "资源标识无效" });
+        return;
+      }
+
       try {
-        const sourceId = parsed.pathname.slice("/api/vod-sources/".length);
         const removed = await vodSourceManager.removeSource(sourceId);
         if (!removed) {
           sendJson(res, 404, { ok: false, message: "片源不存在" });
@@ -451,6 +565,11 @@ function createApiHandler({
         return;
       }
 
+      if (keyword.length > 100) {
+        sendJson(res, 400, { ok: false, message: "搜索关键词过长，请控制在 100 字以内" });
+        return;
+      }
+
       if (!Number.isSafeInteger(page) || page < 1) {
         sendJson(res, 400, { ok: false, message: "搜索页码不正确" });
         return;
@@ -463,18 +582,6 @@ function createApiHandler({
         })
         .catch((error) => {
           sendJson(res, errorStatus(error, "搜索失败"), { ok: false, message: error.message || "搜索失败" });
-        });
-      return;
-    }
-
-    if (parsed.pathname === "/api/detail") {
-      catalogService
-        .getDetail(String(parsed.searchParams.get("detailUrl") || ""))
-        .then((data) => {
-          sendJson(res, 200, { ok: true, ...data });
-        })
-        .catch((error) => {
-          sendJson(res, errorStatus(error, "详情解析失败"), { ok: false, message: error.message || "详情解析失败" });
         });
       return;
     }

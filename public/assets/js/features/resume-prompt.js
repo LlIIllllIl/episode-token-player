@@ -19,6 +19,7 @@ export function showResumePrompt({ progressSeconds, onResume, onRestart, root = 
   dialog.className = "resume-prompt-dialog";
   const title = root.createElement("h3");
   title.id = "resume-prompt-title";
+  title.className = "resume-prompt-title";
   title.textContent = "继续观看";
   const text = root.createElement("p");
   text.className = "resume-prompt-message";

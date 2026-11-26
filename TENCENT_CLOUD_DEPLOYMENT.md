@@ -1,483 +1,357 @@
-# 腾讯云部署指南
+# 腾讯云部署指南（systemd 单实例）
+
+本文与仓库里的 `scripts/deploy-txy.sh` 保持一致：生产使用 **systemd** 管理进程，
+**rsync 增量发布**，单实例运行。历史文档中的 PM2 / 端口 4174 写法已废弃。
 
 ## 前提条件
 
-- 已有腾讯云服务器（推荐 2核4G 或以上）
-- 已安装 Node.js >= 16.x
-- 已安装 MySQL >= 5.7
-- 已配置域名和 SSL 证书（可选）
+- 腾讯云服务器，建议 2 核 4G 或以上
+- Node.js >= 18
+- MySQL >= 5.7（推荐 8.0）
+- 可选：域名 + 证书（如需 HTTPS）
 
 ---
 
-## 一、准备工作
+## 一、初始化服务器
 
-### 1. 登录服务器
 ```bash
 ssh root@your-server-ip
+
+# Node.js
+curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+apt-get install -y nodejs git nginx mysql-server rsync
+
+node -v   # 需要 >= 18
+```
+
+> 不需要安装 PM2。仓库根目录的 `ecosystem.config.js` 仅为历史遗留，**不要用它启动**：
+> 它没有加载 systemd 环境文件，也不会执行发布脚本里的校验与备份步骤。
+
+---
+
+## 二、部署代码
+
+### 1. 首次拉取
+
+```bash
+mkdir -p /opt/episode-token-player
+cd /opt/episode-token-player
+git clone <your-repo-url> .
 ```
 
 ### 2. 安装依赖
+
 ```bash
-# 安装 Node.js（如果未安装）
-curl -fsSL https://deb.nodesource.com/setup_18.x | bash -
-apt-get install -y nodejs
-
-# 安装 PM2（进程管理器）
-npm install -g pm2
-
-# 安装 Git（如果未安装）
-apt-get install -y git
-
-# 验证安装
-node -v  # 应该 >= 16
-npm -v
-pm2 -v
+npm ci --omit=dev   # 只有 dotenv / mysql2 两个运行时依赖；播放器依赖已在 public/assets/js/vendor 内自托管
 ```
 
----
+### 3. 配置环境文件
 
-## 二、部署步骤
-
-### 1. 克隆或上传代码
 ```bash
-# 方式 A: 从 Git 仓库克隆
-cd /var/www
-git clone <your-repo-url> episode-token-player
-cd episode-token-player
-
-# 方式 B: 手动上传
-# 使用 scp 或 FTP 工具上传整个项目文件夹到服务器
-```
-
-### 2. 安装项目依赖
-```bash
-cd /var/www/episode-token-player
-npm install --production
-```
-
-### 3. 配置环境变量
-```bash
-# 复制示例配置
 cp .runtime.env.example .runtime.env
-
-# 编辑配置文件
+chmod 600 .runtime.env
 vim .runtime.env
 ```
 
-**必需配置**:
-```bash
-# 访问令牌（必需）
-PLAYER_TOKEN='your-secret-token-here'
+必填项：
 
-# MySQL 配置（如果不在本地）
-MYSQL_HOST=127.0.0.1
-MYSQL_PORT=3306
-MYSQL_USER=root
-MYSQL_PASSWORD=your-mysql-password
-MYSQL_DATABASE=episode_player
-
-# 服务器端口（可选，默认 4174）
-PORT=4174
+```dotenv
+PLAYER_TOKEN=<访问口令>
 HOST=0.0.0.0
-
-# 首次初始化的默认采集 API，之后由网页“片源”面板管理
-DYTT_API_BASE_URL=https://caiji.dyttzyapi.com/api.php/provide/vod/
+# 示例端口；必须与 systemd、Nginx 配置中的端口一致。程序默认 3000，
+# 发布脚本在读取不到远端 PORT 时也回退到 18082。
+PORT=18082
+MYSQL_HOST=127.0.0.1
+MYSQL_USER=episode_player
+MYSQL_PASSWORD=<强密码>
+MYSQL_DATABASE=episode_player
 ```
 
-### 4. 数据库初始化
+可选但常用：
 
-**重要**: 启动服务时会**自动执行数据库迁移**，无需手动运行！
-
-服务启动流程会自动：
-1. ✅ 创建 `recent_plays` 表（如果不存在）
-2. ✅ 添加 `progress_seconds` 和 `duration_seconds` 字段
-3. ✅ 创建 `source_quality_metrics` 表
-4. ✅ 创建 `source_quality_sessions` 表
-5. ✅ 创建所有必需的索引
-
-**源码确认**:
-```javascript
-// src/server/app.js:142-150
-server.initialize = async () => {
-  await sourceQualityTracker?.initialize?.();  // 自动创建片源质量表
-  await recentPlayStore.initialize?.();        // 自动扩展播放进度字段
-  await watchlistStore.initialize?.();
-  await announcementStore.initialize?.();
-  // ...
-};
-
-// server.js:161
-await server.initialize?.();  // 启动时自动调用
+```dotenv
+# 在 Nginx/Caddy 之后部署时设为代理层数，否则访问日志和 AI 限流会记成 127.0.0.1
+ACCESS_LOG_TRUSTED_PROXY_HOPS=1
+# AI 角色对话；三项必须同时填或同时留空
+AI_BASE_URL=https://api.example.com/v1
+AI_API_KEY=<服务端密钥>
+AI_MODEL=<模型名>
 ```
 
-**验证自动迁移**:
-```bash
-# 启动服务后，检查日志
-pm2 logs episode-player
+### 4. 创建数据库与账号
 
-# 应该看到类似输出：
-# "recent_plays 表已就绪"
-# "source_quality_metrics 表已就绪"
+服务启动时会自动建表，但**不会**自动创建数据库和账号。先用管理员账号执行：
+
+```sql
+CREATE DATABASE episode_player CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'episode_player'@'127.0.0.1' IDENTIFIED BY '<强密码>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER
+  ON episode_player.* TO 'episode_player'@'127.0.0.1';
+FLUSH PRIVILEGES;
 ```
 
-**如果需要手动迁移**（仅当自动迁移失败时）:
-```bash
-node scripts/migrate-playback-progress.js
+服务启动时会自动创建/升级这些表：
+
+```text
+recent_plays, watchlist_items, update_announcements, chat_user_messages,
+access_logs, vod_api_sources, vod_api_registry_meta,
+source_quality_metrics, source_quality_sessions
 ```
+
+启动日志出现 `播放器服务已启动` 即表示数据库初始化完成。相关说明与字段定义见
+`migrations/README.md`。
 
 ---
 
-## 三、启动服务
+## 三、systemd 托管
 
-### 1. 使用 PM2 启动（推荐）
-```bash
-# 启动服务
-pm2 start server.js --name episode-player
+创建 `/etc/systemd/system/episode-token-player.service`：
 
-# 设置开机自启
-pm2 startup
-pm2 save
+```ini
+[Unit]
+Description=Episode Token Player
+Wants=network-online.target
+After=network-online.target
 
-# 查看状态
-pm2 status
+[Service]
+Type=simple
+WorkingDirectory=/opt/episode-token-player
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/episode-token-player/.runtime.env
+ExecStart=/usr/bin/node /opt/episode-token-player/server.js
+Restart=always
+RestartSec=3
+# 服务收到 SIGTERM 会先排空访问日志、关闭 MySQL 连接池
+TimeoutStopSec=15
 
-# 查看日志
-pm2 logs episode-player
+[Install]
+WantedBy=multi-user.target
 ```
 
-### 2. 验证服务运行
 ```bash
-# 本地测试
-curl http://localhost:4174/
+systemctl daemon-reload
+systemctl enable --now episode-token-player.service
+systemctl is-active episode-token-player.service
 
-# 应该返回 HTML 页面
+# 验证（端口取 .runtime.env 中的 PORT，下同）
+curl -s http://127.0.0.1:18082/api/health
 ```
+
+`/api/health` **不需要鉴权**，其余接口都需要 `Authorization: Bearer <PLAYER_TOKEN>`。
 
 ---
 
-## 四、配置 Nginx 反向代理
+## 四、Nginx 反向代理
 
-### 1. 安装 Nginx
-```bash
-apt-get install -y nginx
-```
-
-### 2. 配置站点
 ```bash
 vim /etc/nginx/sites-available/episode-player
 ```
 
-**配置内容**:
 ```nginx
 server {
     listen 80;
     server_name your-domain.com;
 
-    # 如果有 SSL 证书，取消注释并配置：
-    # listen 443 ssl http2;
-    # ssl_certificate /path/to/cert.pem;
-    # ssl_certificate_key /path/to/key.pem;
-
-    # 日志
     access_log /var/log/nginx/episode-player.access.log;
-    error_log /var/log/nginx/episode-player.error.log;
+    error_log  /var/log/nginx/episode-player.error.log;
 
-    # 代理到 Node.js 服务
     location / {
-        proxy_pass http://127.0.0.1:4174;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
+        proxy_pass http://127.0.0.1:18082;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-        
-        # 超时设置
-        proxy_connect_timeout 60s;
-        proxy_send_timeout 60s;
-        proxy_read_timeout 60s;
-    }
 
-    # 静态资源缓存
-    location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
-        proxy_pass http://127.0.0.1:4174;
-        expires 7d;
-        add_header Cache-Control "public, immutable";
+        # AI 对话使用 SSE（/api/chat）。默认 proxy_read_timeout 60s 会在
+        # 模型思考静默期掐断流，必须显式放宽并关闭缓冲。
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 300s;
     }
-
-    # Gzip 压缩
-    gzip on;
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
 }
 ```
 
-### 3. 启用站点并重启 Nginx
 ```bash
-# 创建符号链接
 ln -s /etc/nginx/sites-available/episode-player /etc/nginx/sites-enabled/
-
-# 测试配置
-nginx -t
-
-# 重启 Nginx
-systemctl restart nginx
-
-# 设置开机自启
-systemctl enable nginx
+nginx -t && systemctl reload nginx
 ```
+
+部署在代理之后时，**务必**在 `.runtime.env` 里设置
+`ACCESS_LOG_TRUSTED_PROXY_HOPS=1`（两层代理用 `2`）。否则所有请求都会被记成
+`127.0.0.1`，AI 限流也会退化成全站共享一份配额。
+
+> 不要给静态资源单独加 `expires 7d` 缓存规则：前端靠 `?v=` 版本串做缓存失效，
+> 静态处理器已用 ETag + `no-cache` 协商缓存，长缓存会让版本更新后仍拿到旧文件。
 
 ---
 
-## 五、安全配置
+## 五、发布更新
 
-### 1. 防火墙配置
+推荐使用仓库自带的发布脚本（本地执行，自动完成检查→备份→同步→重启→探测）：
+
 ```bash
-# 安装 UFW（如果未安装）
-apt-get install -y ufw
-
-# 允许 SSH、HTTP、HTTPS
-ufw allow 22/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
-
-# 启用防火墙
-ufw enable
-
-# 查看状态
-ufw status
+# 在本地仓库根目录
+bash scripts/deploy-txy.sh            # 正常发布
+bash scripts/deploy-txy.sh --no-test  # 应急跳过本地测试
 ```
 
-### 2. MySQL 安全加固
-```bash
-# 运行 MySQL 安全脚本
-mysql_secure_installation
+脚本流程：
 
-# 创建专用数据库用户（不使用 root）
-mysql -u root -p << SQL
-CREATE USER 'episode_player'@'localhost' IDENTIFIED BY 'strong-password-here';
-CREATE DATABASE IF NOT EXISTS episode_player CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-GRANT ALL PRIVILEGES ON episode_player.* TO 'episode_player'@'localhost';
-FLUSH PRIVILEGES;
-SQL
+```text
+[1/6] 本地 npm run check + npm test
+[2/6] 远端整目录备份到 /opt/episode-token-player/backups/<时间戳>-pre-deploy
+[3/6] rsync 同步（排除 .runtime.env、logs、node_modules、backups）
+[4/6] 清理历史代理相关 systemd 单元与残留环境变量
+[5/6] 远端 npm run check
+[6/6] systemctl restart + is-active + /api/health 探测
 ```
 
-更新 `.runtime.env`:
+可通过环境变量覆盖：`DEPLOY_HOST`（默认 `txy`）、`DEPLOY_DIR`、
+`DEPLOY_SERVICE`、`DEPLOY_BACKUP_KEEP`（默认保留 3 份备份）。
+
+手动发布（不使用脚本时）：
+
 ```bash
-MYSQL_USER=episode_player
-MYSQL_PASSWORD=strong-password-here
-```
-
-### 3. 限制文件权限
-```bash
-# 设置项目所有者
-chown -R www-data:www-data /var/www/episode-token-player
-
-# 限制配置文件权限
-chmod 600 /var/www/episode-token-player/.runtime.env
-```
-
----
-
-## 六、更新部署
-
-### 1. 拉取最新代码
-```bash
-cd /var/www/episode-token-player
+cd /opt/episode-token-player
 git pull origin main
-
-# 或使用 scp/FTP 上传新文件覆盖
+npm ci --omit=dev
+systemctl restart episode-token-player.service
+systemctl is-active episode-token-player.service
+journalctl -u episode-token-player.service -n 50 --no-pager
 ```
 
-### 2. 安装新依赖（如果有）
+### 回滚
+
 ```bash
-npm install --production
+ls /opt/episode-token-player/backups/
+# 选择目标备份目录后逐个同步回去，或：
+rsync -a --delete /opt/episode-token-player/backups/<时间戳>-pre-deploy/ \
+  /opt/episode-token-player/ --exclude=.runtime.env --exclude=logs --exclude=node_modules
+systemctl restart episode-token-player.service
 ```
-
-### 3. 重启服务
-```bash
-pm2 restart episode-player
-
-# 查看日志确认启动成功
-pm2 logs episode-player --lines 50
-```
-
-**注意**: 数据库迁移会在服务重启时**自动执行**，无需手动操作！
 
 ---
 
-## 七、监控与维护
+## 六、日志
 
-### 1. PM2 监控
+| 日志 | 位置 |
+|---|---|
+| 应用标准输出/错误 | `journalctl -u episode-token-player.service` |
+| 访问日志（JSONL） | `/opt/episode-token-player/logs/access.log` |
+| 访问日志（数据库） | MySQL `access_logs` 表 |
+
+安装轮转配置（`copytruncate` 保证追加写入不中断）：
+
 ```bash
-# 实时监控
-pm2 monit
-
-# 查看详细信息
-pm2 show episode-player
-
-# 查看日志
-pm2 logs episode-player
-
-# 清理旧日志
-pm2 flush
+sudo install -m 644 /opt/episode-token-player/deploy/logrotate/episode-token-player \
+  /etc/logrotate.d/episode-token-player
+logrotate -d /etc/logrotate.d/episode-token-player   # 预演
 ```
 
-### 2. 数据库备份
+数据库访问日志**不会自动清理**，需要时按保留期手工归档：
+
+```sql
+DELETE FROM access_logs WHERE occurred_at < (UNIX_TIMESTAMP() - 90 * 86400) * 1000 LIMIT 10000;
+```
+
+---
+
+## 七、备份
+
 ```bash
-# 创建备份脚本
 cat > /root/backup-episode-player.sh << 'BACKUP'
 #!/bin/bash
+set -euo pipefail
 DATE=$(date +%Y%m%d_%H%M%S)
 BACKUP_DIR=/var/backups/episode-player
-mkdir -p $BACKUP_DIR
-
-mysqldump -u episode_player -p'your-password' episode_player > $BACKUP_DIR/episode_player_$DATE.sql
-
-# 保留最近 7 天的备份
-find $BACKUP_DIR -name "*.sql" -mtime +7 -delete
+mkdir -p "$BACKUP_DIR"
+mysqldump --single-transaction -u episode_player -p"$MYSQL_PASSWORD" \
+  episode_player > "$BACKUP_DIR/episode_player_$DATE.sql"
+find "$BACKUP_DIR" -name "*.sql" -mtime +7 -delete
 BACKUP
-
 chmod +x /root/backup-episode-player.sh
-
-# 添加到 crontab（每天凌晨 2 点备份）
-(crontab -l 2>/dev/null; echo "0 2 * * * /root/backup-episode-player.sh") | crontab -
 ```
 
-### 3. 日志轮转
+建议把密码放在 `/root/.my.cnf`（权限 600）而不是脚本里，然后省略 `-p` 参数。
+
 ```bash
-# 配置 PM2 日志轮转
-pm2 install pm2-logrotate
-pm2 set pm2-logrotate:max_size 10M
-pm2 set pm2-logrotate:retain 7
+(crontab -l 2>/dev/null; echo "0 2 * * * /root/backup-episode-player.sh") | crontab -
 ```
 
 ---
 
 ## 八、故障排查
 
-### 问题 1: 服务无法启动
-```bash
-# 检查日志
-pm2 logs episode-player --err
+### 服务无法启动
 
-# 常见原因：
-# - PLAYER_TOKEN 未设置 → 检查 .runtime.env
-# - MySQL 连接失败 → 检查 MySQL 配置和服务状态
-# - 端口被占用 → 修改 PORT 配置或停止占用进程
+```bash
+journalctl -u episode-token-player.service -n 100 --no-pager
 ```
 
-### 问题 2: 数据库迁移失败
+常见原因（启动期校验会直接报中文原因）：
+
+| 报错 | 处理 |
+|---|---|
+| `请设置环境变量 PLAYER_TOKEN` | `.runtime.env` 缺失或 `EnvironmentFile` 路径错误 |
+| `启用 AI 对话时必须同时设置 ...` | AI 三项只填了部分 |
+| `AI_REASONING_EFFORT 只支持 ...` | 取值不在允许枚举里 |
+| `ACCESS_LOG_TRUSTED_PROXY_HOPS 必须是 0 至 10 的整数` | 填了非整数 |
+| `MYSQL_PORT 必须是有效端口` | 端口非法 |
+
+### 数据库连接失败
+
 ```bash
-# 查看错误日志
-pm2 logs episode-player | grep -i error
-
-# 手动执行迁移（带详细输出）
-node scripts/migrate-playback-progress.js
-
-# 检查数据库权限
-mysql -u episode_player -p -e "SHOW GRANTS;"
+mysql -h 127.0.0.1 -u episode_player -p episode_player -e "SELECT 1;"
 ```
 
-### 问题 3: 访问返回 502 Bad Gateway
+注意授权主机必须与 `MYSQL_HOST` 一致（`'episode_player'@'127.0.0.1'` 与
+`'episode_player'@'localhost'` 在 MySQL 中是两个不同账号）。
+
+### 访问返回 502
+
 ```bash
-# 检查 Node.js 服务状态
-pm2 status
-
-# 检查 Nginx 日志
-tail -f /var/log/nginx/error.log
-
-# 检查端口是否监听
-netstat -tlnp | grep 4174
+systemctl is-active episode-token-player.service
+ss -lntp | grep 18082        # 端口是否与 Nginx proxy_pass 一致
+curl -s http://127.0.0.1:18082/api/health
 ```
+
+### AI 对话到一半断开
+
+Nginx 的 `proxy_read_timeout` 必须放宽到 ≥ `AI_REQUEST_TIMEOUT_MS`（默认 60s），
+并设置 `proxy_buffering off`。Caddy 默认对 `text/event-stream` 逐写冲刷，无需额外配置。
+
+### 采集片源搜索失败
+
+```bash
+journalctl -u episode-token-player.service | grep -i "搜索失败"
+```
+
+单个渠道失败只会跳过该渠道并记录警告；全部失败才会向客户端返回错误。
+片源配置在网页「片源」面板维护（存 MySQL `vod_api_sources`），重启不会覆盖手改内容。
 
 ---
 
-## 九、性能优化
+## 九、性能与容量
 
-### 1. MySQL 优化
-```bash
-# 编辑 MySQL 配置
-vim /etc/mysql/mysql.conf.d/mysqld.cnf
+### MySQL
 
-# 添加/修改以下参数（根据服务器配置调整）:
+```ini
 [mysqld]
-innodb_buffer_pool_size = 1G
+innodb_buffer_pool_size = 1G       # 约为内存的 50%-70%
 max_connections = 200
-query_cache_size = 0
-query_cache_type = 0
-innodb_flush_log_at_trx_commit = 2
 ```
 
-### 2. Node.js 集群模式（可选）
-```bash
-# 启动多个实例（根据 CPU 核心数）
-pm2 start server.js -i 2 --name episode-player
+### 单实例约束（重要）
 
-# 或使用最大核心数
-pm2 start server.js -i max --name episode-player
-```
+**本服务不支持多实例/集群部署。** 以下状态都保存在进程内：
 
----
+- AI 对话限流计数（`AI_RATE_LIMIT_MAX` 按客户端 IP 分桶）
+- 采集结果的 TTL 缓存与详情 SWR
+- VOD 片源快照与 mutation 队列
 
-## 十、核心差异总结
+多开实例会导致限流被放大 N 倍、缓存命中率下降、片源配置变更无法及时传播到所有进程。
+扩容量级应优先考虑加内存和放宽 `MYSQL_CONNECTION_LIMIT`，而不是加进程。
 
-### ✅ 自动化迁移（腾讯云部署优势）
-
-**无需手动运行迁移脚本**！服务启动时会自动：
-1. 检查并创建所有必需的表
-2. 检测并添加缺失的字段
-3. 创建所有必需的索引
-4. 幂等安全（重复执行不会出错）
-
-**验证方式**:
-```bash
-# 启动服务后立即检查
-pm2 logs episode-player | grep "表已就绪"
-
-# 或查询数据库
-mysql -u episode_player -p episode_player -e "
-  DESC recent_plays;
-  SHOW TABLES LIKE 'source_quality%';
-"
-```
-
----
-
-## 附录：完整部署命令速查
-
-```bash
-# 1. 安装环境
-curl -fsSL https://deb.nodesource.com/setup_18.x | bash -
-apt-get install -y nodejs git nginx mysql-server
-npm install -g pm2
-
-# 2. 克隆代码
-cd /var/www
-git clone <repo> episode-token-player
-cd episode-token-player
-
-# 3. 安装依赖
-npm install --production
-
-# 4. 配置环境
-cp .runtime.env.example .runtime.env
-vim .runtime.env  # 填写 PLAYER_TOKEN 和 MySQL 配置
-
-# 5. 启动服务（自动执行数据库迁移）
-pm2 start server.js --name episode-player
-pm2 startup
-pm2 save
-
-# 6. 配置 Nginx
-# （参考上文 Nginx 配置）
-
-# 7. 验证
-curl http://localhost:4174/
-pm2 logs episode-player
-```
-
----
-
-**🎉 部署完成！服务会自动处理数据库迁移，无需手动干预。**
+视频流量不经过服务器（浏览器直连第三方地址），因此带宽瓶颈通常在第三方源，
+不在本服务。

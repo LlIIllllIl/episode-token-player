@@ -1,24 +1,44 @@
 import { STORAGE_KEYS } from "../core/constants.js?v=auth-message-fix-20260705";
 import { normalizePlaylist, normalizeSourceDetail } from "../core/normalizers.js?v=vod-only-20261024";
 
+function safeSetItem(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // 移动端隐私模式或存储配额已满时降级为内存运行，不阻断播放和鉴权。
+  }
+}
+
+function safeRemoveItem(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // 忽略存储不可用异常。
+  }
+}
+
 export function saveToken(token) {
-  localStorage.setItem(STORAGE_KEYS.token, token);
+  safeSetItem(STORAGE_KEYS.token, token);
 }
 
 export function clearToken() {
-  localStorage.removeItem(STORAGE_KEYS.token);
+  safeRemoveItem(STORAGE_KEYS.token);
 }
 
 export function saveCurrentEpisode(index) {
-  localStorage.setItem(STORAGE_KEYS.currentEpisode, String(index));
+  safeSetItem(STORAGE_KEYS.currentEpisode, String(index));
 }
 
 export function clearCurrentEpisode() {
-  localStorage.removeItem(STORAGE_KEYS.currentEpisode);
+  safeRemoveItem(STORAGE_KEYS.currentEpisode);
 }
 
 export function savePlaylist(playlist) {
-  localStorage.setItem(STORAGE_KEYS.playlist, JSON.stringify(playlist));
+  try {
+    localStorage.setItem(STORAGE_KEYS.playlist, JSON.stringify(playlist));
+  } catch {
+    // 长选集列表超限时避免抛错中断播放。
+  }
 }
 
 export function restorePlaylist() {
@@ -26,18 +46,22 @@ export function restorePlaylist() {
     const raw = localStorage.getItem(STORAGE_KEYS.playlist);
     return raw ? normalizePlaylist(JSON.parse(raw)) : null;
   } catch {
-    localStorage.removeItem(STORAGE_KEYS.playlist);
+    safeRemoveItem(STORAGE_KEYS.playlist);
     return null;
   }
 }
 
 export function saveSourceDetail(detail) {
   if (!detail) {
-    localStorage.removeItem(STORAGE_KEYS.sourceDetail);
+    safeRemoveItem(STORAGE_KEYS.sourceDetail);
     return;
   }
 
-  localStorage.setItem(STORAGE_KEYS.sourceDetail, JSON.stringify(detail));
+  try {
+    localStorage.setItem(STORAGE_KEYS.sourceDetail, JSON.stringify(detail));
+  } catch {
+    // 存储不可用时仅依赖内存中的 sourceDetail。
+  }
 }
 
 export function restoreSourceDetail(fallbackDramaName) {
@@ -45,15 +69,15 @@ export function restoreSourceDetail(fallbackDramaName) {
     const raw = localStorage.getItem(STORAGE_KEYS.sourceDetail);
     return raw ? normalizeSourceDetail(JSON.parse(raw), fallbackDramaName) : null;
   } catch {
-    localStorage.removeItem(STORAGE_KEYS.sourceDetail);
+    safeRemoveItem(STORAGE_KEYS.sourceDetail);
     return null;
   }
 }
 
 export function clearPlaybackCache() {
   clearCurrentEpisode();
-  localStorage.removeItem(STORAGE_KEYS.playlist);
-  localStorage.removeItem(STORAGE_KEYS.sourceDetail);
+  safeRemoveItem(STORAGE_KEYS.playlist);
+  safeRemoveItem(STORAGE_KEYS.sourceDetail);
 }
 
 export function saveVolume(volume) {

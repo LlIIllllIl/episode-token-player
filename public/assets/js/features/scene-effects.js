@@ -88,6 +88,7 @@ export function mountSceneEffects(root = document) {
   }
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const coarsePointer = window.matchMedia?.("(pointer: coarse)");
   const particles = [];
   const pointer = { currentX: 0, currentY: 0, targetX: 0, targetY: 0 };
   let width = 0;
@@ -100,14 +101,19 @@ export function mountSceneEffects(root = document) {
   function resizeCanvas() {
     width = window.innerWidth;
     height = window.innerHeight;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, MAX_DEVICE_PIXEL_RATIO);
+    // 移动端触屏设备降采样至 1x DPR 并收敛粒子密度，减少主线程和 GPU 合成功耗。
+    const isCoarse = Boolean(coarsePointer?.matches);
+    const maxDpr = isCoarse ? 1 : MAX_DEVICE_PIXEL_RATIO;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
     canvas.width = Math.round(width * pixelRatio);
     canvas.height = Math.round(height * pixelRatio);
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
-    const ambientCount = Math.min(38, Math.max(18, Math.round((width * height) / 42000)));
+    const ambientCount = isCoarse
+      ? 10
+      : Math.min(38, Math.max(18, Math.round((width * height) / 42000)));
     const burstParticles = particles.filter((particle) => Number.isFinite(particle.life));
     particles.length = 0;
     particles.push(...burstParticles);
@@ -118,10 +124,12 @@ export function mountSceneEffects(root = document) {
   }
 
   function updateScene(delta) {
-    pointer.currentX += (pointer.targetX - pointer.currentX) * 0.065;
-    pointer.currentY += (pointer.targetY - pointer.currentY) * 0.065;
-    shell.style.setProperty("--scene-x", `${pointer.currentX.toFixed(2)}px`);
-    shell.style.setProperty("--scene-y", `${pointer.currentY.toFixed(2)}px`);
+    if (!coarsePointer?.matches) {
+      pointer.currentX += (pointer.targetX - pointer.currentX) * 0.065;
+      pointer.currentY += (pointer.targetY - pointer.currentY) * 0.065;
+      shell.style.setProperty("--scene-x", `${pointer.currentX.toFixed(2)}px`);
+      shell.style.setProperty("--scene-y", `${pointer.currentY.toFixed(2)}px`);
+    }
 
     particles.forEach((particle) => {
       const speedScale = Math.min(delta / 16.67, 2);

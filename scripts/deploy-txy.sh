@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 发布当前本地代码到 txy 服务器。
-# 流程：本地检查+测试 -> 远端整目录备份 -> rsync 同步 -> 远端验证 -> 重启服务 -> 线上探测。
+# 流程：本地检查+构建+测试 -> 远端整目录备份 -> rsync 同步 -> 远端验证 -> 重启服务 -> 线上探测。
 # 用法：
 #   bash scripts/deploy-txy.sh            # 正常发布
 #   bash scripts/deploy-txy.sh --no-test  # 跳过本地测试（应急时）
@@ -31,13 +31,13 @@ remote() {
   ssh "${SSH_OPTIONS[@]}" "$REMOTE_HOST" "$@"
 }
 
-echo "==> [1/6] 本地检查与测试"
-npm run check
+echo "==> [1/7] 本地检查、构建与测试"
+npm run check && npm run build
 if [ "$SKIP_TEST" != "--no-test" ]; then
   npm test
 fi
 
-echo "==> [2/6] 远端备份"
+echo "==> [2/7] 远端备份"
 TS=$(date +%Y%m%d-%H%M%S)
 remote "bash -s -- '$REMOTE_DIR' '$TS' '$BACKUP_KEEP'" <<'REMOTE_BACKUP'
 set -euo pipefail
@@ -86,15 +86,20 @@ done
 echo "备份保留策略完成：最新 $BACKUP_KEEP 个"
 REMOTE_BACKUP
 
-echo "==> [3/6] 同步代码"
-RSYNC_RSH="$RSYNC_SSH" rsync -a --delete \
+echo "==> [3/7] 同步代码与构建产物"
+# 非构建目录不做删除同步，保留远端运行数据及其他本地不存在的文件。
+RSYNC_RSH="$RSYNC_SSH" rsync -a \
   --exclude ".DS_Store" --exclude "__pycache__" \
   --exclude ".git" --exclude "node_modules" --exclude "logs" \
   --exclude "backups" --exclude "tmp" --exclude "output" \
   --exclude ".runtime.env" \
   ./.runtime.env.example \
   ./src ./public ./scripts ./test ./deploy ./server.js ./package.json ./package-lock.json ./README.md \
+  ./tsconfig.json ./vite.config.mts \
   "$REMOTE_HOST:$REMOTE_DIR/"
+# 只在 dist 内清理旧哈希文件，禁止把 --delete 扩展到项目根目录。
+RSYNC_RSH="$RSYNC_SSH" rsync -a --delete \
+  ./dist/ "$REMOTE_HOST:$REMOTE_DIR/dist/"
 
 echo "==> [4/7] 清理项目代理运行环境"
 remote "set -e
@@ -140,7 +145,7 @@ rm -rf /run/episode-token-player-proxy
 for env_file in '$REMOTE_DIR/.runtime.env' '$REMOTE_DIR/.runtime.env.example'; do
   if [ -f \"\$env_file\" ]; then
     TMP_FILE=\$(mktemp)
-    awk '!/^(UPSTREAM_PROXY|MIHOMO_|ACCESS_LOG_TRUSTED_)/' \"\$env_file\" > \"\$TMP_FILE\"
+    awk '!/^(UPSTREAM_PROXY|MIHOMO_)/' \"\$env_file\" > \"\$TMP_FILE\"
     chmod --reference=\"\$env_file\" \"\$TMP_FILE\" 2>/dev/null || true
     mv \"\$TMP_FILE\" \"\$env_file\"
   fi
@@ -153,7 +158,7 @@ systemctl reset-failed \
   episode-trusted-proxy.service 2>/dev/null || true"
 
 echo "==> [5/7] 远端检查"
-remote "set -e; cd '$REMOTE_DIR'; npm run check"
+remote "set -e; cd '$REMOTE_DIR'; npm run check:server && npm run check:client && npm run check:shell && test -f dist/client/index.html"
 
 echo "==> [6/7] 重启服务"
 remote "systemctl restart '$SERVICE_NAME'"

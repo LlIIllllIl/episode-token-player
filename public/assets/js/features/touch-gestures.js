@@ -128,9 +128,27 @@ export function mountLongPress(root, { selector, onLongPress, delay = 550, toler
 
 export function mountTouchGestures(player, { onSeek, threshold = 48, isEnabled = () => true } = {}) {
   const guard = createClickGuard(player);
+  const doc = player.ownerDocument;
   let start = null;
   let blocked = false;
+  let feedbackEl = null;
+  let feedbackTimer = 0;
   const enabled = () => isEnabled() && !isPlayerFullscreen(player) && !player.closest(".hidden, [hidden], [inert]");
+  function showFeedback(delta) {
+    if (!feedbackEl) {
+      feedbackEl = doc.createElement("div");
+      feedbackEl.className = "touch-seek-feedback";
+      feedbackEl.setAttribute("aria-live", "polite");
+      feedbackEl.setAttribute("data-no-gesture", "true");
+      player.appendChild(feedbackEl);
+    }
+    feedbackEl.textContent = delta > 0 ? `快进 +${delta}s` : `后退 ${delta}s`;
+    feedbackEl.classList.add("is-visible");
+    guard.win.clearTimeout(feedbackTimer);
+    feedbackTimer = guard.win.setTimeout(() => {
+      feedbackEl?.classList.remove("is-visible");
+    }, 700);
+  }
   function cancel() { start = null; }
   function handleStart(event) {
     if (event.touches.length !== 1) { blocked = true; cancel(); return; }
@@ -166,12 +184,14 @@ export function mountTouchGestures(player, { onSeek, threshold = 48, isEnabled =
     guard.arm(player);
     const dx = point.clientX - gesture.x;
     if (Math.abs(dx) < threshold || Math.abs(dx) < Math.abs(point.clientY - gesture.y) * 1.6) return;
-    const current = Number(player.currentTime);
-    const duration = Number(player.duration);
+    const media = player.provider?.video || player;
+    const current = Number(media.currentTime ?? player.currentTime);
+    const duration = Number(media.duration ?? player.duration);
     const state = player.state || player;
     if (!Number.isFinite(current) || !Number.isFinite(duration) || duration <= 0 || state.live || state.canSeek === false) return;
     const delta = dx > 0 ? 10 : -10;
     const next = Math.max(0, Math.min(duration, current + delta));
+    showFeedback(delta);
     if (onSeek) onSeek(next, { delta, trigger: event });
     // Reuse Vidstack's request API (including its DOMEvent trigger chain), so
     // the existing HLS seek-recovery capture listener runs before the seek.
@@ -190,6 +210,9 @@ export function mountTouchGestures(player, { onSeek, threshold = 48, isEnabled =
   return {
     destroy() {
       cancel();
+      guard.win.clearTimeout(feedbackTimer);
+      feedbackEl?.remove();
+      feedbackEl = null;
       guard.destroy();
       player.classList.remove("has-touch-seek");
       player.removeEventListener("touchstart", handleStart);

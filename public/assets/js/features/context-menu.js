@@ -1,4 +1,4 @@
-import { mountLongPress } from "./touch-gestures.js?v=ui-enhancements-20260908";
+import { mountLongPress } from "./touch-gestures.js?v=mobile-p0-20261120";
 
 const activeMenus = new WeakMap();
 
@@ -50,6 +50,9 @@ export function mountContextMenu(root, { selector, getItems, isEnabled = () => t
   const win = doc.defaultView;
   let menu = null;
   let anchor = null;
+  // 打开瞬间的锚点位置。滚动监听据此区分「锚点真的移动了」和
+  // 「聚焦遗留的排队 scroll 事件」，后者不能关闭菜单。
+  let anchorRect = null;
   let destroyed = false;
 
   function findTarget(event) {
@@ -66,6 +69,7 @@ export function mountContextMenu(root, { selector, getItems, isEnabled = () => t
       target?.focus({ preventScroll: true });
     }
     anchor = null;
+    anchorRect = null;
   }
   function open(target, { clientX, clientY } = {}) {
     if (destroyed || !isEnabled(target)) return;
@@ -104,6 +108,8 @@ export function mountContextMenu(root, { selector, getItems, isEnabled = () => t
     menu.style.top = `${Math.max(8, Math.min(clientY ?? rect.bottom, win.innerHeight - menuRect.height - 8))}px`;
     activeMenus.set(doc, controller);
     menu.querySelector("button:not([disabled])")?.focus({ preventScroll: true });
+    // 记录打开瞬间的锚点位置，供 handleScroll 判定后续滚动是否真的移动了目标。
+    anchorRect = rect;
   }
   function handleContext(event) {
     const target = findTarget(event);
@@ -136,7 +142,23 @@ export function mountContextMenu(root, { selector, getItems, isEnabled = () => t
     buttons[next].focus();
   }
   function handleOutside(event) { if (menu && !menu.contains(event.target)) close({ restoreFocus: false }); }
-  function handleLayout(event) { if (!menu?.contains(event.target)) close(); }
+  // 窗口尺寸变化会让已定位的菜单失效，无论锚点是否移动都要关闭。
+  function handleResize() { close(); }
+  function handleScroll(event) {
+    if (!menu || menu.contains(event.target)) return;
+    // 浏览器会把聚焦引起的滚动异步派发到下一帧。若锚点本身没移动，
+    // 这类排队事件只是回放，菜单必须保留，否则键盘用户用 Tab 聚焦后
+    // 立刻按 Shift+F10，菜单会一闪而过。
+    const rect = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    if (
+      !rect
+      || !anchorRect
+      || Math.abs(rect.top - anchorRect.top) > 0.5
+      || Math.abs(rect.left - anchorRect.left) > 0.5
+    ) {
+      close();
+    }
+  }
   const longPress = mountLongPress(root, {
     selector, delay: longPressDelay, isEnabled,
     onLongPress: (target, position) => open(target, position),
@@ -144,8 +166,8 @@ export function mountContextMenu(root, { selector, getItems, isEnabled = () => t
   root.addEventListener("contextmenu", handleContext);
   doc.addEventListener("keydown", handleKeydown);
   doc.addEventListener("pointerdown", handleOutside, true);
-  win.addEventListener("resize", handleLayout);
-  win.addEventListener("scroll", handleLayout, true);
+  win.addEventListener("resize", handleResize);
+  win.addEventListener("scroll", handleScroll, true);
   const controller = {
     open,
     close,
@@ -156,8 +178,8 @@ export function mountContextMenu(root, { selector, getItems, isEnabled = () => t
       root.removeEventListener("contextmenu", handleContext);
       doc.removeEventListener("keydown", handleKeydown);
       doc.removeEventListener("pointerdown", handleOutside, true);
-      win.removeEventListener("resize", handleLayout);
-      win.removeEventListener("scroll", handleLayout, true);
+      win.removeEventListener("resize", handleResize);
+      win.removeEventListener("scroll", handleScroll, true);
     },
   };
   return controller;

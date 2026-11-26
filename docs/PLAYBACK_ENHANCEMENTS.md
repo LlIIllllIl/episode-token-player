@@ -1,6 +1,6 @@
 # 播放增强功能文档
 
-本文档描述了 2024-09-05 添加的播放增强功能。
+本文档描述播放增强功能。当前实现以源码为准，本文只记录行为契约。
 
 ## 已实现功能（Sprint 1 & 2）
 
@@ -11,8 +11,8 @@
 - 下次打开时自动恢复
 
 **实现位置：**
-- `/public/assets/js/services/volume-persistence.js` - 音量持久化逻辑
-- `/public/assets/js/services/unified-media-player.js` - 播放器集成
+- `/public/assets/js/services/storage.js` - `saveVolume/restoreVolume`、`saveMuted/restoreMuted`
+- `/public/assets/js/services/unified-media-player.js` - 播放器事件里调用上述读写
 
 **存储位置：** 
 - `localStorage['episode-player-volume']` - 音量值 (0-1)
@@ -108,17 +108,22 @@ node --env-file=.runtime.env scripts/migrate-playback-progress.js
 
 ### 迁移内容
 
-1. 为 `recent_plays` 表添加两个字段：
-   - `progress_seconds FLOAT DEFAULT 0` - 播放进度
-   - `duration_seconds FLOAT DEFAULT 0` - 视频时长
+为 `recent_plays` 表补齐两个进度字段：
 
-2. 创建索引优化查询：
-   - `idx_recent_plays_progress` - 按状态和进度查询
+| 字段 | 类型 | 默认值 |
+| --- | --- | --- |
+| `progress_seconds` | `DOUBLE NOT NULL` | `0` |
+| `duration_seconds` | `DOUBLE NOT NULL` | `0` |
+
+不新增进度索引：列表查询走 `(status, updated_at)`。字段类型、可空性、默认值的
+完整约束与不兼容结构的处理方式见 `migrations/README.md`。
 
 ### 幂等性保证
 
-- 可以重复执行，已存在的字段会被跳过
-- 自动检测表和字段是否存在
+- 脚本与服务启动时的 `recentPlayStore.initialize()` 共用命名锁
+  `episode-player:recent-plays-schema`
+- 已存在的兼容字段直接跳过；发现不兼容定义会一次性报告并退出，不会先补一半
+- 注意：MySQL DDL 会隐式提交，不能用事务回滚
 
 ---
 

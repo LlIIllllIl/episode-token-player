@@ -7,6 +7,19 @@ const { createVodApiService } = require("../src/server/services/dytt-service");
 const UPSTREAM_ORIGIN = "https://api.example";
 const API_BASE_URL = "https://caiji.dyttzyapi.com/api.php/provide/vod/";
 
+// 采集 API 的两种调用要分开：ac=list 必须返回空列表，否则公开站分支根本不会
+// 触发，测试就变成了在验证采集 API 自己。
+function emptyListResponse(url) {
+  return {
+    body: JSON.stringify({ code: 1, page: 1, pagecount: 1, total: 0, list: [] }),
+    finalUrl: url,
+  };
+}
+
+function detailResponse(url, list) {
+  return { body: JSON.stringify({ code: 1, list }), finalUrl: url };
+}
+
 function createService(fetchText, overrides = {}) {
   return createVodApiService({
     providerId: "dytt",
@@ -179,14 +192,57 @@ test("DYTT 公开演员搜索按需加载并缓存不同分页", async () => {
     decodeURIComponent(new URL(publicUrls[1]).pathname),
     `/index.php/vod/search/page/2/wd/${keyword}.html`,
   );
+  // 批次是并发发出的，到达顺序不再有保证；这里只校验分批方案本身
+  // （每批不超过 20）和总批次数，不把执行顺序写成契约。
   const detailBatchSizes = requests
     .filter((url) => new URL(url).searchParams.get("ac") === "detail")
     .map((url) => new URL(url).searchParams.get("ids").split(",").length);
-  assert.deepEqual(detailBatchSizes, [20, 4, 20, 4]);
+  assert.deepEqual([...detailBatchSizes].sort((a, b) => b - a), [20, 20, 4, 4]);
+  assert.ok(detailBatchSizes.every((size) => size <= 20), "单批不得超过 20 个 id");
 });
 
-test("DYTT 公开搜索失败后下一次搜索仍会请求公开站", async () => {
+test("DYTT 详情批次并发执行，不串行叠加位移延迟", async () => {
+  let inFlight = 0;
+  let peakInFlight = 0;
+  // 屏障：三个批次都到齐才一起放行。串行实现永远凑不齐，超时后 peakInFlight
+  // 停在 1，断言失败；并发实现立刻放行，不会白等满宽限期。
+  let releaseBarrier;
+  const barrier = new Promise((resolve) => { releaseBarrier = resolve; });
+  const service = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      // 上限 50 条 => 20+20+10 共 3 个详情批次，正好等于并发上限。
+      const anchors = Array.from({ length: 50 }, (_, index) => `
+        <a href="/index.php/vod/detail/id/${90000 + index}.html">
+          <div class="group-hover:text-blue-500">并发影片${index + 1}</div>
+        </a>
+      `).join("");
+      return { body: `${anchors}<div>共50条数据,当前1/1页</div>`, finalUrl: url };
+    }
+
+    if (requestUrl.searchParams.get("ac") === "detail") {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      if (inFlight === 3) {
+        releaseBarrier();
+      }
+      // 最多等 200ms 兜底，避免串行实现把测试挂死。
+      await Promise.race([barrier, new Promise((resolve) => setTimeout(resolve, 200))]);
+      const ids = requestUrl.searchParams.get("ids").split(",").map(Number);
+      inFlight -= 1;
+      return detailResponse(url, ids.map((vodId) => ({ vod_id: vodId, vod_name: `影片${vodId}` })));
+    }
+    return emptyListResponse(url);
+  });
+
+  const page = await service.search("并发演员");
+  assert.equal(page.results.length, 50);
+  assert.equal(peakInFlight, 3, "三个详情批次必须同时在飞");
+});
+
+test("DYTT 公开搜索失败降级为无结果，不拖垮整个片源", async () => {
   let publicRequests = 0;
+  const warnings = [];
   const service = createService(async (url) => {
     const requestUrl = new URL(url);
     if (requestUrl.origin === "https://dyttzyw.com") {
@@ -197,10 +253,21 @@ test("DYTT 公开搜索失败后下一次搜索仍会请求公开站", async () 
       body: JSON.stringify({ code: 1, page: 1, pagecount: 1, total: 0, list: [] }),
       finalUrl: url,
     };
+  }, {
+    logger: { warn: (message) => warnings.push(message) },
   });
 
-  await assert.rejects(service.search("演员甲"), /公开站拒绝请求/);
-  await assert.rejects(service.search("演员乙"), /公开站拒绝请求/);
+  // 公开站只是补充索引：它挂了这一页仍然是「查无结果」。若让异常冒出去，
+  // vod-source-manager 会把整个片源判为失败，单源部署直接变成全站故障。
+  const first = await service.search("演员甲");
+  assert.equal(first.results.length, 0);
+  assert.equal(first.pagination.currentPage, 1);
+  assert.match(warnings[0], /公开搜索失败，已按无结果处理/);
+
+  // 降级产生的空结果不能进 searchCache：同一个词再搜必须重新尝试公开站，
+  // 否则公开站恢复后用户还要继续看满一个 TTL 的空列表。
+  const second = await service.search("演员甲");
+  assert.equal(second.results.length, 0);
   assert.equal(publicRequests, 2);
 });
 
@@ -239,13 +306,92 @@ test("DYTT 公开演员搜索失败不会缓存空结果，恢复后相同演员
     };
   });
 
-  await assert.rejects(service.search("炎亚纶"), /公开站临时失败/);
+  const degraded = await service.search("炎亚纶");
+  assert.equal(degraded.results.length, 0);
   publicSearchAvailable = true;
   const recovered = await service.search("炎亚纶");
 
   assert.equal(publicRequests, 2);
   assert.equal(recovered.results.length, 1);
   assert.equal(recovered.results[0].actors, "炎亚纶");
+});
+
+test("DYTT 公开站标题标记变化时逐级降级解析，并在全部失败时告警", async () => {
+  // 二级：主标记 group-hover:text-blue-500 消失，退回英文名 div。
+  const secondaryWarnings = [];
+  const secondary = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      return {
+        body: `
+          <a href="/index.php/vod/detail/id/1.html" class="group">
+            <div class="text-sm text-gray-500 overflow-hidden text-ellipsis">Some English Title</div>
+          </a>
+          <div>共1条数据,当前1/1页</div>
+        `,
+        finalUrl: url,
+      };
+    }
+    return requestUrl.searchParams.get("ac") === "detail"
+      ? detailResponse(url, [{ vod_id: 1, vod_name: "退回英文名" }])
+      : emptyListResponse(url);
+  }, { logger: { warn: (message) => secondaryWarnings.push(message) } });
+
+  const secondaryPage = await secondary.search("任意演员");
+  assert.equal(secondaryPage.results.length, 1);
+  assert.equal(secondaryPage.results[0].title, "退回英文名");
+  assert.equal(secondaryWarnings.length, 0, "降级成功不应告警");
+
+  // 三级：两个 class 标记都没有，退回锚文本里的第一个短文本块。
+  // 官网真实结构里评分块排在剧名之前，必须跳过，否则会把 "8.4" 当成剧名。
+  const tertiary = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      return {
+        body: `
+          <a href="/index.php/vod/detail/id/2.html" class="group">
+            <img src="https://img.example/x.webp" alt="">
+            <svg><path d="M0 0"/></svg>
+            <p class="whatever">8.4</p>
+            <span>纯文本标题</span>
+          </a>
+          <div>共1条数据,当前1/1页</div>
+        `,
+        finalUrl: url,
+      };
+    }
+    return requestUrl.searchParams.get("ac") === "detail"
+      ? detailResponse(url, [{ vod_id: 2, vod_name: "纯文本标题" }])
+      : emptyListResponse(url);
+  });
+
+  const tertiaryPage = await tertiary.search("任意演员");
+  assert.equal(tertiaryPage.results[0].title, "纯文本标题");
+
+  // 全部失败：返回空结果，但必须告警，否则官网改版会表现为「搜不到任何东西」。
+  const brokenWarnings = [];
+  const broken = createService(async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.origin === "https://dyttzyw.com") {
+      return {
+        body: `
+          <a href="/index.php/vod/detail/id/3.html"><img src="https://img.example/y.webp" alt=""></a>
+          <div>共1条数据,当前1/1页</div>
+        `,
+        finalUrl: url,
+      };
+    }
+    return requestUrl.searchParams.get("ac") === "detail"
+      ? detailResponse(url, [{ vod_id: 3, vod_name: "不应出现" }])
+      : emptyListResponse(url);
+  }, { logger: { warn: (message) => brokenWarnings.push(message) } });
+
+  const brokenPage = await broken.search("任意演员");
+  assert.equal(brokenPage.results.length, 0);
+  assert.ok(
+    brokenWarnings.some((message) => /无法解析标题/.test(message)),
+    `应告警标题解析失败，实际：${JSON.stringify(brokenWarnings)}`,
+  );
 });
 
 test("DYTT 搜索映射结果并生成内部分页链接，不过滤 type_id=34", async () => {

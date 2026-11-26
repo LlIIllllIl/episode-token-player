@@ -1,4 +1,5 @@
-import { copyAddress, mountContextMenu, safeActionUrl } from "../features/context-menu.js?v=ui-enhancements-20260908";
+import { copyAddress, mountContextMenu, safeActionUrl } from "../features/context-menu.js?v=mobile-p0-20261120";
+import { renderWatchlistToggle } from "./watchlist-view.js?v=library-layout-20260823";
 
 const searchLifecycles = new WeakMap();
 
@@ -212,20 +213,14 @@ function buildPagination(pagination, onPage) {
 
 function buildWatchlistButton(item, active, onToggle) {
   const button = document.createElement("button");
-  const icon = document.createElement("span");
-  const label = document.createElement("span");
 
   button.type = "button";
   button.className = "watchlist-toggle result-watchlist-toggle";
   button.dataset.watchlistUrl = item.detailUrl || "";
-  button.setAttribute("aria-pressed", String(active));
-  button.title = active ? "移出待看" : "加入待看";
-  icon.className = "watchlist-icon";
-  icon.setAttribute("aria-hidden", "true");
-  icon.textContent = active ? "★" : "☆";
-  label.className = "watchlist-label";
-  label.textContent = active ? "已加入" : "待看";
-  button.append(icon, label);
+  // 文案、图标、aria-pressed 和 is-active 全部由共享渲染器产出：点击后
+  // app.js 会用它整块重绘按钮，这里自建一份短文案会导致首屏「待看」、
+  // 点一下变成「加入待看」的跳变（收藏态还会漏掉 is-active 高亮）。
+  renderWatchlistToggle(button, active);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     onToggle(item, button);

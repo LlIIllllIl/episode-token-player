@@ -2,26 +2,27 @@ const PERSONAS = Object.freeze({
   sulong: Object.freeze({
     name: "素龙",
     title: "和素龙聊聊",
-    avatar: "/assets/img/decor/sulong-mascot-v3.webp",
+    avatar: "/assets/img/decor/sulong-mascot-v3-sm.webp",
     greeting: "嘿，来都来了。今天想聊音乐、片子，还是你刚刚遇到的事？",
     placeholder: "跟素龙说点什么…",
   }),
   pangbao: Object.freeze({
     name: "胖宝",
     title: "和胖宝聊聊",
-    avatar: "/assets/img/decor/pangbao-mascot-v4.webp",
+    avatar: "/assets/img/decor/pangbao-mascot-v4-sm.webp",
     greeting: "我在。想聊一首歌、一部片，或只是把今天的心情说出来，都可以。",
     placeholder: "跟胖宝说点什么…",
   }),
 });
 
-import { renderMarkdownInto } from "./mascot-markdown.js?v=chat-image-upload-20260904";
-import { consumeSse } from "../core/sse-stream.js?v=chat-image-upload-20260904";
-import { processImageFile } from "./mascot-image-processor.js?v=chat-image-upload-20260904";
+import { renderMarkdownInto } from "./mascot-markdown.js?v=mobile-p0-20261120";
+import { consumeSse } from "../core/sse-stream.js?v=mobile-p0-20261120";
+import { processImageFile } from "./mascot-image-processor.js?v=mobile-p0-20261120";
+import { createSpeechController, toSpeechText } from "./mascot-speech.js?v=mobile-p0-20261120";
 import {
   createResultsElement,
   setChatPaginationBusy,
-} from "./mascot-search-results.js?v=chat-image-upload-20260904";
+} from "./mascot-search-results.js?v=mobile-p0-20261120";
 
 const MAX_MESSAGES = 24;
 // 为服务端 MAX_TOTAL_CHARS(16000) 留出一条 MAX_MESSAGE_CHARS(3000) 的余量，
@@ -53,7 +54,8 @@ function findRequired(root, selector) {
   return element;
 }
 
-function normalizeHistory(input) {
+// 导出供测试锁定请求体契约：图片必须随消息发送，服务端只读 message.images。
+export function normalizeHistory(input) {
   if (!Array.isArray(input)) {
     return [];
   }
@@ -65,10 +67,15 @@ function normalizeHistory(input) {
       message.content.trim()
     ))
     .slice(-(MAX_MESSAGES - 1))
-    .map((message) => ({
-      role: message.role,
-      content: message.content.trim(),
-    }));
+    .map((message) => {
+      // 只有用户消息能带图：AI 生成的图片在助手历史里，重传既浪费预算，
+      // 服务端也会以「只有用户消息可以携带图片」拒绝整个请求。
+      const images = message.role === "user" && Array.isArray(message.images)
+        ? message.images.filter((src) => typeof src === "string" && src).slice(0, MAX_HISTORY_IMAGES)
+        : [];
+      const content = message.content.trim();
+      return images.length > 0 ? { role: message.role, content, images } : { role: message.role, content };
+    });
 }
 
 // 与后端总字符限制对齐：超出预算时移除最旧的完整轮次，
@@ -144,7 +151,30 @@ function createMessageElement(root, message, { streaming = false } = {}) {
     item.append(figure);
   });
 
-  return { item, bubble };
+  // 只有助手消息带朗读按钮；用户自己的话没有朗读价值。
+  let speakButton = null;
+  if (message.role === "assistant") {
+    speakButton = root.createElement("button");
+    speakButton.type = "button";
+    speakButton.className = "mascot-chat-speak";
+    speakButton.hidden = true;
+    speakButton.setAttribute("aria-label", "朗读这条回复");
+    speakButton.title = "朗读";
+    // HTML 解析器会把属性名转小写（viewBox → viewbox），而 SVG 属性区分大小写。
+    // 用 createElementNS 建元素、setAttributeNS 设属性，否则视口是 0×0，
+    // 路径算出来的包围盒宽高都是 0，图标完全不显示。
+    const icon = root.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const path = root.createElementNS("http://www.w3.org/2000/svg", "path");
+    // 喇叭 + 声波：与播放/停止的三角图标区分开，避免和播放器控制混淆。
+    path.setAttribute("d", "M4 9v6h4l5 4V5L8 9H4zm12.5-1.5a5 5 0 0 1 0 9M19 5a9 9 0 0 1 0 14");
+    icon.append(path);
+    speakButton.append(icon);
+    item.append(speakButton);
+  }
+
+  return { item, bubble, speakButton };
 }
 
 function scrollToLatest(container, behavior = "smooth") {
@@ -204,7 +234,13 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   let focusTimer = null;
   let inputUiFrame = 0;
   let isComposing = false;
+  let speakingButton = null;
   const usesCompactComposer = Boolean(windowRef.matchMedia?.("(max-width: 640px)").matches);
+  // 朗读只在本机浏览器里进行，不经过服务端，也不会写进对话历史。
+  const speech = createSpeechController({
+    windowRef,
+    onStateChange: () => syncSpeakButtons(),
+  });
 
   function setStatus(text, type = "") {
     status.textContent = text || "";
@@ -533,6 +569,45 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
   }
 
 
+  // 朗读按钮的显隐与状态集中在这里：只有拿到可朗读正文后才出现，
+  // 正在朗读的那条显示「停止」，其余显示「朗读」。
+  function syncSpeakButtons() {
+    messagesElement.querySelectorAll(".mascot-chat-speak").forEach((button) => {
+      const text = button.dataset.speechText || "";
+      const isActive = speakingButton === button && speech.isSpeaking();
+      button.hidden = !text;
+      button.classList.toggle("is-speaking", isActive);
+      button.setAttribute("aria-label", isActive ? "停止朗读" : "朗读这条回复");
+      button.title = isActive ? "停止朗读" : "朗读";
+    });
+  }
+
+  function stopSpeaking() {
+    speakingButton = null;
+    speech.stop();
+    syncSpeakButtons();
+  }
+
+  function wireSpeakButton(button, readContent) {
+    if (!button || !speech.isSupported()) {
+      return;
+    }
+    button.addEventListener("click", () => {
+      // 点击时再取正文：流式消息的 content 在生成过程中持续变化，
+      // 渲染时就抓快照会读到半句话。
+      const text = readContent();
+      if (speakingButton === button && speech.isSpeaking()) {
+        stopSpeaking();
+        return;
+      }
+      speakingButton = button;
+      if (!speech.speak(text)) {
+        speakingButton = null;
+      }
+      syncSpeakButtons();
+    });
+  }
+
   function renderHistory() {
     const persona = PERSONAS[activePersona];
     const history = histories.get(activePersona) || [];
@@ -555,6 +630,11 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
           message.role === "user" ? "你" : persona.name;
         if (message.role === "assistant") {
           renderMarkdownInto(rendered.bubble, message.content);
+          if (rendered.speakButton) {
+            const speechText = toSpeechText(message.content);
+            rendered.speakButton.dataset.speechText = speechText;
+            wireSpeakButton(rendered.speakButton, () => message.content);
+          }
         }
         appendSearchGroups(rendered.item, message);
         fragment.append(rendered.item);
@@ -562,6 +642,7 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     }
 
     messagesElement.replaceChildren(fragment);
+    syncSpeakButtons();
     windowRef.requestAnimationFrame?.(() => scrollToLatest(messagesElement, "auto"));
   }
 
@@ -621,6 +702,8 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     requestController = null;
     pageController = null;
     isBusy = false;
+    // 关掉对话框却继续朗读会让用户找不到停止入口。
+    stopSpeaking();
     updateComposerState();
     overlay.classList.remove("is-open");
     shell.inert = false;
@@ -646,6 +729,8 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
     if (history.length > 0 && !windowRef.confirm(`清空和${PERSONAS[activePersona].name}的当前对话？`)) {
       return;
     }
+    // 被朗读的那条消息即将从 DOM 移除，朗读必须跟着停，否则按钮没了但声音还在。
+    stopSpeaking();
     histories.set(activePersona, []);
     renderHistory();
     setStatus("已开启新对话", "ok");
@@ -738,7 +823,23 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         return;
       }
       renderMarkdownInto(rendered.bubble, assistantMessage.content);
+      syncStreamingSpeakButton();
       scrollToLatest(messagesElement, "auto");
+    }
+
+    // 朗读按钮随正文增量出现，这样用户不必等整段生成完就能先听。
+    // 点击时读取的是 assistantMessage.content 的实时值，不会读到半句快照。
+    function syncStreamingSpeakButton() {
+      if (!rendered.speakButton || !speech.isSupported()) {
+        return;
+      }
+      const text = toSpeechText(assistantMessage.content);
+      rendered.speakButton.dataset.speechText = text;
+      if (!rendered.speakButton.dataset.speechWired && text) {
+        rendered.speakButton.dataset.speechWired = "1";
+        wireSpeakButton(rendered.speakButton, () => assistantMessage.content);
+      }
+      syncSpeakButtons();
     }
     function scheduleBubbleRender() {
       if (bubbleRenderFrame || !windowRef.requestAnimationFrame) {
@@ -809,9 +910,9 @@ export function mountMascotChat({ root = document, apiRequest, canOpen = () => t
         method: "POST",
         body: {
           persona: requestPersona,
-          // 图片和搜片卡片只用于当前页面展示，不能随下一轮请求重复上传。
+          // 图片挂在各自消息上随历史发送：服务端只读 message.images，
+          // 顶层 images 字段会被忽略。助手侧的 AI 生成图不重传。
           messages: normalizeHistory(histories.get(requestPersona)),
-          images,
         },
         signal: controller.signal,
         rawResponse: true,

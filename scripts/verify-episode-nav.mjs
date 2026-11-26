@@ -4,10 +4,9 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import url from "node:url";
-import { createRequire } from "node:module";
+import { loadPlaywright } from "./playwright-loader.mjs";
 
-const require = createRequire(import.meta.url);
-const { chromium } = require("/Users/lzn/.npm/_npx/420ff84f11983ee5/node_modules/playwright");
+const { chromium } = loadPlaywright();
 
 const REPO = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), "..");
 const PORT = 3461;

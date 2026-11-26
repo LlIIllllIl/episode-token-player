@@ -1,5 +1,5 @@
 import { ROUTES } from "./core/constants.js?v=auth-message-fix-20260705";
-import { renderAppShell } from "./templates/app-shell.js?v=vod-source-manager-20260828";
+import { renderAppShell } from "./templates/app-shell.js?v=mobile-p0-20261120";
 import { collectDom, dom } from "./core/dom.js?v=library-drawer-20260823";
 import { normalizePlaylist, normalizeSourceDetail } from "./core/normalizers.js?v=vod-only-20261024";
 import {
@@ -7,8 +7,8 @@ import {
   findMatchingEpisodeIndex,
 } from "./core/playback-fallback.js?v=vod-only-20261024";
 import { mergeRecentPlay, normalizeRecentPlays } from "./core/recent-plays.js?v=vod-only-20261024";
-import { showResumePrompt, shouldShowResumePrompt } from "./features/resume-prompt.js?v=playback-enhancement-20260905";
-import { showAutoplayCountdown, getNextEpisode } from "./features/autoplay-countdown.js?v=playback-enhancement-20260905";
+import { showResumePrompt, shouldShowResumePrompt } from "./features/resume-prompt.js?v=mobile-p0-20261120";
+import { showAutoplayCountdown, getNextEpisode } from "./features/autoplay-countdown.js?v=mobile-p0-20261120";
 import {
   canonicalWatchlistUrl,
   findWatchlistItem,
@@ -16,16 +16,16 @@ import {
   normalizeWatchlistItems,
 } from "./core/watchlist.js?v=vod-only-20261024";
 import { createSerialTaskQueue } from "./core/serial-task-queue.js?v=recent-plays-20260804";
-import { state } from "./core/state.js?v=watchlist-20260823";
+import { state } from "./core/state.js?v=mobile-p0-20261120";
 import { buildImportPath, createApiClient } from "./services/api-client.js?v=chat-result-scroll-20260816";
-import { mountMascotChat } from "./features/mascot-chat.js?v=chat-image-upload-20260904";
+import { mountMascotChat } from "./features/mascot-chat.js?v=mobile-p0-20261120";
 import { mountLibraryDrawer } from "./features/library-drawer.js?v=library-lazy-load-20260828";
 import { mountVodSourceDrawer } from "./features/vod-source-drawer.js?v=vod-source-manager-20260828";
 import { mountMascotInteractions } from "./features/mascot-interactions.js?v=chat-result-scroll-20260816";
-import { mountSceneEffects } from "./features/scene-effects.js?v=scene-pause-on-playback-20260901";
+import { mountSceneEffects } from "./features/scene-effects.js?v=mobile-p0-20261120";
 import { mountUpdateAnnouncement } from "./features/update-announcement.js?v=announcement-db-20260805";
 import { mountEpisodeDrawer } from "./features/episode-drawer.js?v=ui-enhancements-20260912";
-import { mountTouchGestures } from "./features/touch-gestures.js?v=ui-enhancements-20260912";
+import { mountTouchGestures } from "./features/touch-gestures.js?v=mobile-p0-20261120";
 import {
   clearPlaybackCache,
   clearToken,
@@ -35,7 +35,7 @@ import {
   savePlaylist,
   saveSourceDetail,
   saveToken,
-} from "./services/storage.js?v=vod-only-20261024";
+} from "./services/storage.js?v=mobile-p0-20261120";
 import {
   setLoginMessage,
   setPlayerSourceStatus,
@@ -43,7 +43,7 @@ import {
   showLogin,
   showPlayerPage,
   showSearchPage,
-} from "./views/ui-view.js?v=vod-only-20261024";
+} from "./views/ui-view.js?v=mobile-p0-20261120";
 import {
   animateRecentRemoval,
   renderRecentError,
@@ -52,14 +52,15 @@ import {
   setRecentBusy,
   setRecentStatus,
   unlockRecent,
-} from "./views/recent-view.js?v=library-layout-20260823";
+} from "./views/recent-view.js?v=mobile-p0-20261120";
 import {
+  renderSearchLoading,
   renderSearchResults,
   resetSearchUi,
   setResultButtonsBusy,
   setSearchResultsBusy,
   unlockResultButtons,
-} from "./views/search-view.js?v=watchlist-20260823";
+} from "./views/search-view.js?v=mobile-p0-20261120";
 import {
   animateWatchlistRemoval,
   renderWatchlistError,
@@ -74,6 +75,7 @@ import {
   mountEpisodeControls,
   playEpisode as renderPlayback,
   refreshActiveEpisode,
+  refreshEpisodeLayout,
   renderEpisodes,
   renderEpisodesLoading,
   renderPlayerSources,
@@ -81,7 +83,7 @@ import {
   setPlaybackResolving,
   setSourceButtonsBusy,
   supportsPlaybackProgress,
-} from "./views/player-view.js?v=vod-only-20261024";
+} from "./views/player-view.js?v=mobile-p0-20261120";
 
 import { readPlaybackProgress } from "./core/playback-progress.js?v=playback-enhancement-20260908";
 import { createTimeoutMonitor } from "./core/timeout-monitor.js?v=playback-enhancement-20260908";
@@ -1066,43 +1068,32 @@ function handlePlaybackError({ episodeUrl, index, mediaUrl, sourceId, error } = 
   });
 }
 
+function selectEpisode(index, autoplay) {
+  episodeDrawer?.close({ restoreFocus: false });
+  void playEpisode(index, autoplay);
+}
+
 function openPlayer(options = {}) {
   libraryDrawer?.close({ restoreFocus: false, immediate: true });
   vodSourceDrawer?.close({ restoreFocus: false, immediate: true });
-  renderEpisodes(dom, state, playEpisode);
+  renderEpisodes(dom, state, selectEpisode);
   renderSources();
   showPlayerPage(dom, state.dramaName, { updateHash: options.updateHash !== false });
   renderPlayerWatchlistButton();
 
-  // 挂载移动端选集抽屉（首次打开时）
+  // 挂载移动端选集抽屉（首次打开时）；使用 refreshEpisodeLayout 兼容 >=100 集虚拟滚动。
   if (!episodeDrawer) {
     episodeDrawer = mountEpisodeDrawer(dom, {
       onOpen: () => {
-        // 抽屉打开时刷新选集布局
-        const activeIndex = state.currentIndex;
-        if (activeIndex >= 0 && activeIndex < state.episodes.length) {
-          setTimeout(() => {
-            const activeButton = dom.episodeList.querySelector(`[data-index="${activeIndex}"]`);
-            activeButton?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-          }, 100);
-        }
-      }
+        refreshEpisodeLayout(dom, { reveal: true });
+      },
     });
   }
 
-  // 挂载触摸手势（首次打开时）
+  // 挂载触摸手势（首次打开时）：不覆写 onSeek，走 Vidstack remoteControl.seek 保留 HLS seek 恢复链。
   if (!touchGestures) {
     touchGestures = mountTouchGestures(dom.player, {
-      onSeek: (nextTime, { delta }) => {
-        const media = dom.player.provider?.video || dom.player;
-        if (media && Number.isFinite(nextTime)) {
-          media.currentTime = Math.max(0, Math.min(nextTime, media.duration || Infinity));
-        }
-      },
-      isEnabled: () => {
-        const media = dom.player.provider?.video || dom.player;
-        return media && !media.paused && state.episodes.length > 0;
-      }
+      isEnabled: () => state.episodes.length > 0 && !dom.player.classList.contains("hidden"),
     });
   }
 
@@ -1227,7 +1218,7 @@ async function searchDrama(options = {}) {
   if (isPageChange) {
     setSearchResultsBusy(dom, true);
   } else {
-    dom.searchResults.classList.add("hidden");
+    renderSearchLoading(dom, "正在片库里翻箱倒柜…");
   }
 
   try {
@@ -1258,6 +1249,10 @@ async function searchDrama(options = {}) {
       return;
     }
     setSearch(error.message || "搜索失败", "warn");
+    if (!isPageChange) {
+      resetSearchUi(dom, () => {});
+      setSearch(error.message || "搜索失败", "warn");
+    }
   } finally {
     if (searchController === controller) {
       searchController = null;
@@ -1351,7 +1346,7 @@ async function switchSource(sourceId, activeButton, options = {}) {
       return;
     }
     setSourceStatus(error.message || "切换失败", "warn");
-    renderEpisodes(dom, state, playEpisode);
+    renderEpisodes(dom, state, selectEpisode);
     renderSources();
   } finally {
     if (activeSourceSwitchController === controller) {
@@ -1558,21 +1553,6 @@ export function mountApp() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") savePlaybackProgress({ force: true, keepalive: true });
-  });
-
-  // 移动端横屏自动全屏
-  window.addEventListener("orientationchange", () => {
-    const media = dom.player.provider?.video || dom.player;
-    if (!media || !state.episodes.length) return;
-
-    const isLandscape = window.innerWidth > window.innerHeight;
-    const isPlaying = !media.paused;
-
-    if (isLandscape && isPlaying && !document.fullscreenElement) {
-      dom.player.requestFullscreen?.().catch(() => {});
-    } else if (!isLandscape && document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
-    }
   });
 
   window.addEventListener("pagehide", () => {

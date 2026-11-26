@@ -2,7 +2,7 @@ import { PAGE_COPY, ROUTES } from "../core/constants.js?v=auth-message-fix-20260
 import {
   clearUnifiedMediaSource,
   preloadUnifiedMediaPlayer,
-} from "../services/unified-media-player-loader.js?v=vod-only-20261024";
+} from "../services/unified-media-player-loader.js?v=mobile-p0-20261120";
 
 const MESSAGE_TYPES = ["warn", "error", "ok", "success"];
 
@@ -82,7 +82,10 @@ export function showSearchPage(dom, { updateHash = true, stop = true } = {}) {
     window.location.hash = ROUTES.search;
   }
 
-  setTimeout(() => dom.searchInput.focus({ preventScroll: true }), 60);
+  // 仅桌面细指针设备自动聚焦搜索框，避免移动端返回搜索页时意外弹起软键盘遮挡页面。
+  if (!window.matchMedia?.("(pointer: coarse)").matches) {
+    setTimeout(() => dom.searchInput.focus({ preventScroll: true }), 60);
+  }
 }
 
 export function showPlayerPage(dom, dramaName, { updateHash = true } = {}) {

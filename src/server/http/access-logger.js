@@ -25,11 +25,38 @@ function normalizeIp(rawIp) {
   return net.isIP(normalized) ? normalized : "";
 }
 
-function getClientIp(req) {
-  const remoteIp = [req.socket?.remoteAddress, req.connection?.remoteAddress]
+function getRemoteIp(req) {
+  return [req.socket?.remoteAddress, req.connection?.remoteAddress]
     .map(normalizeIp)
-    .find(Boolean);
-  return remoteIp || "unknown";
+    .find(Boolean) || "";
+}
+
+// 只有明确声明位于反向代理之后时才读取转发头。默认关闭：裸直连时任何
+// X-Forwarded-For 都是客户端可伪造的，直接采信会让 AI 限流被轻易绕过。
+// 取值是可信代理跳数（通常是 1，即 Nginx/Caddy 单层）；从右往左跳过这么多跳，
+// 取第一个非可信地址，客户端在左侧追加的伪造条目因此不会被选中。
+function resolveClientIp(req, trustedProxyHops = 0) {
+  const remoteIp = getRemoteIp(req);
+  const hops = Number(trustedProxyHops);
+  if (!Number.isSafeInteger(hops) || hops <= 0) {
+    return remoteIp || "unknown";
+  }
+
+  const forwarded = String(req.headers?.["x-forwarded-for"] || "")
+    .split(",")
+    .map(normalizeIp)
+    .filter(Boolean);
+  // 链长度不足以覆盖可信跳数时（直连打进来的伪造头），退回 TCP 地址。
+  if (forwarded.length < hops) {
+    return remoteIp || "unknown";
+  }
+
+  const clientIp = forwarded[forwarded.length - hops];
+  return clientIp || remoteIp || "unknown";
+}
+
+function getClientIp(req, options) {
+  return resolveClientIp(req, options?.trustedProxyHops);
 }
 
 function getRequestPath(req) {
@@ -91,6 +118,7 @@ function shouldLogAccess(req) {
 function createAccessLogger({
   accessLogEnabled = true,
   accessLogFile,
+  accessLogTrustedProxyHops = 0,
 }, { accessLogStore } = {}) {
   const logFile = accessLogFile ? path.resolve(accessLogFile) : "";
   const logDir = logFile ? path.dirname(logFile) : "";
@@ -164,7 +192,7 @@ function createAccessLogger({
     const startedAt = Date.now();
     const entryBase = {
       time: new Date(startedAt).toISOString(),
-      ip: getClientIp(req),
+      ip: getClientIp(req, { trustedProxyHops: accessLogTrustedProxyHops }),
       method: req.method || "GET",
       path: getRequestPath(req),
       params: getRequestParams(req),
@@ -198,6 +226,8 @@ module.exports = {
   createAccessLogger,
   getClientIp,
   getRequestParams,
+  getRemoteIp,
   normalizeIp,
+  resolveClientIp,
   shouldLogAccess,
 };

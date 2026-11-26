@@ -8,6 +8,9 @@ const DYTT_PUBLIC_DETAIL_PATH_PATTERN = /^\/index\.php\/vod\/detail\/id\/([1-9]\
 const DYTT_PUBLIC_SEARCH_PATH = "/index.php/vod/search.html";
 const DYTT_PUBLIC_RESULT_LIMIT = 50;
 const DYTT_DETAIL_BATCH_SIZE = 20;
+// 详情批次互不依赖，真实耗时基本是网络往返而非服务端计算，并发 3 批即可把
+// 串行延迟摊平；再高只是增加被上游限流的风险，没有可测收益。
+const DYTT_DETAIL_BATCH_CONCURRENCY = 3;
 const DYTT_PUBLIC_CHALLENGE_PATTERN =
   /(?:captcha|cf-chl-|challenge-platform|turnstile|人机验证|访问过于频繁|安全验证)/i;
 const VOD_PROVIDER_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -112,11 +115,54 @@ function buildPublicSearchUrl(keyword, page, publicOrigin) {
   return url.toString();
 }
 
+// 公开站标题所在的 div 目前靠 Tailwind 原子类 group-hover:text-blue-500 定位。
+// 原子类只是悬停配色，官网换模板时会随手改掉，而改掉之后整页结果会被静默丢弃。
+// 因此按「语义最精确 → 最宽松」的顺序逐级降级，任一级命中即可。
+const PUBLIC_TITLE_PATTERNS = [
+  // 一级：现有标记，最精确。
+  /<div\b[^>]*class=(?:"[^"]*group-hover:text-blue-500[^"]*"|'[^']*group-hover:text-blue-500[^']*')[^>]*>([\s\S]*?)<\/div>/i,
+  // 二级：同一容器里的英文名 div（text-gray-500）。模板微调类名时通常保留配色语义。
+  /<div\b[^>]*class=(?:"[^"]*text-gray-500[^"]*"|'[^']*text-gray-500[^']*')[^>]*>([\s\S]*?)<\/div>/i,
+];
+
+function parsePublicEntryTitle(anchor) {
+  for (const pattern of PUBLIC_TITLE_PATTERNS) {
+    const title = normalizeDramaName(anchor.match(pattern)?.[1]);
+    if (title) {
+      return title;
+    }
+  }
+
+  // 三级：整段锚文本里第一个有意义的短文本块。封面图与评分会被 img/svg 排除，
+  // 剩下的通常就是标题；60 字符上限用来滤掉简介、演员表这类长文本。
+  const textBlocks = String(anchor)
+    .replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, " ")
+    .split(/<[^>]+>/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  for (const block of textBlocks) {
+    // 官网每条结果都以评分开场（实测 24/24 都是 "6.1" 这种纯数字块），
+    // 直接取第一个文本块会拿到评分而不是剧名。
+    if (/^\d+(?:\.\d+)?$/.test(block)) {
+      continue;
+    }
+    const title = normalizeDramaName(block);
+    if (title && title.length <= 60) {
+      return title;
+    }
+  }
+
+  return "";
+}
+
 function parsePublicSearchPage(body, publicOrigin, requestedPage) {
   const html = String(body || "");
   const anchorPattern = /<a\b[^>]*>[\s\S]*?<\/a>/gi;
   const entries = [];
   const seen = new Set();
+  // 详情链接存在但标题全部解析失败，说明官网模板变了。这时返回空数组会让
+  // 调用方误判成「官网也没有这部剧」，必须单独计数以便上报。
+  let titleMisses = 0;
 
   for (const anchor of html.match(anchorPattern) || []) {
     const href = getAttr(anchor, "href");
@@ -137,11 +183,9 @@ function parsePublicSearchPage(body, publicOrigin, requestedPage) {
       continue;
     }
 
-    const titleMatch = anchor.match(
-      /<div\b[^>]*class=(?:"[^"]*group-hover:text-blue-500[^"]*"|'[^']*group-hover:text-blue-500[^']*')[^>]*>([\s\S]*?)<\/div>/i,
-    );
-    const title = normalizeDramaName(titleMatch?.[1]);
+    const title = parsePublicEntryTitle(anchor);
     if (!title) {
+      titleMisses += 1;
       continue;
     }
 
@@ -165,6 +209,7 @@ function parsePublicSearchPage(body, publicOrigin, requestedPage) {
     currentPage,
     totalPages,
     pageVerified: Boolean(paginationMatch),
+    titleMisses,
   };
 }
 
@@ -374,6 +419,7 @@ function createVodApiService({
   detailRequestTimeoutMs,
   detailCacheTtlMs,
   detailStaleTtlMs,
+  logger = console,
 }) {
   if (typeof fetchText !== "function") {
     throw new Error("VOD API service requires fetchText");
@@ -518,24 +564,55 @@ function createVodApiService({
     return { ...publicPage, results };
   }
 
-  async function fetchDetailItems(vodIds) {
-    const items = [];
+  async function fetchDetailBatch(batch) {
+    const requestUrl = buildApiUrl(normalizedApiBaseUrl, {
+      ac: "detail",
+      ids: batch.join(","),
+    });
+    const response = await fetchText(requestUrl, {
+      timeoutMs: detailRequestTimeoutMs,
+    });
+    assertResponseOrigin(response.finalUrl);
+    const payload = parseApiPayload(response.body, normalizedProviderName);
+    return payload.list;
+  }
 
+  // 批次之间没有依赖，串行等待只是把网络往返叠加起来：实测 24 个 id 分两批，
+  // 串行 2760ms、并发 1166ms。上限设 3 是为了不把上游打限流。
+  async function fetchDetailItems(vodIds) {
+    const batches = [];
     for (let index = 0; index < vodIds.length; index += DYTT_DETAIL_BATCH_SIZE) {
-      const batch = vodIds.slice(index, index + DYTT_DETAIL_BATCH_SIZE);
-      const requestUrl = buildApiUrl(normalizedApiBaseUrl, {
-        ac: "detail",
-        ids: batch.join(","),
-      });
-      const response = await fetchText(requestUrl, {
-        timeoutMs: detailRequestTimeoutMs,
-      });
-      assertResponseOrigin(response.finalUrl);
-      const payload = parseApiPayload(response.body, normalizedProviderName);
-      items.push(...payload.list);
+      batches.push(vodIds.slice(index, index + DYTT_DETAIL_BATCH_SIZE));
+    }
+    if (batches.length === 0) {
+      return [];
     }
 
-    return items;
+    const collected = new Array(batches.length);
+    let nextIndex = 0;
+    async function worker() {
+      while (nextIndex < batches.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        collected[index] = await fetchDetailBatch(batches[index]);
+      }
+    }
+    // 必须 allSettled：worker 是并发跑的，某个批次先失败时其余 worker 仍在
+    // 飞行中，直接 Promise.all 会把它们的拒绝留给全局，成为未处理的 rejection。
+    const outcomes = await Promise.allSettled(
+      Array.from(
+        { length: Math.min(DYTT_DETAIL_BATCH_CONCURRENCY, batches.length) },
+        () => worker(),
+      ),
+    );
+    const failure = outcomes.find((outcome) => outcome.status === "rejected");
+    if (failure) {
+      throw failure.reason;
+    }
+
+    // 按原批次顺序拼接，保证结果顺序与单个请求一致（调用方靠 vod_id 建索引，
+    // 但顺序稳定让日志和测试输出可预期）。
+    return collected.flat();
   }
 
   async function enrichSearchResults(results) {
@@ -591,7 +668,11 @@ function createVodApiService({
       assertSearchPageUrl(options.pageUrl, normalizedKeyword, requestedPage);
     }
 
-    return searchCache.remember(`${normalizedKeyword}\n${requestedPage}`, async () => {
+    const cacheKey = `${normalizedKeyword}\n${requestedPage}`;
+    // 降级产生的「无结果」不是真实答案，不能按正常 TTL 缓存，否则公开站恢复后
+    // 用户还要继续看 5 分钟的空列表。
+    let publicSearchDegraded = false;
+    const result = await searchCache.remember(cacheKey, async () => {
       const requestUrl = buildApiUrl(normalizedApiBaseUrl, {
         ac: "list",
         wd: normalizedKeyword,
@@ -610,8 +691,20 @@ function createVodApiService({
       );
       let publicSearchHit = false;
       if (publicSearchEnabled && searchPage.results.length === 0) {
-        const publicPage = await searchPublicCatalog(normalizedKeyword, requestedPage);
-        if (publicPage.results.length > 0) {
+        // 公开站是采集 API 之外的补充索引，不是主数据源：它失败时这一页仍然是
+        // 「查无结果」，而不是「整个片源不可用」。若不在这里兜住，异常会一路
+        // 冒到 vod-source-manager 把片源标记为 rejected，单源部署下用户看到
+        // 的就是「所有片源搜索失败」——一次被 Cloudflare 拦的人机验证会把
+        // 正常搜索变成全站故障。
+        const publicPage = await searchPublicCatalog(normalizedKeyword, requestedPage)
+          .catch((error) => {
+            publicSearchDegraded = true;
+            logger.warn(
+              `${normalizedProviderName}公开搜索失败，已按无结果处理：${error?.message || error}`,
+            );
+            return null;
+          });
+        if (publicPage && publicPage.results.length > 0) {
           publicSearchHit = true;
           searchPage.results = publicPage.results;
           searchPage.pagination = buildSearchPagination(
@@ -619,6 +712,13 @@ function createVodApiService({
             publicPage.currentPage,
             publicPage.totalPages,
             providerId,
+          );
+        }
+        if (publicPage && publicPage.titleMisses > 0) {
+          // 详情链接解析出来了却取不到标题，几乎只可能是官网模板改了。
+          // 这类失败必须留痕，否则表现为「演员搜索突然什么都搜不到」。
+          logger.warn(
+            `${normalizedProviderName}公开搜索有 ${publicPage.titleMisses} 条结果无法解析标题，官网页面结构可能已变更`,
           );
         }
       }
@@ -631,6 +731,11 @@ function createVodApiService({
         ...searchPage,
       };
     });
+
+    if (publicSearchDegraded) {
+      searchCache.remove(cacheKey);
+    }
+    return result;
   }
 
   async function loadDetail(detailUrl, vodId) {

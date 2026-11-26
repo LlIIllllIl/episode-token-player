@@ -55,18 +55,21 @@ async function withApiHandler(
   callback,
   announcementStore = { async getCurrent() { return ANNOUNCEMENT; } },
   catalogService = {},
+  handlerOptions = {},
 ) {
   const handler = createApiHandler({
     config: { playerToken: TOKEN },
     recentPlayStore: store,
     announcementStore,
     catalogService,
+    ...handlerOptions,
   });
   const request = (url, options = {}) => new Promise((resolve, reject) => {
     const req = Readable.from(options.body ? [options.body] : []);
     req.url = url;
     req.method = options.method || "GET";
     req.headers = Object.fromEntries(new Headers(options.headers));
+    req.socket = { remoteAddress: options.remoteAddress || "198.51.100.7" };
     const headers = new Headers();
     const res = {
       statusCode: 200,
@@ -84,6 +87,10 @@ async function withApiHandler(
     Promise.resolve(handler(req, res)).catch(reject);
   });
   return callback(request);
+}
+
+function withAuthHandler(options, callback) {
+  return withApiHandler(createStore(), callback, undefined, undefined, options);
 }
 
 function authHeaders(extra = {}) {
@@ -214,6 +221,171 @@ function createMemoryPool({ progressColumns = true } = {}) {
     },
   };
 }
+
+test("鉴权第九次失败后正确暗号清零，第十次锁定后正确暗号也须等待窗口过期", async () => {
+  let currentTime = 10000;
+  await withAuthHandler({ now: () => currentTime }, async (request) => {
+    const paths = [
+      "/api/verify", "/api/recent-plays", "/api/watchlist", "/api/chat", "/api/search",
+      "/api/import", "/api/vod-sources", "/api/source-metrics", "/api/missing",
+    ];
+    for (const [index, url] of paths.entries()) {
+      const headers = index === 0 ? {} : { authorization: index === 1 ? "Bearer %E0%A4%A" : "Bearer wrong" };
+      const response = await request(url, { headers });
+      assert.equal(response.status, 401, url);
+      assert.deepEqual(await response.json(), { ok: false, message: "暗号错误，请重试" });
+      assert.equal(response.headers.get("retry-after"), null);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+
+    assert.equal((await request("/api/verify", { headers: authHeaders() })).status, 200);
+    for (let index = 0; index < 9; index += 1) {
+      assert.equal((await request("/api/verify")).status, 401, "未锁定时认证成功清空此前九次失败");
+    }
+    const limited = await request("/api/verify");
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("retry-after"), "900");
+    assert.deepEqual(await limited.json(), { ok: false, message: "尝试次数过多，请稍后再试" });
+    assert.equal((await request("/api/verify", { remoteAddress: "198.51.100.8" })).status, 401);
+    assert.equal((await request("/api/health")).status, 200);
+    assert.equal((await request("/api/verify")).status, 429, "健康检查不重置失败计数");
+    for (const elapsed of [0, 1234, 899999]) {
+      currentTime = 10000 + elapsed;
+      const locked = await request("/api/verify", { headers: authHeaders() });
+      assert.equal(locked.status, 429, "锁定期内正确暗号不能绕过限流");
+      assert.equal(locked.headers.get("retry-after"), String(Math.ceil((900000 - elapsed) / 1000)));
+      assert.deepEqual(await locked.json(), { ok: false, message: "尝试次数过多，请稍后再试" });
+    }
+    currentTime = 910000;
+    assert.equal((await request("/api/verify", { headers: authHeaders() })).status, 200, "锁定检查不续期，窗口边界恢复认证");
+    assert.equal((await request("/api/verify")).status, 401);
+  });
+});
+
+test("并发鉴权失败不会漏计，认证成功在业务异步操作前清除计数", async () => {
+  let releaseAnnouncement;
+  const announcement = new Promise((resolve) => { releaseAnnouncement = resolve; });
+  await withAuthHandler({
+    now: () => 10000,
+    announcementStore: { getCurrent() { return announcement; } },
+  }, async (request) => {
+    const responses = await Promise.all(Array.from({ length: 32 }, () => request("/api/verify")));
+    assert.equal(responses.filter((response) => response.status === 401).length, 9);
+    assert.equal(responses.filter((response) => response.status === 429).length, 23);
+    for (const response of responses.filter((item) => item.status === 429)) {
+      assert.equal(response.headers.get("retry-after"), "900");
+    }
+
+    const remoteAddress = "198.51.100.8";
+    for (let index = 0; index < 9; index += 1) {
+      assert.equal((await request("/api/verify", { remoteAddress })).status, 401);
+    }
+    const success = request("/api/verify", { remoteAddress, headers: authHeaders() });
+    try {
+      assert.equal((await request("/api/verify", { remoteAddress })).status, 401);
+      assert.equal((await request("/api/verify", { headers: authHeaders() })).status, 429, "其他 IP 成功不解锁本 IP");
+    } finally {
+      releaseAnnouncement(null);
+    }
+    assert.equal((await success).status, 200);
+  });
+});
+
+test("鉴权失败按滑动窗口逐次过期，在窗口边界清理且限流重试不续期", async () => {
+  let currentTime = 0;
+  await withAuthHandler({
+    now: () => currentTime,
+    authFailureLimit: { windowMs: 1000, maxFailures: 3 },
+  }, async (request) => {
+    assert.equal((await request("/api/verify")).status, 401);
+    currentTime = 600;
+    assert.equal((await request("/api/verify")).status, 401);
+    currentTime = 999;
+    const limited = await request("/api/verify");
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("retry-after"), "1", "不足一秒向上取整");
+    currentTime = 1000;
+    assert.equal((await request("/api/verify")).status, 429, "旧窗口起点过期不清空后续失败");
+    currentTime = 1900;
+    assert.equal((await request("/api/verify")).status, 429);
+    currentTime = 2000;
+    assert.equal((await request("/api/verify")).status, 401, "恰好过期的记录不再计入");
+  });
+});
+
+test("鉴权失败容量满时不淘汰活跃 IP，成功认证释放容量且到期回收", async () => {
+  let currentTime = 0;
+  await withAuthHandler({
+    now: () => currentTime,
+    authFailureLimit: { windowMs: 1500, maxFailures: 2, maxClients: 2 },
+  }, async (request) => {
+    const requestAs = (remoteAddress, headers) => request("/api/verify", { remoteAddress, headers });
+    assert.equal((await requestAs("198.51.100.1")).status, 401);
+    currentTime = 100;
+    assert.equal((await requestAs("198.51.100.2")).status, 401);
+    currentTime = 200;
+    const overflow = await requestAs("198.51.100.3");
+    assert.equal(overflow.status, 429);
+    assert.equal(overflow.headers.get("retry-after"), "2");
+    assert.equal((await requestAs("198.51.100.1")).status, 429, "新 IP 不得挤掉已有计数");
+    assert.equal((await requestAs("198.51.100.3", authHeaders())).status, 200, "容量满也不拒绝正确认证");
+    assert.equal((await requestAs("198.51.100.3")).status, 429);
+    assert.equal((await requestAs("198.51.100.1", authHeaders())).status, 429, "已锁定 IP 不能通过正确暗号释放槽位");
+    assert.equal((await requestAs("198.51.100.2", authHeaders())).status, 200);
+    assert.equal((await requestAs("198.51.100.3")).status, 401, "未锁定 IP 认证成功释放该 IP 的槽位");
+    assert.equal((await requestAs("198.51.100.1")).status, 429, "成功认证只清理对应 IP");
+    currentTime = 1700;
+    assert.equal((await requestAs("198.51.100.4")).status, 401, "容量检查先回收过期 IP");
+    assert.equal((await requestAs("198.51.100.5")).status, 401);
+    assert.equal((await requestAs("198.51.100.6")).status, 429, "回收后仍遵守容量限制");
+  });
+});
+
+test("鉴权限流默认忽略伪造的转发头，并复用 IPv4 映射地址归一化", async () => {
+  await withAuthHandler({ authFailureLimit: { maxFailures: 2 } }, async (request) => {
+    assert.equal((await request("/api/verify", {
+      headers: { "x-forwarded-for": "203.0.113.1", "x-real-ip": "203.0.113.2" },
+    })).status, 401);
+    assert.equal((await request("/api/verify", {
+      remoteAddress: "::ffff:198.51.100.7",
+      headers: { "x-forwarded-for": "203.0.113.3", "x-real-ip": "203.0.113.4" },
+    })).status, 429);
+    assert.equal((await request("/api/verify", {
+      remoteAddress: "::ffff:198.51.100.7", headers: authHeaders(),
+    })).status, 429);
+    assert.equal((await request("/api/verify")).status, 429);
+  });
+});
+
+test("鉴权限流按现有可信代理跳数取 IP，不信任转发链左侧伪造条目", async () => {
+  await withAuthHandler({
+    config: { playerToken: TOKEN, accessLogTrustedProxyHops: 1 },
+    authFailureLimit: { maxFailures: 2 },
+  }, async (request) => {
+    const forwarded = (chain) => request("/api/verify", { headers: { "x-forwarded-for": chain } });
+    assert.equal((await forwarded("192.0.2.1, 203.0.113.9")).status, 401);
+    assert.equal((await forwarded("192.0.2.2, 203.0.113.9")).status, 429);
+    assert.equal((await forwarded("192.0.2.1, 203.0.113.10")).status, 401);
+  });
+  await withAuthHandler({
+    config: { playerToken: TOKEN, accessLogTrustedProxyHops: 2 },
+    authFailureLimit: { maxFailures: 2 },
+  }, async (request) => {
+    const forwarded = (chain) => request("/api/verify", { headers: { "x-forwarded-for": chain } });
+    assert.equal((await forwarded("203.0.113.1")).status, 401);
+    assert.equal((await forwarded("203.0.113.2")).status, 429, "链长不足时退回 TCP 地址");
+  });
+});
+
+test("鉴权限流拒绝无效注入参数，避免无上限 Map 或失败数组", () => {
+  for (const key of ["windowMs", "maxFailures", "maxClients"]) {
+    for (const value of [0, -1, NaN, Infinity, 1.5]) {
+      assert.throws(() => createApiHandler({
+        config: { playerToken: TOKEN }, authFailureLimit: { [key]: value },
+      }), /必须为正整数/);
+    }
+  }
+});
 
 test("鉴权成功后返回数据库中的当前公告", async () => {
   await withApiHandler(createStore(), async (request) => {

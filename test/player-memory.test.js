@@ -22,9 +22,12 @@ test("统一播放器复用 HLS 缓冲配置并在离开页面时清理", async 
   // hls.js 默认 frontBufferFlushThreshold 为 Infinity，往回 seek 后前方旧缓冲
   // 永不回收；实际阈值取 max(maxBufferLength, 本值)，故与前向深度对齐即可封顶。
   assert.match(hlsSource, /frontBufferFlushThreshold: 120/);
+  assert.match(hlsSource, /HLS_MOBILE_BUFFER_CONFIG/);
+  assert.match(hlsSource, /HLS_SAVE_DATA_BUFFER_CONFIG/);
+  assert.match(hlsSource, /export function getHlsBufferConfig/);
   assert.match(hlsSource, /export const HLS_CONSTRUCTOR = Hls/);
   assert.match(unifiedSource, /provider\.library = HLS_CONSTRUCTOR/);
-  assert.match(unifiedSource, /provider\.config = \{ \.\.\.HLS_BUFFER_CONFIG \}/);
+  assert.match(unifiedSource, /provider\.config = getHlsBufferConfig\(\)/);
   assert.match(unifiedSource, /createHlsSeekRecoveryMonitor\(\{/);
   assert.match(unifiedSource, /forceReloadMediaSource\(player, \{/);
   assert.match(unifiedSource, /addEventListener\("hls-instance", handleHlsInstance\)/);

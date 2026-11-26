@@ -341,6 +341,32 @@ button.player-fullscreen-trigger:focus-visible {
   .result-cover::after, .episode-skeleton::after, .episode-drawer[open] { animation: none; }
 }
 
+/* 移动端手势快进/后退即时视觉反馈胶囊 */
+.touch-seek-feedback {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 30;
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(16, 12, 18, 0.84);
+  color: #fff;
+  font-size: 0.92rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.92);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.touch-seek-feedback.is-visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
 /* ============================================
    平板与横屏响应式优化
    ============================================ */
@@ -348,50 +374,33 @@ button.player-fullscreen-trigger:focus-visible {
 /* 平板适配 (768px - 1024px) */
 @media (min-width: 768px) and (max-width: 1024px) {
   .player-grid {
-    grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr);
-  }
-
-  .search-results {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1.5rem;
+    grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
   }
 
   .episode-list {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .episode-button {
     min-height: 76px;
     padding: 0.75rem;
   }
-
-  .library-grid {
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  }
 }
 
 /* iPad Pro 等大屏平板 */
 @media (min-width: 1024px) and (max-width: 1366px) and (orientation: landscape) {
   .player-grid {
-    grid-template-columns: minmax(0, 2fr) minmax(400px, 1fr);
-  }
-
-  .search-results {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: minmax(0, 1.85fr) minmax(360px, 1fr);
   }
 
   .episode-list {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-/* 横屏小屏优化 (手机横屏) */
+/* 手机横屏保留选集抽屉能力（与 episode-drawer.js 媒体查询一致），仅压缩外边距。 */
 @media (max-width: 896px) and (orientation: landscape) {
-  .episode-drawer {
-    display: none;
-  }
-
   .player-grid {
-    grid-template-rows: 1fr;
+    gap: 12px;
   }
 }

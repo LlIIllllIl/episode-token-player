@@ -1,5 +1,6 @@
 "use strict";
 
+const fs = require("fs");
 const path = require("path");
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -57,16 +58,25 @@ function isValidAiBaseUrl(value) {
 function loadConfig(env = process.env) {
   const rootDir = path.resolve(__dirname, "../..");
   const nodeEnv = String(env.NODE_ENV || "development").trim().toLowerCase();
+  const legacyPublicDir = path.join(rootDir, "public");
+  const distPublicDir = path.join(rootDir, "dist", "client");
+  const frontendMode = String(env.FRONTEND_MODE || "").trim().toLowerCase();
+  const useDistPublic = frontendMode !== "legacy"
+    && fs.existsSync(path.join(distPublicDir, "index.html"));
 
   return {
     rootDir,
     nodeEnv,
-    publicDir: path.join(rootDir, "public"),
+    legacyPublicDir,
+    distPublicDir,
+    publicDir: useDistPublic ? distPublicDir : legacyPublicDir,
     port: Number(env.PORT || 3000),
     host: env.HOST || "0.0.0.0",
     accessLogEnabled: !/^(0|false)$/i.test(env.ACCESS_LOG_ENABLED || "1"),
     accessLogDbEnabled: !/^(0|false)$/i.test(env.ACCESS_LOG_DB_ENABLED || "1"),
     accessLogFile: env.ACCESS_LOG_FILE || path.join(rootDir, "logs", "access.log"),
+    // 反向代理层数。0（默认）表示裸直连，只信 TCP 地址；Nginx/Caddy 单层部署设为 1。
+    accessLogTrustedProxyHops: Number(env.ACCESS_LOG_TRUSTED_PROXY_HOPS || 0),
     playerToken: env.PLAYER_TOKEN || "",
     aiBaseUrl: normalizeAiBaseUrl(env.AI_BASE_URL),
     aiApiKey: String(env.AI_API_KEY || "").trim(),
@@ -220,6 +230,15 @@ function assertConfig(config) {
 
   if (!Number.isSafeInteger(config.mysqlConnectTimeoutMs) || config.mysqlConnectTimeoutMs < 1) {
     throw new Error("启动失败：MYSQL_CONNECT_TIMEOUT_MS 必须是正整数");
+  }
+
+  // 错误的跳数会让访问日志和 AI 限流记到错的 IP，宁可启动失败也不静默降级。
+  if (
+    !Number.isSafeInteger(config.accessLogTrustedProxyHops)
+    || config.accessLogTrustedProxyHops < 0
+    || config.accessLogTrustedProxyHops > 10
+  ) {
+    throw new Error("启动失败：ACCESS_LOG_TRUSTED_PROXY_HOPS 必须是 0 至 10 的整数");
   }
 
 }

@@ -2,16 +2,16 @@ import "../vendor/vidstack-1.15.6/define/vidstack-player.js";
 import "../vendor/vidstack-1.15.6/define/vidstack-player-default-layout.js";
 import "../vendor/vidstack-1.15.6/define/vidstack-player-ui.js";
 import {
-  HLS_BUFFER_CONFIG,
+  getHlsBufferConfig,
   HLS_CONSTRUCTOR,
-} from "./hls-playback.js?v=lazy-player-frontflush-20260901";
+} from "./hls-playback.js?v=mobile-p0-20261120";
 import { isHlsUrl } from "./hls-url.js?v=lazy-player-frontflush-20260901";
 import {
   createHlsSeekRecoveryMonitor,
   createManagedMediaSourceSeekRecovery,
   forceReloadMediaSource,
 } from "./hls-seek-recovery.js?v=safari-mms-seek-callback-20260831";
-import { restoreMuted, restoreVolume, saveMuted, saveVolume } from "./storage.js?v=vod-only-20261024";
+import { restoreMuted, restoreVolume, saveMuted, saveVolume } from "./storage.js?v=mobile-p0-20261120";
 
 const HLS_MIME_TYPE = "application/x-mpegurl";
 const VIDEO_MIME_TYPES = Object.freeze({
@@ -319,7 +319,7 @@ function mountPlayer(player) {
 
     // 复用项目已自托管的 hls.js，避免 Vidstack 默认从公网 CDN 拉取脚本。
     provider.library = HLS_CONSTRUCTOR;
-    provider.config = { ...HLS_BUFFER_CONFIG };
+    provider.config = getHlsBufferConfig();
     controller.providerInstanceCleanup = provider.onInstance?.((instance) => {
       if (controller.acceptedProvider !== provider) {
         return;
@@ -504,7 +504,7 @@ function rebindProviderInstance(player, controller) {
 
   controller.acceptedProvider = provider;
   provider.library = HLS_CONSTRUCTOR;
-  provider.config = { ...HLS_BUFFER_CONFIG };
+  provider.config = getHlsBufferConfig();
   controller.hlsInstance = provider.instance || null;
   bindHlsSeekRecovery(controller, controller.hlsInstance);
   controller.awaitingHlsInstance = !controller.hlsInstance;

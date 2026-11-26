@@ -81,9 +81,17 @@ function createTtlCache({ ttlMs, staleTtlMs = 0, maxSize = 200 }) {
     return task;
   }
 
+  // 用于丢弃「这次加载虽然成功、但结果不可信」的条目。典型场景：上游降级后
+  // 返回了一个合法的空结果，如果留在缓存里，真实数据恢复前用户会一直看到空。
+  function remove(key) {
+    store.delete(key);
+    return true;
+  }
+
   return {
     get,
     remember,
+    remove,
     set,
   };
 }

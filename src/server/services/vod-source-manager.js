@@ -179,6 +179,9 @@ function createVodSourceManager({
         detailRequestTimeoutMs: config.detailRequestTimeoutMs,
         detailCacheTtlMs: config.detailCacheTtlMs,
         detailStaleTtlMs: config.detailStaleTtlMs,
+        // 片源内部只降级、不抛错的失败（如公开站被打人机验证）走这里上报，
+        // 与片源级的搜索结果日志共用同一个 logger。
+        logger,
       });
       return Object.freeze({ config: Object.freeze({ ...source }), fetcher, service });
     } catch (error) {

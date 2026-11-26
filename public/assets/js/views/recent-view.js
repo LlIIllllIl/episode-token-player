@@ -52,8 +52,12 @@ function buildRecentItem(item, onSelect, onRemove) {
 
     const progressBar = document.createElement("div");
     progressBar.className = "recent-progress-bar";
-    const percentage = Math.min(100, (item.progressSeconds / item.durationSeconds) * 100);
-    progressBar.style.width = `${percentage}%`;
+    const percentage = Math.max(0, Math.min(100, (item.progressSeconds / item.durationSeconds) * 100));
+    progressBar.style.setProperty("--progress-width", `${percentage.toFixed(2)}%`);
+    progressBar.setAttribute("role", "progressbar");
+    progressBar.setAttribute("aria-valuemin", "0");
+    progressBar.setAttribute("aria-valuemax", "100");
+    progressBar.setAttribute("aria-valuenow", String(Math.round(percentage)));
 
     const progressText = document.createElement("span");
     progressText.className = "recent-progress-text";

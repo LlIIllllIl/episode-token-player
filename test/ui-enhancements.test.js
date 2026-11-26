@@ -111,12 +111,19 @@ test("UI enhancements use real DOM behavior in one serial browser session", { sk
       const buttons = [...dom.episodeList.querySelectorAll('.episode-button')];
       const active = dom.episodeList.querySelector('[aria-current="true"]');
       const viewport = dom.episodeList.closest('.episode-body');
-      return { count: buttons.length, first: +buttons[0].dataset.index, active: active?.dataset.index,
+      const rows = [...dom.episodeList.querySelectorAll('.episode-virtual-row')];
+      // 列数由 CSS 网格决定（随视口变化），测试按实测值推导，不绑定布局常量。
+      const columns = rows[0]?.children.length || 0;
+      return { count: buttons.length, first: +buttons[0].dataset.index, active: active?.dataset.index, columns,
         positions: buttons.every(b => +b.getAttribute('aria-posinset') === +b.dataset.index + 1 && b.getAttribute('aria-setsize') === '500'),
-        completeRows: [...dom.episodeList.querySelectorAll('.episode-virtual-row')].every(row => row.children.length === 3 || row.lastElementChild.dataset.index === '499'),
-        bounds: { top: active.getBoundingClientRect().top, bottom: active.getBoundingClientRect().bottom, viewportTop: viewport.getBoundingClientRect().top, viewportBottom: viewport.getBoundingClientRect().bottom },
+        // 虚拟化只渲染视口附近的行，不会渲染到第 499 集；这里校验已渲染的
+        // 每一行都补齐到列数，且索引连续（回收时不能留下空洞）。
+        completeRows: columns > 0 && rows.every(row => row.children.length === columns)
+          && rows.every((row, i) => i === 0
+            || +row.firstElementChild.dataset.index === +rows[i - 1].lastElementChild.dataset.index + 1),
         visible: active.getBoundingClientRect().top >= viewport.getBoundingClientRect().top && active.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().bottom };
     });
+    assert.ok(result.columns >= 2, `网格至少应有 2 列，实际 ${result.columns}`);
     assert.ok(result.count < 60 && result.count >= 9, JSON.stringify(result));
     assert.ok(result.first > 0);
     assert.equal(result.active, "250");
@@ -127,8 +134,18 @@ test("UI enhancements use real DOM behavior in one serial browser session", { sk
 
   await t.test("arrows and Home/End focus logical episodes without playing or losing focus", async () => {
     const activeIndex = () => page.evaluate(() => document.activeElement.dataset.index);
+    // 上下移动的步长就是当前网格列数，不能在测试里写死。
+    const step = await page.evaluate(() => dom.episodeList.querySelector('.episode-virtual-row').children.length);
     await page.locator('.episode-button[data-index="250"]').focus();
-    for (const [key, expected] of [['ArrowRight', '251'], ['ArrowDown', '254'], ['ArrowLeft', '253'], ['ArrowUp', '250'], ['End', '499'], ['ArrowRight', '499'], ['Home', '0'], ['ArrowUp', '0']]) {
+    let cursor = 250;
+    for (const [key, expected] of [
+      ['ArrowRight', String(++cursor)],
+      ['ArrowDown', String(cursor += step)],
+      ['ArrowLeft', String(--cursor)],
+      ['ArrowUp', String(cursor -= step)],
+      ['End', String(cursor = 499)], ['ArrowRight', '499'],
+      ['Home', String(cursor = 0)], ['ArrowUp', '0'],
+    ]) {
       await page.keyboard.press(key);
       assert.equal(await activeIndex(), expected, key);
     }
@@ -193,8 +210,17 @@ test("UI enhancements use real DOM behavior in one serial browser session", { sk
     assert.equal(await page.locator('.episode-button').count(), 24);
     assert.equal(await page.locator('#episodeList').getAttribute('aria-busy'), null);
     await page.locator('.episode-button[data-index="4"]').focus();
+    // 24 集未触发虚拟化（阈值 100），没有 .episode-virtual-row 可数。
+    // 按 rect.top 数同一行的按钮会漏掉激活态（它有额外位移），因此直接读
+    // 计算样式：grid-template-columns 的计算值已展开为逐列像素轨道。
+    const rowStep = await page.evaluate(() => (
+      getComputedStyle(dom.episodeList).gridTemplateColumns.split(/\s+/).filter(Boolean).length
+    ));
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.index), '7');
+    assert.equal(
+      await page.evaluate(() => document.activeElement.dataset.index),
+      String(4 + rowStep),
+    );
   });
 
   await t.test("search loading and cover load/error/empty states clean up correctly", async () => {
@@ -282,6 +308,11 @@ test("UI enhancements use real DOM behavior in one serial browser session", { sk
     await page.evaluate(() => { renderEpisodes({ onShareEpisode: (episode, index) => { window.sharedIndex = index; } }); });
     await page.locator('.episode-button[data-index="250"]').focus();
     await page.keyboard.press('Shift+F10');
+    // 聚焦引起的滚动事件可能在下一帧才到达。菜单的滚动关闭逻辑必须
+    // 判断锚点是否真的移动，否则键盘打开会一闪而过；这里显式等待，
+    // 让回归在真实时序下暴露。
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator('[role="menu"]').count(), 1, '菜单必须保持打开');
     await page.getByRole('menuitem', { name: '标记本设备已看', exact: true }).click();
     assert.equal(await page.locator('.episode-button[data-index="250"]').getAttribute('data-watched'), 'true');
     assert.match(await page.locator('.episode-button[data-index="250"]').getAttribute('aria-label'), /本设备已看/);

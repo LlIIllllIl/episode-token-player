@@ -10,8 +10,8 @@
 ```
 
 浏览器端使用自托管 Vidstack 1.15.6 统一承载 MP4 与 HLS 播放，并复用项目内的 hls.js
-缓冲配置；第三方解析页仍保留 iframe 回退。Vidstack 及其运行时依赖通过 import map
-自托管，不依赖播放器 CDN。
+缓冲配置；采集接口返回非直链（既非 HLS 也非 MP4/WebM/MOV）时退回 iframe 播放。
+Vidstack 及其运行时依赖通过 import map 自托管，不依赖播放器 CDN。
 
 同一服务实例使用一个 `PLAYER_TOKEN`，因此持有该口令的设备共享最近 10 部剧的
 播放进度和待看清单。待看条目按剧保存详情地址、剧名和展示元数据，不保存容易过期的视频直链。
@@ -55,6 +55,30 @@ MySQL 在其他服务器时，把授权主机和 `MYSQL_HOST` 改成实际内网
 - 服务端会把每个通过校验和限流的请求中新追加的用户文本写入 MySQL
   `chat_user_messages`，同时记录按可信代理规则解析的客户端 IP；不会保存 AI 输出，
   也不会重复保存请求携带的历史消息。
+
+### 语音朗读
+
+每条 AI 回复下方有一个喇叭按钮，点击后用**浏览器内置的语音合成**朗读这条回复，
+再点一次停止。朗读完全在本地进行：不经过服务端、不消耗 AI token、不上传回答内容。
+
+实现位于 `public/assets/js/features/mascot-speech.js`，只使用
+`window.speechSynthesis`，不引入第三方 TTS 服务——上游 AI 中转站没有
+`/v1/audio/speech`，也没有音频模型，服务端合成走不通。
+
+三个已处理的平台差异：
+
+- **Chrome 长文本截断**：桌面 Chrome 对网络语音在约 15 秒后会静默截断且不发
+  `end` 事件。因此文本按句子切成不超过 120 字的片段逐条朗读，并在选音时优先
+  本地语音（`localService`）。
+- **语音列表异步加载**：Chromium 首次 `getVoices()` 返回空数组，代码在为空时监听
+  一次性 `voiceschanged`；Firefox 不触发该事件也不影响，朗读时还会再读一次。
+  没有可用语音时回落到 `lang = "zh-CN"`。
+- **iOS 用户手势限制**：iOS Safari 要求 `speak()` 处在用户手势调用栈内。朗读只由
+  按钮点击触发，不做自动朗读。
+
+朗读前会剥离 Markdown 语法（标题、粗体、行内代码、列表符号、链接 URL），
+代码块整段跳过。关闭对话框、清空对话或切换到另一个角色的对话时朗读立即停止，
+避免出现"声音还在、按钮已消失"的状态。
 
 后端调用 OpenAI **Responses API**：
 
@@ -135,7 +159,16 @@ http://127.0.0.1:3000
 检查代码结构和语法：
 
 ```bash
-npm run check
+npm run check   # 语法检查（服务端 + 前端 + shell）
+npm test        # 单元/契约测试（node:test，无需数据库）
+```
+
+浏览器级验证脚本（`scripts/verify-*.mjs`）需要 Playwright。项目不内置该依赖，
+可用 `PLAYWRIGHT_MODULE` 指向任意已安装位置：
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node scripts/verify-episode-autoplay.mjs
+# 或先 npm i -D playwright && npx playwright install chromium，然后直接运行
 ```
 
 ## 搜索播放流程
@@ -158,6 +191,11 @@ npm run check
 - 每个采集 API 可独立选择直连或代理池；代理池还可独立开启出口竞速并设置间隔和出口数。
 - 禁用片源只是不再参与新搜索，已有详情链接仍可打开；删除片源才会移除其运行时路由。
 - 公开演员搜索按用户点击的页码加载并独立缓存，不会后台预取其他页面。
+- 采集 API 查不到结果时才回落到公开站（`DYTT_PUBLIC_SEARCH_ORIGIN`）补索引：公开站只提供
+  条目 ID 和剧名，封面、演员、简介和播放地址仍来自采集 API 的 `ac=detail`。公开站失败按
+  “本页无结果”降级处理并记录告警，不会让整个片源变成搜索失败。
+- 详情补全的批次并发执行（上限 3 批）；公开站失败产生的空结果不进入搜索缓存，公开站恢复后
+  同一个关键词可立即重试。
 - 搜索结果中的渠道标识仅用于展示和详情路由，不改变导入接口中播放源 `sourceId` 的语义。
 - 后端只解析页面和生成播放地址，不代理视频流。
 - 最终播放时，浏览器会直接请求第三方播放地址。
@@ -174,7 +212,7 @@ npm run check
 
 说明：
 
-- `time` 使用 ISO 时间；仅当 Node 的直接上游 IP 位于静态或有效的动态精确白名单时，`ip` 才读取代理设置的 `X-Real-IP` / `X-Forwarded-For`，否则使用 TCP 连接地址。日志、聊天审计和 AI 限流共用同一解析器。
+- `time` 使用 ISO 时间；`ip` 默认取 TCP 连接地址。**只有当服务运行在反向代理之后**时才设置 `ACCESS_LOG_TRUSTED_PROXY_HOPS`（通常为 `1`，两层代理用 `2`），此时从 `X-Forwarded-For` 右起跳过相应跳数取真实客户端地址。该变量默认 `0`（不读转发头）：裸直连时转发头可由客户端随意伪造，采信它会让 AI 限流被轻易绕过。日志、聊天审计和 AI 限流共用同一解析器。
 - 只记录 `GET/HEAD /`、`GET/HEAD /index.html` 和所有 `/api/*`，不记录 JS、CSS、图片等静态资源请求。
 - 日志会记录查询参数到 `params`，但不会记录请求头；口令、Cookie、会话、API Key、签名等敏感参数会自动打码。
 - 数据库写入在响应结束后异步执行；写入失败只告警，不影响正常请求。
@@ -213,7 +251,6 @@ GET /api/health
 POST /api/chat
 GET /api/search?wd=剧名
 GET /api/search?wd=剧名&page=2&pageUrl=上一次响应中的分页链接
-GET /api/detail?detailUrl=详情页URL
 GET /api/import?detailUrl=详情页URL&sourceId=播放源ID
 GET /api/recent-plays
 PUT /api/recent-plays
@@ -223,7 +260,15 @@ GET /api/watchlist
 PUT /api/watchlist
 DELETE /api/watchlist/:id
 DELETE /api/watchlist
+GET /api/vod-sources
+PUT /api/vod-sources
+DELETE /api/vod-sources/:sourceId
+PUT /api/source-metrics
 ```
+
+`/api/import` 返回剧集元数据、播放源清单和可直接播放的选集地址，是播放页
+唯一的数据入口。`/api/source-metrics` 由播放器上报单集播放成功/失败，用于按
+健康度重排播放源。
 
 `/api/search` 的聚合结果会为每条记录附带 `channelId`、`channelName` 和展示用
 `sourceName`；分页响应中的 `pageUrl` 可能是内部聚合地址，客户端应原样回传。
@@ -265,6 +310,7 @@ HOST                      可选，默认 0.0.0.0
 ACCESS_LOG_ENABLED        可选，是否记录访问日志，默认 1
 ACCESS_LOG_DB_ENABLED     可选，是否同时写入 MySQL access_logs 表，默认 1
 ACCESS_LOG_FILE           可选，访问日志文件，默认 logs/access.log
+ACCESS_LOG_TRUSTED_PROXY_HOPS 可选，反向代理层数（0-10）；默认 0 表示裸直连、不读 X-Forwarded-For
 MYSQL_HOST                可选，MySQL 主机，默认 127.0.0.1
 MYSQL_PORT                可选，MySQL 端口，默认 3306
 MYSQL_USER                可选，MySQL 用户，默认 episode_player

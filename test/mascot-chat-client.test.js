@@ -140,6 +140,22 @@ test("播放切换交给 Vidstack 重置直链源并取消过期准备任务", a
 });
 
 // mascot 链路此前缺少版本串约定：改 mascot-markdown.js 不会触发缓存失效。
+// 朗读图标是唯一一处运行时动态创建的 SVG（其余图标都在模板字符串里由 HTML
+// 解析器处理）。用 createElement 建 SVG 会让 viewBox 属性被转成小写 viewbox，
+// 视口变成 0×0，路径包围盒宽高为 0——按钮只剩一个空圆圈。
+test("朗读按钮的 SVG 图标走命名空间创建，避免 viewBox 被小写化", async () => {
+  const chatSource = await fs.readFile(
+    path.join(__dirname, "../public/assets/js/features/mascot-chat.js"),
+    "utf8",
+  );
+
+  assert.match(chatSource, /createElementNS\("http:\/\/www\.w3\.org\/2000\/svg", "svg"\)/);
+  assert.match(chatSource, /createElementNS\("http:\/\/www\.w3\.org\/2000\/svg", "path"\)/);
+  // 图标容器本身不能用 createElement("svg")。
+  assert.doesNotMatch(chatSource, /createElement\("svg"\)/);
+  assert.match(chatSource, /className = "mascot-chat-speak"/);
+});
+
 test("mascot 对话模块的缓存版本串在各 import 方之间保持一致", async () => {
   const [chatSource, appSource] = await Promise.all([
     fs.readFile(path.join(__dirname, "../public/assets/js/features/mascot-chat.js"), "utf8"),
@@ -149,14 +165,16 @@ test("mascot 对话模块的缓存版本串在各 import 方之间保持一致",
   const markdownVersion = chatSource.match(/mascot-markdown\.js\?v=([^";]+)/)?.[1];
   const sseVersion = chatSource.match(/sse-stream\.js\?v=([^";]+)/)?.[1];
   const resultsVersion = chatSource.match(/mascot-search-results\.js\?v=([^";]+)/)?.[1];
+  const speechVersion = chatSource.match(/mascot-speech\.js\?v=([^";]+)/)?.[1];
   const chatVersion = appSource.match(/mascot-chat\.js\?v=([^";]+)/)?.[1];
   assert.ok(markdownVersion, "mascot-chat 必须带版本串导入 mascot-markdown");
   assert.ok(sseVersion, "mascot-chat 必须带版本串导入 sse-stream");
   assert.ok(resultsVersion, "mascot-chat 必须带版本串导入 mascot-search-results");
+  assert.ok(speechVersion, "mascot-chat 必须带版本串导入 mascot-speech");
   assert.ok(chatVersion, "app 必须带版本串导入 mascot-chat");
   assert.deepEqual(
-    [sseVersion, resultsVersion, chatVersion],
-    [markdownVersion, markdownVersion, markdownVersion],
+    [sseVersion, resultsVersion, speechVersion, chatVersion],
+    [markdownVersion, markdownVersion, markdownVersion, markdownVersion],
   );
 });
 
@@ -248,4 +266,45 @@ test("聊天历史预算与服务端上限对齐，且新消息计入预算", as
     chatSource,
     /history\.push\(message\);[\s\S]{0,240}?trimHistoryToBudget\(history\)/,
   );
+});
+
+// 图片必须随消息发送：服务端只读 message.images，顶层 images 字段会被忽略。
+// 这条链路曾在重构中静默断裂（normalizeHistory 剥掉 images），本地预览正常
+// 但模型从未收到图，所以这里直接驱动真实模块而不是正则匹配源码。
+test("聊天图片随用户消息发送，助手生成图不重传", async () => {
+  const { normalizeHistory } = await import("../public/assets/js/features/mascot-chat.js");
+  const { normalizeChatInput, toResponsesInput } = require("../src/server/services/ai-chat-service");
+
+  const userImage = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+  const assistantImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+  const history = normalizeHistory([
+    { role: "user", content: "这张图里是什么", images: [userImage] },
+    { role: "assistant", content: "是一只猫", images: [assistantImage] },
+    { role: "user", content: "再看看这张", images: [userImage, userImage] },
+  ]);
+
+  assert.deepEqual(history[0], { role: "user", content: "这张图里是什么", images: [userImage] });
+  // 助手侧图片来自上游生成，重传无意义，且服务端会以 400 拒绝整个请求。
+  assert.deepEqual(history[1], { role: "assistant", content: "是一只猫" });
+  assert.deepEqual(history[2].images, [userImage, userImage]);
+
+  // 客户端产出的请求体必须能被服务端原样接受，并转成 input_image 块。
+  const normalized = normalizeChatInput({ persona: "sulong", messages: history });
+  const input = toResponsesInput(normalized.messages);
+  assert.deepEqual(input[0].content, [
+    { type: "input_text", text: "这张图里是什么" },
+    { type: "input_image", image_url: userImage },
+  ]);
+  assert.deepEqual(input[1].content, [{ type: "output_text", text: "是一只猫" }]);
+  assert.deepEqual(input[2].content.at(-1), { type: "input_image", image_url: userImage });
+});
+
+test("聊天请求体不再发送服务端会忽略的顶层 images 字段", async () => {
+  const chatSource = await fs.readFile(
+    path.join(__dirname, "../public/assets/js/features/mascot-chat.js"),
+    "utf8",
+  );
+  const body = chatSource.match(/apiRequest\("\/api\/chat", \{[\s\S]*?body: \{([\s\S]*?)\n {8}\},/)?.[1] || "";
+  assert.match(body, /messages: normalizeHistory/);
+  assert.doesNotMatch(body, /^\s*images,\s*$/m);
 });

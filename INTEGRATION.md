@@ -6,17 +6,21 @@
 **`mountVirtualEpisodeList(container, options)`**
 
 - **参数**：
-  - `container`: 选集容器 DOM 节点
-  - `options.episodes`: 选集数组
-  - `options.buildItem(episode, index)`: 返回单集 DOM 节点的工厂函数
-  - `options.updateItem(button, episode, index, isActive)`: 更新已存在节点状态的回调
-  - `options.getActiveIndex()`: 返回当前活动集索引的函数
+  - `list`: 选集容器 DOM 节点
+  - `count`: 总集数
+  - `createItem(index)`: 创建单集 DOM 节点
+  - `updateItem(button, index)`: 更新已存在节点的状态
+  - `onActivate(index)`: 点击/键盘激活回调
+  - `activeIndex`: 初始活动集索引
+  - `threshold`: 超过该集数才启用虚拟化（默认 100）
+  - `overscan`: 视口外额外渲染的行数（默认 2）
+  - `scrollElement`: 滚动容器（默认最近的 `.episode-body`）
 
-- **返回**: `{ update(index), loading(message), scrollToActive(), destroy() }`
+- **返回**: `{ update(index), setActive(index), refresh({ reveal }), destroy() }`
   - `update(index)`: 刷新指定索引的状态（通过 `data-index` 定位，不依赖 DOM 顺序）
-  - `loading(message)`: 切换为加载骨架屏
-  - `scrollToActive()`: 滚动到当前活动集（保持在可见区域）
-  - `destroy()`: 断开 ResizeObserver、移除监听器
+  - `setActive(index)`: 切换活动集并保持可见
+  - `refresh({ reveal })`: 重新测量列数/行高，ResizeObserver 触发时自动调用
+  - `destroy()`: 断开监听器
 
 - **行为**：
   - 100+ 集自动启用虚拟化，按网格行回收 DOM
@@ -178,13 +182,17 @@
 ## 测试结果
 
 **离线行为测试**（`test/ui-enhancements.test.js`）：
-- 16 个子测试全部通过（单进程 Playwright Chromium）
-- 覆盖真实 DOM 几何、ResizeObserver、键盘导航、虚拟化索引稳定性、长按/点击隔离、已看持久化、抽屏、播放器回调契约
+- 覆盖真实 DOM 几何、ResizeObserver、键盘导航、虚拟化索引稳定性、长按/点击隔离、已看持久化、抽屉、播放器回调契约
+- 需要 Playwright；未安装时该项整体跳过（带 `skip` 原因），不影响 `npm test` 其余部分
 
-**现有回归测试**（player-controls/memory/lazy-load/episode-nav）：
-- 11 个测试全部通过，未引入破坏性变更
+运行方式：
 
-**总耗时**: ~4 秒（总共 27 测试）
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright \
+  node --test --test-concurrency=1 test/ui-enhancements.test.js
+```
+
+**现有回归测试**（player-controls / player-memory / player-lazy-load / episode-nav）随 `npm test` 一起运行。
 
 ---
 
@@ -196,9 +204,9 @@
    - 传递 `onPlaybackError`、`onWatchedChange`、`onShareEpisode` 等回调
    - 可选挂载 `mountEpisodeDrawer(dom, { onOpen, onClose })`、`mountTouchGestures(dom.player, { onSeek })`
 
-2. **版本同步**（所有模块导入已标记 `?v=ui-enhancements-20260908`）：
-   - 主任务需同步 bump app.js、模板内联脚本、测试文件的 `?v=` 参数
-   - 确保浏览器缓存失效
+2. **版本同步**：修改任一前端模块后，所有 `import` 它的地方必须同步 bump `?v=`。
+   `test/docs-consistency.test.js` 会校验同一模块在各 import 方之间的版本串一致，
+   不一致直接失败。
 
 3. **E2E 测试**：
    - 真实片源/HLS 回放（测试中已 mock）
@@ -227,7 +235,8 @@
 
 ## 限制与注意事项
 
-1. **iframe 跟踪**：非同源 iframe 无法访问 `currentTime`，不支持进度跟踪；同源未测试。
+1. **iframe 回退**：采集接口返回非直链（既非 HLS 也非 MP4/WebM/MOV）时走 iframe 播放。
+   此路径无法访问 `currentTime`，因此不支持进度跟踪与续播。
 2. **真实网络**：测试中未拉取真实片源/数据库，E2E 需主任务验证。
 3. **依赖**：未新增外部依赖，所有功能使用原生 Web API（ResizeObserver、IntersectionObserver、`<dialog>`、Web Share）。
 4. **浏览器兼容**：

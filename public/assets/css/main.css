@@ -1,10 +1,10 @@
-@import url("./tokens.css?v=dragon-bear-20260726");
+@import url("./tokens.css?v=mobile-p0-20261121");
 @import url("./base.css?v=dragon-bear-20260726");
 @import url("./layout.css?v=dragon-bear-20260726");
 @import url("./search.css?v=safari-result-layout-20260829");
 @import url("./player.css?v=episode-nav-autoplay-20260901");
 @import url("./mascot.css?v=mascot-interactions-20260728");
 @import url("./responsive.css?v=vod-source-manager-20260828");
-@import url("./immersive.css?v=autoplay-countdown-20260905");
+@import url("./immersive.css?v=mobile-p0-20261120");
 @import url("./update-announcement.css?v=update-announcement-20260805");
-@import url("./mascot-chat.css?v=chat-input-performance-20260817");
+@import url("./mascot-chat.css?v=chat-speech-20261024");

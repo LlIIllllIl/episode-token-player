@@ -5,10 +5,10 @@ import {
   clearUnifiedMediaSource,
   isCurrentPlaybackIntent,
   loadUnifiedMediaPlayer,
-} from "../services/unified-media-player-loader.js?v=vod-only-20261024";
+} from "../services/unified-media-player-loader.js?v=mobile-p0-20261120";
 
 import { mountVirtualEpisodeList } from "../features/virtual-episode-list.js?v=ui-enhancements-20260918";
-import { createDeviceWatchedStore, mountContextMenu, safeActionUrl, shareEpisodeAddress } from "../features/context-menu.js?v=ui-enhancements-20260908";
+import { createDeviceWatchedStore, mountContextMenu, safeActionUrl, shareEpisodeAddress } from "../features/context-menu.js?v=mobile-p0-20261120";
 
 let episodeControls = null;
 const episodeLists = new WeakMap();

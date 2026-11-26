@@ -172,3 +172,24 @@ test("AI_HEARTBEAT_MS 默认 15000，可为 0（关闭）且拒绝非法值", ()
   const notNumber = loadConfig({ PLAYER_TOKEN: "test-token", AI_HEARTBEAT_MS: "often" });
   assert.throws(() => assertConfig(notNumber), /AI_HEARTBEAT_MS/);
 });
+
+test("可信代理跳数默认关闭并拒绝非法取值", () => {
+  const config = loadConfig({ PLAYER_TOKEN: "test-token" });
+  assert.equal(config.accessLogTrustedProxyHops, 0);
+  assert.doesNotThrow(() => assertConfig(config));
+
+  const behindProxy = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    ACCESS_LOG_TRUSTED_PROXY_HOPS: "1",
+  });
+  assert.equal(behindProxy.accessLogTrustedProxyHops, 1);
+  assert.doesNotThrow(() => assertConfig(behindProxy));
+
+  for (const invalid of ["-1", "1.5", "11", "abc"]) {
+    const bad = loadConfig({
+      PLAYER_TOKEN: "test-token",
+      ACCESS_LOG_TRUSTED_PROXY_HOPS: invalid,
+    });
+    assert.throws(() => assertConfig(bad), /ACCESS_LOG_TRUSTED_PROXY_HOPS/);
+  }
+});

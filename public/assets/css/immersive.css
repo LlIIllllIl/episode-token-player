@@ -1028,9 +1028,9 @@ body.mascot-chat-open #ambientCanvas {
 .recent-progress-bar::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: 0 auto 0 0;
   background: linear-gradient(90deg, var(--wang-pink), var(--wang-pink-deep));
-  width: 100%;
+  width: var(--progress-width, 0%);
   border-radius: 999px;
   transition: width 0.3s ease;
 }
@@ -1186,6 +1186,14 @@ body.mascot-chat-open #ambientCanvas {
   transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
+media-player .autoplay-countdown {
+  position: absolute;
+  right: 16px;
+  bottom: 58px;
+  left: auto;
+  max-width: calc(100% - 32px);
+}
+
 .autoplay-countdown.is-visible {
   opacity: 1;
   transform: translateY(0) scale(1);
@@ -1199,24 +1207,23 @@ body.mascot-chat-open #ambientCanvas {
 .autoplay-countdown-content {
   display: flex;
   align-items: center;
-  gap: 20px;
-  background: rgba(10, 10, 15, 0.95);
+  gap: 16px;
+  background: rgba(16, 12, 18, 0.94);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 79, 154, 0.3);
-  border-radius: 16px;
-  padding: 20px 24px;
+  border: 1px solid rgba(255, 79, 154, 0.42);
+  border-radius: 14px;
+  padding: 14px 18px;
   box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.4),
-    0 0 0 1px rgba(255, 79, 154, 0.1) inset,
-    0 0 24px rgba(255, 79, 154, 0.15);
-  min-width: 320px;
+    0 8px 28px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 79, 154, 0.12) inset;
+  min-width: 280px;
 }
 
 .autoplay-countdown-ring {
   position: relative;
   flex-shrink: 0;
-  width: 60px;
-  height: 60px;
+  width: 52px;
+  height: 52px;
 }
 
 .autoplay-countdown-ring svg {
@@ -1227,14 +1234,14 @@ body.mascot-chat-open #ambientCanvas {
 
 .autoplay-countdown-ring-bg {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.1);
-  stroke-width: 3;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 3.5;
 }
 
 .autoplay-countdown-ring-progress {
   fill: none;
   stroke: var(--wang-pink);
-  stroke-width: 3;
+  stroke-width: 3.5;
   stroke-linecap: round;
   transition: stroke-dashoffset 0.1s linear;
 }
@@ -1244,7 +1251,7 @@ body.mascot-chat-open #ambientCanvas {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  font-size: 1.5rem;
+  font-size: 1.25rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--wang-pink);
@@ -1254,38 +1261,68 @@ body.mascot-chat-open #ambientCanvas {
 .autoplay-countdown-message {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
   flex: 1;
 }
 
 .autoplay-countdown-message p {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 500;
+  font-size: 0.92rem;
+  font-weight: 600;
   color: #ffffff;
-  line-height: 1.4;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.autoplay-countdown-cancel {
-  align-self: flex-start;
-  padding: 6px 16px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+.autoplay-countdown-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+button.autoplay-countdown-play,
+button.autoplay-countdown-cancel {
+  min-height: 36px;
+  padding: 6px 14px;
   border-radius: 999px;
-  color: #ffffff;
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: none;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
 }
 
-.autoplay-countdown-cancel:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
+button.autoplay-countdown-play {
+  background: var(--wang-pink);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+button.autoplay-countdown-play:hover {
+  background: var(--wang-pink-deep);
+  box-shadow: none;
   transform: translateY(-1px);
 }
 
-.autoplay-countdown-cancel:active {
+button.autoplay-countdown-cancel {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+button.autoplay-countdown-cancel:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+
+button.autoplay-countdown-play:active,
+button.autoplay-countdown-cancel:active {
   transform: translateY(0);
 }
 
@@ -1293,39 +1330,53 @@ body.mascot-chat-open #ambientCanvas {
 @media (max-width: 640px) {
   .autoplay-countdown {
     bottom: 80px;
-    right: 20px;
-    left: 20px;
+    right: 12px;
+    left: 12px;
+  }
+
+  media-player .autoplay-countdown {
+    right: 10px;
+    bottom: 48px;
+    left: 10px;
+    max-width: none;
   }
 
   .autoplay-countdown-content {
     min-width: 0;
-    padding: 16px 20px;
-    gap: 16px;
+    padding: 10px 12px;
+    gap: 12px;
   }
 
   .autoplay-countdown-ring {
-    width: 50px;
-    height: 50px;
+    width: 42px;
+    height: 42px;
   }
 
   .autoplay-countdown-number {
-    font-size: 1.25rem;
+    font-size: 1.05rem;
+  }
+
+  .autoplay-countdown-message {
+    gap: 6px;
   }
 
   .autoplay-countdown-message p {
-    font-size: 0.9rem;
+    font-size: 0.84rem;
   }
 
-  .autoplay-countdown-cancel {
-    padding: 5px 14px;
-    font-size: 0.8125rem;
+  button.autoplay-countdown-play,
+  button.autoplay-countdown-cancel {
+    min-height: 36px;
+    padding: 4px 12px;
+    font-size: 0.8rem;
   }
 }
 
 /* 减少动画 */
 @media (prefers-reduced-motion: reduce) {
   .autoplay-countdown,
-  .autoplay-countdown-cancel {
+  button.autoplay-countdown-play,
+  button.autoplay-countdown-cancel {
     transition: none;
   }
 

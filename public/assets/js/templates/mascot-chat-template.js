@@ -11,7 +11,7 @@ export function createMascotChatTemplate() {
       >
         <header class="mascot-chat-header">
           <div class="mascot-chat-portrait" aria-hidden="true">
-            <img id="mascotChatAvatar" src="/assets/img/decor/sulong-mascot-v3.webp" alt="" />
+            <img id="mascotChatAvatar" src="/assets/img/decor/sulong-mascot-v3-sm.webp" width="74" height="74" decoding="async" alt="" />
             <span class="mascot-chat-soundwave"><i></i><i></i><i></i><i></i></span>
           </div>
           <div class="mascot-chat-heading">
