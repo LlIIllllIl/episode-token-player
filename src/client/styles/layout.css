@@ -256,7 +256,7 @@
   .hero h1 {
     margin: 8px 0 4px;
     color: #fffdfb;
-    font-size: clamp(1.42rem, 6.2vw, 1.72rem);
+    font-size: clamp(1.2rem, 5.2vw, 1.65rem);
     line-height: 1.04;
     white-space: nowrap;
     text-shadow: 3px 3px 0 rgba(255, 79, 154, 0.34), -3px -3px 0 rgba(149, 103, 199, 0.28);

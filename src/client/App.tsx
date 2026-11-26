@@ -107,7 +107,7 @@ export function App() {
 
         {auth === "guest" ? (
           <>
-            <HeroStage />
+            <HeroStage title="SANCTUARY" />
             <LoginView />
           </>
         ) : null}
@@ -116,7 +116,7 @@ export function App() {
           <>
             {activeRoute === "search" ? (
               <>
-                <HeroStage />
+                <HeroStage title="忙忙碌碌寻宝藏" />
                 <SearchView />
               </>
             ) : (

@@ -1,23 +1,23 @@
 import type { MascotId } from "../types";
 
 /**
- * 按当前时段返回圣所放映室的轻柔问候语。
+ * 按当前时段返回圣所放映室的简洁问候语。
  */
 export function getSanctuaryGreeting(hour: number = new Date().getHours()): string {
   const safeHour = Number.isFinite(hour) ? ((Math.floor(hour) % 24) + 24) % 24 : 20;
   if (safeHour >= 5 && safeHour < 11) {
-    return "早安 · 圣所放映厅已亮灯";
+    return "早安";
   }
   if (safeHour >= 11 && safeHour < 14) {
-    return "午间小憩 · 素龙陪你下饭";
+    return "午安";
   }
   if (safeHour >= 14 && safeHour < 18) {
-    return "午后片刻 · 挑部好片放松下";
+    return "下午好";
   }
   if (safeHour >= 18 && safeHour < 23) {
-    return "夜幕开映 · 胖宝和素龙已就座";
+    return "晚上好";
   }
-  return "深夜放映室 · 黎明前再看一集";
+  return "晚安";
 }
 
 export const MASCOT_QUICK_PROMPTS: Record<MascotId, readonly string[]> = Object.freeze({

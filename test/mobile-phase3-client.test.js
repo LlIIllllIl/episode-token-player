@@ -68,11 +68,11 @@ const text = (tree) => typeof tree === "string" || typeof tree === "number" ? St
 
 test("Phase 3 时段问候语覆盖五个时段并在 HeroStage 中展示核心主题", async () => {
   const companion = await loadClient("features/companion.ts", ["getSanctuaryGreeting", "MASCOT_QUICK_PROMPTS", "MASCOT_BUBBLE_LINES"]);
-  assert.equal(companion.getSanctuaryGreeting(7), "早安 · 圣所放映厅已亮灯");
-  assert.equal(companion.getSanctuaryGreeting(12), "午间小憩 · 素龙陪你下饭");
-  assert.equal(companion.getSanctuaryGreeting(15), "午后片刻 · 挑部好片放松下");
-  assert.equal(companion.getSanctuaryGreeting(20), "夜幕开映 · 胖宝和素龙已就座");
-  assert.equal(companion.getSanctuaryGreeting(1), "深夜放映室 · 黎明前再看一集");
+  assert.equal(companion.getSanctuaryGreeting(7), "早安");
+  assert.equal(companion.getSanctuaryGreeting(12), "午安");
+  assert.equal(companion.getSanctuaryGreeting(15), "下午好");
+  assert.equal(companion.getSanctuaryGreeting(20), "晚上好");
+  assert.equal(companion.getSanctuaryGreeting(1), "晚安");
   assert.ok(companion.MASCOT_QUICK_PROMPTS.sulong.length >= 3);
   assert.ok(companion.MASCOT_QUICK_PROMPTS.pangbao.length >= 3);
 
@@ -80,12 +80,15 @@ test("Phase 3 时段问候语覆盖五个时段并在 HeroStage 中展示核心�
   const { HeroStage } = await loadClient("components/layout/HeroStage.tsx", ["HeroStage"], {
     ...hooks.bindings,
     MascotButton: "mascot",
-    getSanctuaryGreeting: () => "夜幕开映 · 胖宝和素龙已就座",
+    getSanctuaryGreeting: () => "晚上好",
   });
-  const tree = HeroStage();
-  assert.match(text(tree), /發發的放映室/);
-  assert.match(text(tree), /SANCTUARY/);
-  assert.match(text(tree), /夜幕开映 · 胖宝和素龙已就座/);
+  const loginTree = HeroStage();
+  assert.match(text(loginTree), /發發的放映室/);
+  assert.match(text(loginTree), /SANCTUARY/);
+  assert.match(text(loginTree), /晚上好/);
+
+  const searchTree = HeroStage({ title: "忙忙碌碌寻宝藏" });
+  assert.match(text(searchTree), /忙忙碌碌寻宝藏/);
 });
 
 test("Phase 3 吉祥物气泡保留汪老师与胖宝核心文案并循环展示", async () => {

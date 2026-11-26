@@ -3,7 +3,11 @@ import { MascotButton } from "./MascotButton";
 
 const LIGHT_BULBS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
 
-export function HeroStage() {
+export interface HeroStageProps {
+  title?: string;
+}
+
+export function HeroStage({ title = "SANCTUARY" }: HeroStageProps = {}) {
   return (
     <header class="hero">
       <div class="hero-stage">
@@ -21,7 +25,7 @@ export function HeroStage() {
 
         <div class="hero-copy">
           <span class="hero-kicker">發發的放映室</span>
-          <h1>SANCTUARY</h1>
+          <h1>{title}</h1>
           <p class="hero-greeting">{getSanctuaryGreeting()}</p>
         </div>
 
