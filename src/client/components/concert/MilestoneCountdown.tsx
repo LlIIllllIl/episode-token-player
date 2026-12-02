@@ -1,13 +1,15 @@
 import { useEffect, useState } from "preact/hooks";
-import { CalendarDays, Cake, Plus, Sparkles, Trash2 } from "lucide-preact";
+import { CalendarDays, Cake, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-preact";
 import { findIdol } from "../../stores/idols";
 import {
   addMilestoneFromDate,
   celebrateMilestone,
+  hiddenBuiltinMilestoneCount,
   isMilestoneCelebration,
   milestoneCountdown,
   milestones,
   removeMilestone,
+  restoreDefaultMilestones,
   tickMilestones,
 } from "../../stores/concert";
 import { showToast } from "../../stores/ui";
@@ -21,6 +23,7 @@ function pad(value: number): string {
 
 export function MilestoneCountdown() {
   const list = milestones.value;
+  const hiddenBuiltinCount = hiddenBuiltinMilestoneCount.value;
   const [showAdd, setShowAdd] = useState(false);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
@@ -64,15 +67,27 @@ export function MilestoneCountdown() {
           <p class="eyebrow">STARLIGHT COUNTDOWN</p>
           <h2 id="milestone-title">巡演与生日星光倒计时</h2>
         </div>
-        <button
-          type="button"
-          class="section-link"
-          onClick={() => setShowAdd((current) => !current)}
-          aria-expanded={showAdd ? "true" : "false"}
-        >
-          <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
-          添加站次
-        </button>
+        <div class="milestone-head-actions">
+          {hiddenBuiltinCount > 0 ? (
+            <button
+              type="button"
+              class="section-link"
+              onClick={() => restoreDefaultMilestones()}
+            >
+              <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
+              恢复默认
+            </button>
+          ) : null}
+          <button
+            type="button"
+            class="section-link"
+            onClick={() => setShowAdd((current) => !current)}
+            aria-expanded={showAdd ? "true" : "false"}
+          >
+            <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+            添加站次
+          </button>
+        </div>
       </div>
 
       <div class="milestone-rail">
@@ -115,16 +130,19 @@ export function MilestoneCountdown() {
                   </span>
                 )}
               </button>
-              {milestone.isCustom ? (
-                <button
-                  type="button"
-                  class="milestone-remove"
-                  aria-label={`删除站次 ${milestone.title}`}
-                  onClick={() => removeMilestone(milestone.id)}
-                >
-                  <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                class="milestone-remove"
+                aria-label={`删除站次 ${milestone.title}`}
+                onClick={() => {
+                  if (celebration?.id === milestone.id) {
+                    setCelebration(null);
+                  }
+                  removeMilestone(milestone.id);
+                }}
+              >
+                <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+              </button>
             </article>
           );
         })}

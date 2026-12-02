@@ -424,6 +424,11 @@ export function normalizeJournalState(raw: unknown): JournalState {
     gachaCards: normalizeStringList(source.gachaCards, /^[a-z0-9_-]{1,40}$/i, 64),
     savedFeedPosts: normalizeSavedFeedPosts(source.savedFeedPosts),
     customMilestones: normalizeCustomMilestones(source.customMilestones),
+    hiddenMilestoneIds: normalizeStringList(
+      source.hiddenMilestoneIds,
+      /^(?:birthday|event)-[a-z0-9_-]{1,64}$/i,
+      64,
+    ),
     danmaku: normalizeDanmaku(source.danmaku),
   };
 }
@@ -446,6 +451,7 @@ export const ticketCount = computed(() => journalState.value.tickets.length);
 export const bookmarkCount = computed(() => journalState.value.bookmarks.length);
 export const savedFeedCount = computed(() => journalState.value.savedFeedPosts.length);
 export const customMilestones = computed(() => journalState.value.customMilestones);
+export const hiddenMilestoneIds = computed(() => journalState.value.hiddenMilestoneIds);
 export const gachaCardIds = computed(() => journalState.value.gachaCards);
 export const fanStats = computed(() => {
   const counts = journalState.value.treatCounts;
@@ -920,6 +926,30 @@ export function removeCustomMilestone(id: string): void {
   persistJournal({ ...current, customMilestones: next });
 }
 
+export function hideMilestone(id: string): void {
+  const cleanId = cleanText(id, 80);
+  if (!/^(?:birthday|event)-[a-z0-9_-]{1,64}$/i.test(cleanId)) {
+    return;
+  }
+  const current = journalState.value;
+  if (current.hiddenMilestoneIds.includes(cleanId)) {
+    return;
+  }
+  persistJournal({
+    ...current,
+    hiddenMilestoneIds: [...current.hiddenMilestoneIds, cleanId].slice(0, 64),
+  });
+}
+
+export function restoreHiddenMilestones(): void {
+  const current = journalState.value;
+  if (current.hiddenMilestoneIds.length === 0) {
+    return;
+  }
+  persistJournal({ ...current, hiddenMilestoneIds: [] });
+  showToast("已恢复内置星光倒计时", "ok", { durationMs: 1800 });
+}
+
 export function recordGachaCard(cardId: string): boolean {
   const id = cleanText(cardId, 40);
   if (!/^[a-z0-9_-]{1,40}$/i.test(id)) {
@@ -971,7 +1001,8 @@ export function importJournalJson(raw: string): ImportJournalResult {
   const source = isRecord(parsed.state) ? parsed.state : parsed;
   const knownKeys = [
     "tickets", "bookmarks", "badges", "treatCounts", "theaterLines", "heat",
-    "lyricBestStreak", "gachaCards", "savedFeedPosts", "customMilestones", "danmaku",
+    "lyricBestStreak", "gachaCards", "savedFeedPosts", "customMilestones",
+    "hiddenMilestoneIds", "danmaku",
   ];
   if (!knownKeys.some((key) => key in source)) {
     return { ok: false, message: "手账备份里没有可恢复的内容", tickets: 0, bookmarks: 0 };

@@ -1039,3 +1039,43 @@ test("v3 选集展示：综艺长标题自动切换宽卡片，并兜底超长�
   assert.match(playerCss, /\.episode-chip\s*\{[^}]*min-width:\s*0[^}]*overflow:\s*hidden/);
   assert.match(playerCss, /\.episode-chip-number\s*\{[^}]*text-overflow:\s*ellipsis/);
 });
+
+test("v3 巡演倒计时：所有内置与自定义卡片均支持删除、持久化与恢复默认", () => {
+  resetJournal();
+  const initialBuiltins = concertStore.milestones.value;
+  assert.ok(initialBuiltins.length >= 2, "默认应包含内置偶像生日/巡演倒计时");
+  assert.equal(concertStore.hiddenBuiltinMilestoneCount.value, 0);
+
+  assert.equal(concertStore.addMilestoneFromDate("十万伏特 · 北京站", "2027-09-17"), true);
+  const allBeforeDelete = concertStore.milestones.value;
+  assert.equal(allBeforeDelete.length, initialBuiltins.length + 1);
+
+  for (const item of allBeforeDelete) {
+    concertStore.removeMilestone(item.id);
+  }
+  assert.equal(concertStore.milestones.value.length, 0, "删除全部倒计时后列表应清空");
+  assert.equal(
+    concertStore.hiddenBuiltinMilestoneCount.value,
+    initialBuiltins.length,
+    "应记录已删除的内置倒计时数量",
+  );
+  const exported = journalStore.buildJournalExport();
+  assert.match(exported, /hiddenMilestoneIds/);
+
+  resetJournal();
+  const imported = journalStore.importJournalJson(exported);
+  assert.equal(imported.ok, true);
+  assert.equal(concertStore.milestones.value.length, 0, "导入备份后应保持已删除状态");
+
+  concertStore.restoreDefaultMilestones();
+  assert.equal(concertStore.hiddenBuiltinMilestoneCount.value, 0);
+  assert.equal(concertStore.milestones.value.length, initialBuiltins.length, "恢复默认应重新显示内置倒计时");
+
+  const componentSource = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/concert/MilestoneCountdown.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(componentSource, /milestone\.isCustom\s*\?/, "删除按钮不得仅限于自定义站次");
+  assert.match(componentSource, /class="milestone-remove"/, "每张倒计时卡片都应渲染删除按钮");
+  assert.match(componentSource, /restoreDefaultMilestones\(\)/, "删除内置项后应提供恢复默认入口");
+});

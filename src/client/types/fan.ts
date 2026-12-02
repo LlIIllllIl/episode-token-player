@@ -46,6 +46,7 @@ export interface JournalState {
   gachaCards: string[];
   savedFeedPosts: import("./feed").SavedFeedPost[];
   customMilestones: CustomMilestone[];
+  hiddenMilestoneIds: string[];
   danmaku: DanmakuItem[];
 }
 

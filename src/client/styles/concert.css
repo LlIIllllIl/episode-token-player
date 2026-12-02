@@ -167,6 +167,14 @@
    Milestone Countdown
    ============================================================ */
 
+.milestone-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .milestone-rail {
   display: flex;
   gap: 9px;
@@ -229,6 +237,7 @@
 }
 
 .milestone-card-eyebrow {
+  padding-right: 36px;
   font-family: var(--font-mono);
   font-size: 8.5px;
   letter-spacing: 0.13em;
@@ -237,6 +246,7 @@
 }
 
 .milestone-card-title {
+  padding-right: 36px;
   font-family: var(--font-display);
   font-size: 20px;
   line-height: 1.2;
@@ -318,6 +328,7 @@
   background: color-mix(in srgb, var(--bg-canvas) 42%, transparent);
 }
 
+.milestone-remove:hover,
 .milestone-remove:active {
   color: var(--status-danger);
 }

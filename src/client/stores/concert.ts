@@ -12,11 +12,14 @@ import { enabledIdols, findIdol, primaryIdol } from "./idols";
 import {
   addCustomMilestone,
   customMilestones,
+  hiddenMilestoneIds,
+  hideMilestone,
   issueTicket,
   journalState,
   recordHeat,
   recordLyricBestStreak,
   removeCustomMilestone,
+  restoreHiddenMilestones,
   unlockBadge,
 } from "./journal";
 import { loadWatchlist, watchlist } from "./library";
@@ -98,14 +101,16 @@ function formatMonthDay(monthDay: string): string {
 
 export function buildMilestones(now = Date.now()): MilestoneItem[] {
   const date = new Date(now);
+  const hidden = new Set(hiddenMilestoneIds.value);
   const items: MilestoneItem[] = [];
   for (const idol of enabledIdols.value) {
     const birthdayTarget = idol.birthday ? nextMonthDayTarget(idol.birthday, date) : null;
     const eventDate = idol.nextEventDate || "";
     const eventTarget = eventDate ? nextMonthDayTarget(eventDate, date) : null;
-    if (birthdayTarget) {
+    const birthdayId = `birthday-${idol.id}`;
+    if (birthdayTarget && !hidden.has(birthdayId)) {
       items.push({
-        id: `birthday-${idol.id}`,
+        id: birthdayId,
         idolId: idol.id,
         title: `${idol.name} · ${idol.nextEventLabel || "生日星光庆典"}`,
         subtitle: eventTarget && eventDate !== idol.birthday
@@ -117,9 +122,10 @@ export function buildMilestones(now = Date.now()): MilestoneItem[] {
         accentColor: idol.theme.accentColor,
       });
     }
-    if (eventTarget && eventDate !== idol.birthday) {
+    const eventId = `event-${idol.id}`;
+    if (eventTarget && eventDate !== idol.birthday && !hidden.has(eventId)) {
       items.push({
-        id: `event-${idol.id}`,
+        id: eventId,
         idolId: idol.id,
         title: idol.nextEventLabel || `${idol.name} 星光站`,
         subtitle: idol.stageTitle,
@@ -147,6 +153,27 @@ export function buildMilestones(now = Date.now()): MilestoneItem[] {
 }
 
 export const milestones = computed<MilestoneItem[]>(() => buildMilestones(milestoneNow.value));
+
+export const hiddenBuiltinMilestoneCount = computed(() => {
+  const hidden = new Set(hiddenMilestoneIds.value);
+  if (hidden.size === 0) {
+    return 0;
+  }
+  const date = new Date(milestoneNow.value);
+  let count = 0;
+  for (const idol of enabledIdols.value) {
+    const birthdayTarget = idol.birthday ? nextMonthDayTarget(idol.birthday, date) : null;
+    const eventDate = idol.nextEventDate || "";
+    const eventTarget = eventDate ? nextMonthDayTarget(eventDate, date) : null;
+    if (birthdayTarget && hidden.has(`birthday-${idol.id}`)) {
+      count += 1;
+    }
+    if (eventTarget && eventDate !== idol.birthday && hidden.has(`event-${idol.id}`)) {
+      count += 1;
+    }
+  }
+  return count;
+});
 
 export function isMilestoneCelebration(milestone: MilestoneItem, now = milestoneNow.value): boolean {
   const target = new Date(milestone.targetAt);
@@ -183,10 +210,17 @@ export function addMilestoneFromDate(title: string, dateText: string): boolean {
 }
 
 export function removeMilestone(id: string): void {
-  if (!id.startsWith("custom-")) {
+  if (id.startsWith("custom-")) {
+    removeCustomMilestone(id.slice("custom-".length));
     return;
   }
-  removeCustomMilestone(id.slice("custom-".length));
+  if (id.startsWith("birthday-") || id.startsWith("event-")) {
+    hideMilestone(id);
+  }
+}
+
+export function restoreDefaultMilestones(): void {
+  restoreHiddenMilestones();
 }
 
 export function celebrateMilestone(milestone: MilestoneItem): boolean {
