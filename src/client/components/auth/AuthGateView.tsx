@@ -1,5 +1,5 @@
 import { useId, useState } from "preact/hooks";
-import { ChevronDown, Eye, EyeOff, Lock } from "lucide-preact";
+import { ChevronDown, Lock } from "lucide-preact";
 import { DEFAULT_IDOLS } from "../../config/idols";
 import { vibrate } from "../../services/haptics";
 import { sound } from "../../services/soundEngine";
@@ -14,7 +14,6 @@ import { Button } from "../primitives/Button";
 
 export function AuthGateView() {
   const [tokenInput, setTokenInput] = useState(() => token.value || "");
-  const [revealed, setRevealed] = useState(false);
   const inputId = useId();
   const messageId = useId();
   const message = loginMessage.value;
@@ -100,7 +99,7 @@ export function AuthGateView() {
             <span class="input-wrap">
               <Lock size={17} strokeWidth={1.5} class="input-icon" aria-hidden="true" />
               <input
-                {...(revealed ? { type: "text" as const } : { type: "password" as const })}
+                type="text"
                 id={inputId}
                 class="input"
                 value={tokenInput}
@@ -113,20 +112,6 @@ export function AuthGateView() {
                 disabled={submitting}
                 onInput={(event) => setTokenInput(event.currentTarget.value)}
               />
-              <button
-                type="button"
-                class="icon-btn input-action"
-                aria-label={revealed ? "隐藏暗号" : "显示暗号"}
-                aria-pressed={revealed ? "true" : "false"}
-                disabled={submitting}
-                onClick={() => setRevealed((value) => !value)}
-              >
-                {revealed ? (
-                  <EyeOff size={18} strokeWidth={1.5} aria-hidden="true" />
-                ) : (
-                  <Eye size={18} strokeWidth={1.5} aria-hidden="true" />
-                )}
-              </button>
             </span>
           </label>
 

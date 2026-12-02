@@ -144,6 +144,7 @@
 }
 
 .auth-pass .input-wrap .input {
+  padding-right: var(--space-4);
   background: color-mix(in srgb, var(--bg-surface-2) 84%, transparent);
 }
 

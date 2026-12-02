@@ -51,7 +51,7 @@ export function createApiClient(getToken: TokenReader) {
       };
       const token = getToken();
       if (token) {
-        headers.authorization = `Bearer ${token}`;
+        headers.authorization = `Bearer ${encodeURIComponent(token)}`;
       }
       const init: RequestInit = {
         method: options.method || "GET",

@@ -327,6 +327,38 @@ test("v3 Auth：401 清除本地暗号，429 保留暗号等待重试", async ()
   }
 });
 
+test("v3 Auth：中文通行暗号明文输入并通过 URL 编码在 Bearer 头往返", async () => {
+  const authViewSource = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/auth/AuthGateView.tsx"),
+    "utf8",
+  );
+  assert.match(authViewSource, /type="text"/, "通行暗号输入框必须是明文 text 以支持中文输入法");
+  assert.doesNotMatch(authViewSource, /type:\s*"password"|type="password"/, "通行暗号不得使用 password 阻断中文输入");
+
+  const { getBearerToken } = require("../src/server/utils/auth");
+  const originalFetch = globalThis.fetch;
+  let capturedAuth = "";
+  try {
+    globalThis.fetch = async (_url, init) => {
+      capturedAuth = String(init?.headers?.authorization || init?.headers?.Authorization || "");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get() { return null; } },
+        async text() { return JSON.stringify({ ok: true, aiChatEnabled: false }); },
+      };
+    };
+    const ok = await authStore.login("清晨与星光");
+    assert.equal(ok, true);
+    assert.equal(capturedAuth, `Bearer ${encodeURIComponent("清晨与星光")}`);
+    assert.equal(getBearerToken({ headers: { authorization: capturedAuth } }), "清晨与星光");
+  } finally {
+    globalThis.fetch = originalFetch;
+    sessionStore.token.value = "";
+    storageData.delete("etp-player-token");
+  }
+});
+
 test("v3 动态流：偶像 / 平台 / 关键词筛选与空库空态", () => {
   resetJournal();
   idolsStore.activeIdolId.value = "all";
