@@ -10,6 +10,13 @@ import {
   switchingSourceId,
 } from "../../stores/player";
 
+import {
+  displayEpisodeIndex,
+  isPureEpisodeTitle,
+  shouldUseTitledLayout,
+  stripEpisodePrefix,
+} from "../../utils/episodeDisplay";
+
 export function EpisodePanel() {
   const [descending, setDescending] = useState(true);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -17,6 +24,7 @@ export function EpisodePanel() {
   const activeIndex = currentIndex.value;
   const activeEpisode = currentEpisode.value;
   const busy = Boolean(switchingSourceId.value);
+  const titledLayout = shouldUseTitledLayout(list);
 
   const ordered = descending ? [...list].reverse() : list;
 
@@ -42,6 +50,9 @@ export function EpisodePanel() {
   useEffect(() => {
     revealCurrent();
   }, [activeIndex, descending]);
+
+  const activeSubTitle = activeEpisode ? stripEpisodePrefix(activeEpisode.title) : "";
+  const activeIsPureNumber = activeEpisode ? isPureEpisodeTitle(activeEpisode.title) : false;
 
   return (
     <section class="episode-panel" aria-label="选集剧场">
@@ -82,30 +93,57 @@ export function EpisodePanel() {
 
       {activeEpisode ? (
         <p class="episode-now-line" role="status">
-          正在播放 · 第 {activeEpisode.number} 集
-          <span>{activeEpisode.title}</span>
+          {titledLayout || activeEpisode.number > 9999 ? (
+            <>
+              正在播放 ·
+              <span>{activeEpisode.title || `第 ${activeEpisode.index + 1} 集`}</span>
+            </>
+          ) : (
+            <>
+              正在播放 · 第 {displayEpisodeIndex(activeEpisode)} 集
+              {!activeIsPureNumber && activeSubTitle ? <span>{activeSubTitle}</span> : null}
+            </>
+          )}
         </p>
       ) : null}
 
       {list.length === 0 ? (
         <p class="episode-empty">选集还在校准星轨，请稍候。</p>
       ) : (
-        <div ref={listRef} class="episode-grid" role="group" aria-label="剧集列表">
+        <div
+          ref={listRef}
+          class={`episode-grid${titledLayout ? " is-titled" : ""}`}
+          role="group"
+          aria-label="剧集列表"
+        >
           {ordered.map((episode) => {
             const active = episode.index === activeIndex;
+            const displayNumber = displayEpisodeIndex(episode);
+            const cleanedTitle = stripEpisodePrefix(episode.title);
+            const showSubTitle = !isPureEpisodeTitle(episode.title) && Boolean(cleanedTitle);
             return (
               <button
                 key={episode.index}
                 type="button"
-                class={`episode-chip${active ? " is-current" : ""}`}
+                class={`episode-chip${titledLayout ? " is-titled" : ""}${active ? " is-current" : ""}`}
                 data-episode-index={episode.index}
                 aria-current={active ? "true" : undefined}
-                aria-label={`第 ${episode.number} 集 ${episode.title}`}
+                aria-label={titledLayout ? episode.title : `第 ${displayNumber} 集 ${episode.title}`}
+                title={episode.title}
                 disabled={busy || active}
                 onClick={() => playEpisodeByIndex(episode.index)}
               >
-                <span class="episode-chip-number numeric">{episode.number}</span>
-                <span class="episode-chip-title">{episode.title.replace(/^第\s*\d+\s*集\s*[·:]?\s*/, "") || episode.title}</span>
+                {titledLayout ? (
+                  <>
+                    <span class="episode-chip-index numeric">#{episode.index + 1}</span>
+                    <span class="episode-chip-label">{episode.title || `第 ${episode.index + 1} 集`}</span>
+                  </>
+                ) : (
+                  <>
+                    <span class="episode-chip-number numeric">{displayNumber}</span>
+                    {showSubTitle ? <span class="episode-chip-title">{cleanedTitle}</span> : null}
+                  </>
+                )}
               </button>
             );
           })}

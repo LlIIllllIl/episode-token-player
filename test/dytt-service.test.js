@@ -627,3 +627,53 @@ test("DYTT 详情必须精确匹配 vod_id，并拒绝无效响应和跨域重�
   await assert.rejects(wrongId.getDetail("https://evil.example/dytt/vod/83819.html"), /只允许/);
   await assert.rejects(wrongId.getDetail(`${detailUrl}?source=other`), /只允许/);
 });
+
+test("DYTT 集号解析不会把综艺日期、年份或分辨率误识别为集数", async () => {
+  const varietyItems = [
+    "20260905回顾篇$https://media.example/v1.m3u8",
+    "20261001先导片上$https://media.example/v2.m3u8",
+    "20261010上$https://media.example/v3.m3u8",
+    "20261017二指禅$https://media.example/v4.m3u8",
+    "2026-10-18 特别花絮$https://media.example/v5.m3u8",
+    "第20261019期$https://media.example/v6.m3u8",
+    "1080P中字$https://media.example/v7.m3u8",
+    "4K超清$https://media.example/v8.m3u8",
+  ].join("#");
+
+  const dramaItems = [
+    "第01集$https://media.example/d1.m3u8",
+    "EP12$https://media.example/d2.m3u8",
+    "S01E08$https://media.example/d3.m3u8",
+    "24完结$https://media.example/d4.m3u8",
+    "2026-10-10 第2期$https://media.example/d5.m3u8",
+    "09$https://media.example/d6.m3u8",
+  ].join("#");
+
+  const service = createService(async (url) => ({
+    body: JSON.stringify({
+      code: 1,
+      list: [{
+        vod_id: 9527,
+        vod_name: "现在就出发第4季",
+        vod_play_from: "variety_m3u8$$$drama_m3u8",
+        vod_play_url: `${varietyItems}$$$${dramaItems}`,
+      }],
+    }),
+    finalUrl: url,
+  }));
+
+  const detail = await service.getDetail("/dytt/vod/9527.html");
+  const variety = detail.sources.find((source) => source.sourceId === "variety_m3u8");
+  const drama = detail.sources.find((source) => source.sourceId === "drama_m3u8");
+
+  assert.deepEqual(
+    variety.episodes.map((episode) => episode.number),
+    [1, 2, 3, 4, 5, 6, 7, 8],
+    "综艺日期、分辨率等标题必须回退到顺序编号，不得解析出 20261010 或 1080",
+  );
+  assert.deepEqual(
+    drama.episodes.map((episode) => episode.number),
+    [1, 12, 8, 24, 2, 9],
+    "常规剧集的显式集号、EP/S01E 与纯数字标题仍需准确提取",
+  );
+});

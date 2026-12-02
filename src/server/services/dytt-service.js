@@ -297,10 +297,43 @@ function parseSearchPage(payload, keyword, requestedPage, providerId) {
   };
 }
 
+const MAX_PARSED_EPISODE_NUMBER = 5000;
+const DATE_OR_YEAR_PATTERN = /(?:^|[^\d])(?:19|20)\d{2}(?:[-./年]?\d{1,2}[-./月]?\d{1,2}日?)?(?=[^\d]|$)/g;
+const RESOLUTION_PATTERN = /(?:^|[^\d])(?:480|720|1080|1440|2160|4320)\s*p|\b[248]k\b/gi;
+
 function parseEpisodeNumber(title, fallback) {
-  const match = String(title || "").match(/\d+/);
-  const number = match ? Number(match[0]) : fallback;
-  return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+  const raw = String(title || "").trim();
+  if (!raw) {
+    return fallback;
+  }
+
+  // 1) 显式集/期/话/回或 EP/E 编号；限制 1~4 位，避免把「第 20261010 期」当成集号。
+  const explicitMatch = raw.match(
+    /(?:第\s*0*(\d{1,4})\s*[集期话話回]|(?:^|[\s\-_.[\](【（]|s\d{1,2})(?:ep|e)\s*0*(\d{1,4}))(?![\d])/i,
+  );
+  if (explicitMatch) {
+    const number = Number(explicitMatch[1] || explicitMatch[2]);
+    if (Number.isSafeInteger(number) && number >= 1 && number <= MAX_PARSED_EPISODE_NUMBER) {
+      return number;
+    }
+  }
+
+  // 2) 剥离日期（20261010 / 2026-10-10）、年份与分辨率后，仅匹配纯数字主标题（如 "01"、"12完结"）。
+  const cleaned = raw
+    .replace(DATE_OR_YEAR_PATTERN, " ")
+    .replace(RESOLUTION_PATTERN, " ")
+    .trim();
+  const plainMatch = cleaned.match(
+    /^0*(\d{1,4})(?:\s*(?:集|期|话|話|回|完结|完|大结局|超清|高清|HD|BD|中字|国语|粤语)?)$/i,
+  );
+  if (plainMatch) {
+    const number = Number(plainMatch[1]);
+    if (Number.isSafeInteger(number) && number >= 1 && number <= MAX_PARSED_EPISODE_NUMBER) {
+      return number;
+    }
+  }
+
+  return fallback;
 }
 
 function parseEpisodeGroup(rawGroup) {

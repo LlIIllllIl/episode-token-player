@@ -162,6 +162,7 @@ let imageProcessor;
 let urlUtils;
 let feedRichText;
 let routerStore;
+let episodeDisplay;
 
 function resetJournal() {
   journalStore.journalState.value = journalStore.normalizeJournalState({});
@@ -225,6 +226,7 @@ test.before(async () => {
   urlUtils = await server.ssrLoadModule("/utils/url.ts");
   feedRichText = await server.ssrLoadModule("/services/feedRichText.ts");
   routerStore = await server.ssrLoadModule("/stores/router.ts");
+  episodeDisplay = await server.ssrLoadModule("/utils/episodeDisplay.ts");
 });
 
 test.after(async () => {
@@ -999,4 +1001,41 @@ test("v3 性能红线：移除大面积模糊动画与内联播放器 backdrop-f
   const canvas = read("components/layout/StageBackdropCanvas.tsx");
   assert.match(canvas, /Math\.min\(MAX_DPR, window\.devicePixelRatio \|\| 1\)/);
   assert.doesNotMatch(canvas, /particles\.filter|bursts\.filter/, "粒子回收不得新建数组");
+});
+
+test("v3 选集展示：综艺长标题自动切换宽卡片，并兜底超长集号防溢出", () => {
+  const varietyList = [
+    { index: 0, number: 1, title: "20260905回顾篇" },
+    { index: 1, number: 2, title: "20261001先导片" },
+    { index: 2, number: 20261010, title: "20261010上" },
+    { index: 3, number: 4, title: "20261017二指禅" },
+  ];
+  const dramaList = [
+    { index: 0, number: 1, title: "第01集" },
+    { index: 1, number: 2, title: "第02集" },
+    { index: 2, number: 3, title: "第03集" },
+    { index: 3, number: 4, title: "第04集" },
+    { index: 4, number: 5, title: "第05集完结" },
+  ];
+
+  assert.equal(episodeDisplay.shouldUseTitledLayout(varietyList), true, "综艺日期标题列表应使用宽卡片布局");
+  assert.equal(episodeDisplay.shouldUseTitledLayout(dramaList), false, "常规剧集列表应保持紧凑数字网格");
+  assert.equal(episodeDisplay.displayEpisodeIndex({ index: 2, number: 20261010 }), 3, "超过 9999 的异常集号必须回退为顺位");
+  assert.equal(episodeDisplay.displayEpisodeIndex({ index: 2, number: 12 }), 12);
+  assert.equal(episodeDisplay.isPureEpisodeTitle("第01集"), true);
+  assert.equal(episodeDisplay.isPureEpisodeTitle("20261010上"), false);
+  assert.equal(episodeDisplay.stripEpisodePrefix("第01集 初遇"), "初遇");
+
+  const panelSource = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/player/EpisodePanel.tsx"),
+    "utf8",
+  );
+  assert.match(panelSource, /shouldUseTitledLayout\(list\)/, "选集面板需启用长标题自动切换");
+  assert.match(panelSource, /episode-grid\$\{titledLayout \? " is-titled" : ""\}/);
+  assert.match(panelSource, /episode-chip-label/);
+
+  const playerCss = fs.readFileSync(path.join(CLIENT_ROOT, "styles/player.css"), "utf8");
+  assert.match(playerCss, /\.episode-grid\.is-titled\s*\{[^}]*minmax\(138px,\s*1fr\)/);
+  assert.match(playerCss, /\.episode-chip\s*\{[^}]*min-width:\s*0[^}]*overflow:\s*hidden/);
+  assert.match(playerCss, /\.episode-chip-number\s*\{[^}]*text-overflow:\s*ellipsis/);
 });
