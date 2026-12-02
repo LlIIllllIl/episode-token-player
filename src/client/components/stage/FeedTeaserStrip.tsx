@@ -6,6 +6,7 @@ import {
   feedLoading,
   loadFeed,
 } from "../../stores/feed";
+import { plainFeedSummary } from "../../services/feedRichText";
 import { findIdol } from "../../stores/idols";
 import { setRoute } from "../../stores/router";
 import { formatRelativeTime } from "../../utils/time";
@@ -60,7 +61,7 @@ export function FeedTeaserStrip() {
                 </span>
                 {post.isPinned ? <span class="badge is-foil">置顶</span> : null}
               </span>
-              <span class="feed-teaser-text">{post.textContent}</span>
+              <span class="feed-teaser-text">{plainFeedSummary(post.textContent)}</span>
               <span class="feed-teaser-foot">
                 <span>{post.locationLabel || "舞台幕后"}</span>
                 <span class="feed-teaser-open">阅读全文</span>

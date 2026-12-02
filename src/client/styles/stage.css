@@ -57,9 +57,8 @@
   inset: 44% -12% auto;
   height: 180px;
   background:
-    linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 46%),
-    linear-gradient(90deg, transparent 54%, color-mix(in srgb, var(--accent-secondary) 18%, transparent), transparent);
-  filter: blur(28px);
+    radial-gradient(42% 64% at 24% 50%, color-mix(in srgb, var(--accent-primary) 22%, transparent), transparent 74%),
+    radial-gradient(42% 64% at 76% 50%, color-mix(in srgb, var(--accent-secondary) 22%, transparent), transparent 74%);
   opacity: 0.65;
   pointer-events: none;
 }
@@ -247,8 +246,8 @@
   border-radius: 15px;
   border: 1px solid var(--border-strong);
   background: var(--bg-glass);
-  backdrop-filter: blur(18px) saturate(1.25);
-  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: border-color var(--dur-press) ease, box-shadow var(--dur-press) ease;
 }

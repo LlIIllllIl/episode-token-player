@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { ExternalLink, Play, X } from "lucide-preact";
+import { activeFeedVideoKey, setActiveFeedVideo } from "../../stores/feed";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { safeExternalUrl } from "../../utils/url";
 import type { FeedMedia as FeedMediaItem, FeedPlatform, FeedVideoProvider } from "../../types";
@@ -14,6 +15,8 @@ export interface FeedMediaProps {
   eager?: boolean;
   /** 时间轴内联播放：点击封面后原位切换播放器。 */
   inlineVideo?: boolean;
+  /** 时间轴内联播放的稳定键；传入后由 activeFeedVideoKey 控制单实例互斥。 */
+  videoKey?: string;
   /** 画报等外层本身是按钮的场景传 false，只渲染静态封面。 */
   interactive?: boolean;
   /** Lightbox 中直接进入播放器。 */
@@ -58,6 +61,7 @@ export function FeedMedia({
   alt,
   eager = false,
   inlineVideo = false,
+  videoKey,
   interactive = true,
   autoPlayVideo = false,
 }: FeedMediaProps) {
@@ -65,6 +69,7 @@ export function FeedMedia({
   const coverSrc = String(media.thumbUrl || (isVideo ? "" : media.url) || "").trim();
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(autoPlayVideo);
+  const keyedVideo = inlineVideo && Boolean(videoKey);
 
   useEffect(() => {
     setFailed(false);
@@ -123,7 +128,8 @@ export function FeedMedia({
   const embedUrl = safeEmbedUrl(media.embedUrl);
   const externalUrl = safeExternalUrl(media.url);
   const canPlayInline = Boolean(embedUrl) || (media.provider === "direct" && Boolean(externalUrl));
-  const showPlayer = canPlayInline && (autoPlayVideo || playing);
+  const activeInline = keyedVideo && activeFeedVideoKey.value === videoKey;
+  const showPlayer = canPlayInline && (autoPlayVideo || (keyedVideo ? activeInline : playing));
   const badgePlatform = videoPlatform(media, platform);
   const videoClasses = ["feed-video", className || ""].filter(Boolean).join(" ");
 
@@ -210,7 +216,13 @@ export function FeedMedia({
             type="button"
             class="feed-video-collapse"
             aria-label="收起视频播放器"
-            onClick={() => setPlaying(false)}
+            onClick={() => {
+              if (keyedVideo) {
+                setActiveFeedVideo(null);
+              } else {
+                setPlaying(false);
+              }
+            }}
           >
             <X size={14} strokeWidth={1.5} aria-hidden="true" />
             收起播放
@@ -238,7 +250,9 @@ export function FeedMedia({
           class="feed-video-open"
           aria-label={inlineVideo ? `播放 ${label}` : `打开 ${label}`}
           onClick={() => {
-            if (inlineVideo || !onClick) {
+            if (keyedVideo) {
+              setActiveFeedVideo(videoKey || null);
+            } else if (inlineVideo || !onClick) {
               setPlaying(true);
             } else {
               onClick();

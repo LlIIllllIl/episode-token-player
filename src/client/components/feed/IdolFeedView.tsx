@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import {
   LayoutGrid,
   LayoutList,
@@ -10,6 +10,7 @@ import {
   feedDisplayPosts,
   feedHasMore,
   feedLoading,
+  feedLoadingMore,
   feedLoaded,
   feedMessage,
   feedTotalStored,
@@ -38,6 +39,7 @@ interface LightboxState {
 export function IdolFeedView() {
   const posts = feedDisplayPosts.value;
   const loading = feedLoading.value;
+  const loadingMore = feedLoadingMore.value;
   const loaded = feedLoaded.value;
   const stored = feedTotalStored.value;
   const emptyLibrary = stored === 0;
@@ -46,10 +48,33 @@ export function IdolFeedView() {
   const message = feedMessage.value;
   const [manageOpen, setManageOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void loadFeed();
   }, []);
+
+  useEffect(() => {
+    if (!hasMore) {
+      return;
+    }
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    // 提前 480px 预取下一页；posts.length 变化后重新 observe，
+    // 这样短页时哨兵仍在视口内也能继续补载，加载失败时则不会自动重试。
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMoreFeed();
+        }
+      },
+      { rootMargin: "0px 0px 480px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, posts.length]);
 
   const resetFilters = () => {
     setFeedIdolFilter("all");
@@ -165,16 +190,17 @@ export function IdolFeedView() {
       )}
 
       {hasMore ? (
-        <div class="feed-load-more">
-          <button
-            type="button"
-            class="btn btn-ghost"
-            disabled={feedLoading.value}
-            onClick={() => loadMoreFeed()}
-          >
-            {feedLoading.value ? <span class="spinner" aria-hidden="true" /> : null}
-            加载更多动态
-          </button>
+        <div class="feed-load-more" ref={loadMoreSentinelRef}>
+          {loadingMore ? (
+            <span class="feed-load-more-status" role="status">
+              <span class="spinner" aria-hidden="true" />
+              正在加载更多动态…
+            </span>
+          ) : (
+            <button type="button" class="btn btn-ghost" onClick={() => loadMoreFeed()}>
+              加载更多动态
+            </button>
+          )}
         </div>
       ) : null}
 

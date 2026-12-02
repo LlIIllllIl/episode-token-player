@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const dns = require("node:dns");
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -8,6 +9,10 @@ const MAX_MEDIA_ITEMS = 9;
 const MAX_REDIRECTS = 5;
 // 与 idol-feed-store 的单次入库上限保持一致；上游一次返回过多时截断，避免整源同步失败。
 const MAX_SYNC_ITEMS = 50;
+// 社交媒体图文平台只同步最近 30 天发布的动态，避免首次订阅历史源时把陈旧内容整批入库。
+const SYNC_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+// 视频平台频道更新频率低，官方 Feed 通常只返回最新约 15 条，硬套 30 天窗口会误杀大量内容。
+const VIDEO_PLATFORMS = Object.freeze(new Set(["youtube", "bilibili"]));
 const HOST_SUFFIX_BLOCKS = Object.freeze([".local", ".internal", ".localhost"]);
 
 function validationError(message) {
@@ -160,16 +165,63 @@ function decodeEntities(text) {
     .replace(/&nbsp;/gi, " ");
 }
 
+// 把安全的 <a href="http(s)://..."> 转成 Markdown 链接；危险协议或带凭据的地址
+// 只保留文案。文案为空或与 href 相同时直接输出裸链接。
+function anchorToMarkdown(attributes, label) {
+  const hrefMatch = String(attributes || "").match(
+    /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i,
+  );
+  const rawHref = hrefMatch ? decodeEntities(hrefMatch[1] ?? hrefMatch[2] ?? "").trim() : "";
+  const text = String(label || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!rawHref) {
+    return text;
+  }
+  let href = "";
+  try {
+    const url = new URL(rawHref);
+    if ((url.protocol === "http:" || url.protocol === "https:")
+      && !url.username && !url.password) {
+      href = rawHref;
+    }
+  } catch {
+    href = "";
+  }
+  if (!href) {
+    return text;
+  }
+  if (!text || text === href) {
+    return href;
+  }
+  // Markdown 链接语法不能包含裸方括号，替换成全角字符避免破坏解析。
+  const safeText = text.replace(/\[/g, "［").replace(/\]/g, "］");
+  return `[${safeText}](${href})`;
+}
+
 function stripHtml(input) {
+  const withoutCode = String(input || "")
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ");
+
+  const withLinks = withoutCode.replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (_, attributes, label) => anchorToMarkdown(attributes, label),
+  );
+
   return decodeEntities(
-    String(input || "")
-      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
-      .replace(/<!--[\s\S]*?-->/g, " ")
+    withLinks
+      .replace(/<br\b[^>]*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|li|blockquote|h[1-6]|section|article|tr)\s*>/gi, "\n")
       .replace(/<[^>]*>/g, " "),
   )
-    .replace(/[ \t ]+/g, " ")
-    .replace(/\s*\n\s*/g, "\n")
+    .replace(/[ \t\u00a0]+/g, " ")
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim()
     .slice(0, MAX_TEXT_LENGTH);
 }
@@ -354,6 +406,17 @@ function timestampOrZero(value) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
+// 缺少 guid/link 时用内容指纹兜底：同一篇内容在多次同步中会得到相同编号，
+// 避免因为把当前时间当作发布时间而反复插入重复动态。
+function contentExternalId(prefix, ...parts) {
+  const digest = crypto
+    .createHash("sha256")
+    .update(parts.map((part) => String(part ?? "")).join("\n"))
+    .digest("hex")
+    .slice(0, 40);
+  return `${prefix}-${digest}`;
+}
+
 function extractLinkHref(block) {
   const match = String(block || "").match(/<link\b([^>]*)\/?>/i);
   if (!match) {
@@ -380,15 +443,16 @@ function parseRss(xml, { now = Date.now } = {}) {
     const text = stripHtml(content || description);
     const linkTag = extractTag(block, "link");
     const guid = extractTag(block, "guid");
-    const publishedAt = timestampOrZero(
+    const publishedTimestamp = timestampOrZero(
       extractTag(block, "pubDate")
       || extractTag(block, "published")
       || extractTag(block, "updated")
       || extractTag(block, "dc:date"),
-    ) || Number(now());
+    );
+    const publishedAt = publishedTimestamp || Number(now());
     const title = stripHtml(extractTag(block, "title"));
     const item = {
-      externalPostId: guid || linkTag || `rss-${publishedAt}-${title.slice(0, 40)}`,
+      externalPostId: guid || linkTag || contentExternalId("rss", title, text, publishedTimestamp),
       textContent: text || title,
       media: buildMedia([...extractAttributeUrls(block), ...extractAttributeUrls(description)]),
       hashtags: extractHashtags(text, extractAllTags(block, "category")),
@@ -431,9 +495,10 @@ function parseAtom(xml, { now = Date.now } = {}) {
     const text = stripHtml(content);
     const link = extractLinkHref(block);
     const id = extractTag(block, "id");
-    const publishedAt = timestampOrZero(
+    const publishedTimestamp = timestampOrZero(
       extractTag(block, "published") || extractTag(block, "updated"),
-    ) || Number(now());
+    );
+    const publishedAt = publishedTimestamp || Number(now());
     const youtubeId = extractYoutubeVideoId(block, link);
     if (youtubeId) {
       const description = stripHtml(extractTag(block, "media:description"));
@@ -461,7 +526,7 @@ function parseAtom(xml, { now = Date.now } = {}) {
       continue;
     }
     const item = {
-      externalPostId: id || link || `atom-${publishedAt}-${title.slice(0, 40)}`,
+      externalPostId: id || link || contentExternalId("atom", title, text, publishedTimestamp),
       textContent: text || title,
       media: buildMedia([...extractAttributeUrls(block), ...extractAttributeUrls(content)]),
       hashtags: extractHashtags(text, extractAllTags(block, "category")),
@@ -489,9 +554,14 @@ function parseJsonFeed(payload, { now = Date.now } = {}) {
     const attachmentUrls = Array.isArray(item?.attachments)
       ? item.attachments.map((attachment) => attachment?.url).filter(Boolean)
       : [];
-    const publishedAt = timestampOrZero(item?.date_published || item?.date_modified) || Number(now());
+    const publishedTimestamp = timestampOrZero(item?.date_published || item?.date_modified);
+    const publishedAt = publishedTimestamp || Number(now());
     const parsed = {
-      externalPostId: String(item?.id || item?.url || `json-${publishedAt}`).slice(0, 160),
+      externalPostId: String(
+        item?.id
+        || item?.url
+        || contentExternalId("json", item?.title || "", text, publishedTimestamp),
+      ).slice(0, 160),
       textContent: text || stripHtml(item?.title || ""),
       media: buildMedia([...(item?.image ? [item.image] : []), ...attachmentUrls]),
       hashtags: extractHashtags(text, Array.isArray(item?.tags) ? item.tags : []),
@@ -682,23 +752,56 @@ function createIdolFeedSyncService({
     const sourceId = source.id;
     try {
       const parsed = await fetchSource(source);
-      const items = parsed
-        .filter((item) => String(item.textContent || "").trim())
-        .slice(0, MAX_SYNC_ITEMS)
-        .map((item) => ({
-          ...item,
-          idolId: source.idolId,
-          platform: source.platform,
-          media: rewriteMediaProxy(item.media, mediaProxyBase),
-        }));
+      const fetchedAt = Number(now());
+      const cutoff = fetchedAt - SYNC_WINDOW_MS;
+      // youtube / bilibili 不做发布时间截断；图文平台继续沿用 30 天窗口。
+      const skipWindow = VIDEO_PLATFORMS.has(String(source.platform || "").toLowerCase());
+      const seen = new Set();
+      const candidates = [];
+      let filteredOld = 0;
+      let batchDuplicates = 0;
+      let emptySkipped = 0;
+      for (const item of parsed) {
+        if (!String(item.textContent || "").trim()) {
+          emptySkipped += 1;
+          continue;
+        }
+        // 发布时间缺失时解析器已回退为抓取时间，这里只拦截明确早于窗口的条目。
+        const publishedAt = Number(item.publishedAt);
+        if (!skipWindow && (!Number.isFinite(publishedAt) || publishedAt < cutoff)) {
+          filteredOld += 1;
+          continue;
+        }
+        if (seen.has(item.externalPostId)) {
+          batchDuplicates += 1;
+          continue;
+        }
+        seen.add(item.externalPostId);
+        candidates.push(item);
+      }
+      // 先按发布时间倒序再截断，保证 50 条上限优先保留最新动态。
+      candidates.sort((a, b) => Number(b.publishedAt) - Number(a.publishedAt));
+      const selected = candidates.slice(0, MAX_SYNC_ITEMS);
+      const overflowSkipped = candidates.length - selected.length;
+      const items = selected.map((item) => ({
+        ...item,
+        idolId: source.idolId,
+        platform: source.platform,
+        media: rewriteMediaProxy(item.media, mediaProxyBase),
+      }));
       const result = items.length > 0
-        ? await store.ingest(items, { sourceKind: "rss", fetchedAt: now() })
-        : { inserted: 0, updated: 0, skipped: 0 };
-      if (items.length > 0 && result.inserted + result.updated === 0 && result.skipped > 0) {
+        ? await store.ingest(items, { sourceKind: "rss", fetchedAt, skipExisting: true })
+        : { inserted: 0, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+      const duplicates = Number(result.duplicates || 0) + batchDuplicates;
+      const failed = Number(result.failed || 0);
+      const skipped = Number(result.skipped || 0)
+        + batchDuplicates + filteredOld + emptySkipped + overflowSkipped;
+      // 重复动态被跳过属于正常同步结果；只有全部条目都写入失败才标记订阅源异常。
+      if (items.length > 0 && result.inserted + result.updated === 0 && failed > 0) {
         const message = `动态写入全部失败${result.firstError ? `：${result.firstError}` : ""}`.slice(0, 300);
         logger?.warn?.(`动态订阅源 ${sourceId} 写入失败：${message}`);
         await store.updateSourceStatus(sourceId, {
-          lastSyncedAt: now(),
+          lastSyncedAt: fetchedAt,
           lastStatus: "error",
           lastError: message,
         });
@@ -707,12 +810,14 @@ function createIdolFeedSyncService({
           status: "error",
           fetched: parsed.length,
           upserted: 0,
-          skipped: result.skipped,
+          skipped,
+          duplicates,
+          filteredOld,
           error: message,
         };
       }
       await store.updateSourceStatus(sourceId, {
-        lastSyncedAt: now(),
+        lastSyncedAt: fetchedAt,
         lastStatus: "ok",
         lastError: "",
       });
@@ -721,7 +826,9 @@ function createIdolFeedSyncService({
         status: "ok",
         fetched: parsed.length,
         upserted: result.inserted + result.updated,
-        skipped: result.skipped,
+        skipped,
+        duplicates,
+        filteredOld,
       };
     } catch (error) {
       const causeDetail = [error?.cause?.code, error?.cause?.message]
@@ -738,7 +845,16 @@ function createIdolFeedSyncService({
       } catch {
         // 状态写回失败不影响结果返回。
       }
-      return { sourceId, status: "error", fetched: 0, upserted: 0, error: message };
+      return {
+        sourceId,
+        status: "error",
+        fetched: 0,
+        upserted: 0,
+        skipped: 0,
+        duplicates: 0,
+        filteredOld: 0,
+        error: message,
+      };
     }
   }
 
@@ -767,6 +883,7 @@ function createIdolFeedSyncService({
 
 module.exports = {
   MAX_RESPONSE_BYTES,
+  SYNC_WINDOW_MS,
   createIdolFeedSyncService,
   isBlockedAddress,
   parseFeedDocument,

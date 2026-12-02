@@ -654,33 +654,27 @@ function createIdolFeedStore({
     return saved;
   }
 
-  async function ingest(items, { sourceKind = "rss", fetchedAt = now() } = {}) {
+  async function ingest(items, { sourceKind = "rss", fetchedAt = now(), skipExisting = false } = {}) {
     if (!Array.isArray(items)) {
       throw validationError("批量动态必须是数组");
     }
     if (items.length > MAX_INGEST_ITEMS) {
       throw validationError(`单次最多写入 ${MAX_INGEST_ITEMS} 条动态`);
     }
-    let inserted = 0;
-    let updated = 0;
-    let skipped = 0;
-    let firstError = "";
-    for (const raw of items) {
-      try {
-        const normalized = normalizePostInput(raw, {
-          now,
-          defaultSourceKind: sourceKind,
-        });
-        normalized.sourceKind = sourceKind;
-        normalized.fetchedAt = Number(fetchedAt);
-        normalized.updatedAt = Number(now());
-        const [result] = await pool.execute(
-          `INSERT INTO idol_feed_posts (
-            id, idol_id, platform, external_post_id, author_handle, author_name,
+    const insertColumnsSql = `id, idol_id, platform, external_post_id, author_handle, author_name,
             author_avatar_url, text_content, media_json, hashtags_json, original_url,
             location_label, like_count, comment_count, repost_count, is_pinned,
-            source_kind, published_at, fetched_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            source_kind, published_at, fetched_at, created_at, updated_at`;
+    const insertValuesSql = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    // skipExisting 用于订阅源同步：INSERT IGNORE 命中主键/唯一键时返回 affectedRows = 0，
+    // 在 mysql2 默认 CLIENT_FOUND_ROWS 下也不会把重复动态误算为新增。
+    const insertSql = skipExisting
+      ? `INSERT IGNORE INTO idol_feed_posts (
+            ${insertColumnsSql}
+          ) VALUES ${insertValuesSql}`
+      : `INSERT INTO idol_feed_posts (
+            ${insertColumnsSql}
+          ) VALUES ${insertValuesSql}
           ON DUPLICATE KEY UPDATE
             author_handle = VALUES(author_handle),
             author_name = VALUES(author_name),
@@ -697,7 +691,23 @@ function createIdolFeedStore({
             source_kind = VALUES(source_kind),
             published_at = VALUES(published_at),
             fetched_at = VALUES(fetched_at),
-            updated_at = VALUES(updated_at)`,
+            updated_at = VALUES(updated_at)`;
+    let inserted = 0;
+    let updated = 0;
+    let duplicates = 0;
+    let failed = 0;
+    let firstError = "";
+    for (const raw of items) {
+      try {
+        const normalized = normalizePostInput(raw, {
+          now,
+          defaultSourceKind: sourceKind,
+        });
+        normalized.sourceKind = sourceKind;
+        normalized.fetchedAt = Number(fetchedAt);
+        normalized.updatedAt = Number(now());
+        const [result] = await pool.execute(
+          insertSql,
           [
             normalized.id,
             normalized.idolId,
@@ -726,12 +736,12 @@ function createIdolFeedStore({
         if (affected === 2) {
           updated += 1;
         } else if (affected === 0) {
-          skipped += 1;
+          duplicates += 1;
         } else {
           inserted += 1;
         }
       } catch (error) {
-        skipped += 1;
+        failed += 1;
         if (!firstError) {
           firstError = String(error?.message || error || "动态入库失败").slice(0, 300);
           console.warn(`动态批量入库失败：${firstError}`);
@@ -741,7 +751,10 @@ function createIdolFeedStore({
     return {
       inserted,
       updated,
-      skipped,
+      // skipped 保持“未写入条目总数”的旧语义，duplicates / failed 供调用方细分。
+      skipped: duplicates + failed,
+      duplicates,
+      failed,
       ...(firstError ? { firstError } : {}),
     };
   }

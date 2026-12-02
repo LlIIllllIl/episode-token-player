@@ -1,8 +1,9 @@
-import { computed, signal } from "@preact/signals";
+import { computed, effect, signal } from "@preact/signals";
 import { readJson, STORAGE_KEYS, writeJson } from "../services/storage";
 import { openChatSheet } from "./chat";
 import { activeIdolId, findIdol } from "./idols";
 import { toggleSavedFeedPost, unlockBadge } from "./journal";
+import { route } from "./router";
 import { apiRequest, registerSessionReset } from "./session";
 import { showToast } from "./ui";
 import type {
@@ -51,6 +52,15 @@ export const feedMessage = signal<{ text: string; tone: StatusTone }>({ text: ""
 export const feedSources = signal<IdolFeedSource[]>([]);
 export const feedSourcesLoading = signal(false);
 export const likedFeedIds = signal<Set<string>>(readLikedIds());
+// 时间轴内联视频单实例互斥：任意时刻最多只有一个 YouTube / B站 iframe 驻留。
+export const activeFeedVideoKey = signal<string | null>(null);
+
+export function setActiveFeedVideo(key: string | null): void {
+  const next = key ? String(key) : null;
+  if (activeFeedVideoKey.value !== next) {
+    activeFeedVideoKey.value = next;
+  }
+}
 
 let feedRequestSerial = 0;
 let sourceRequestSerial = 0;
@@ -316,7 +326,7 @@ export interface FeedSourceInput {
   enabled: boolean;
 }
 
-export async function saveFeedSource(input: FeedSourceInput): Promise<boolean> {
+export async function saveFeedSource(input: FeedSourceInput): Promise<IdolFeedSource | null> {
   try {
     const data = await apiRequest<{ item: IdolFeedSource }>("/api/idol-feed/sources", {
       method: "PUT",
@@ -327,10 +337,10 @@ export async function saveFeedSource(input: FeedSourceInput): Promise<boolean> {
       data.item,
     ];
     showToast(input.id ? "订阅源已更新" : "订阅源已添加", "ok");
-    return true;
+    return data.item;
   } catch (error) {
     showToast(error instanceof Error ? error.message : "保存订阅源失败", "warn");
-    return false;
+    return null;
   }
 }
 
@@ -346,22 +356,49 @@ export async function removeFeedSource(id: string): Promise<boolean> {
   }
 }
 
-export async function syncFeedSources(): Promise<void> {
+export async function syncFeedSources(sourceId?: string): Promise<boolean> {
   try {
     const data = await apiRequest<{
-      results?: Array<{ sourceId: string; status: string; fetched: number; upserted: number; error?: string }>;
-    }>("/api/idol-feed/sync", { method: "POST", body: {} });
+      results?: Array<{
+        sourceId: string;
+        status: string;
+        fetched: number;
+        upserted: number;
+        skipped?: number;
+        duplicates?: number;
+        filteredOld?: number;
+        error?: string;
+      }>;
+    }>("/api/idol-feed/sync", {
+      method: "POST",
+      // 传 sourceId 时只同步该源；不传时后端同步全部启用源。
+      body: sourceId ? { sourceId } : {},
+    });
     const results = Array.isArray(data.results) ? data.results : [];
     const fetched = results.reduce((sum, item) => sum + (Number(item.fetched) || 0), 0);
     const upserted = results.reduce((sum, item) => sum + (Number(item.upserted) || 0), 0);
-    showToast(
-      results.length > 0 ? `同步完成：拉取 ${fetched} 条，写入 ${upserted} 条` : "没有启用的订阅源",
-      upserted > 0 ? "ok" : "warn",
-    );
+    const skipped = results.reduce((sum, item) => sum + (Number(item.skipped) || 0), 0);
+    const failed = results.find((item) => item.status === "error");
+    if (failed) {
+      // 错误优先：直接展示后端给出的可读原因，避免只报“同步完成”。
+      showToast(
+        failed.error ? `同步失败：${failed.error}` : "同步失败，请稍后重试",
+        "warn",
+      );
+    } else {
+      showToast(
+        results.length > 0
+          ? `同步完成：拉取 ${fetched} 条，新增 ${upserted} 条${skipped > 0 ? `，跳过 ${skipped} 条` : ""}`
+          : "没有启用的订阅源",
+        fetched === 0 ? "warn" : "ok",
+      );
+    }
     await loadFeedSources({ force: true });
     await loadFeed();
+    return !failed;
   } catch (error) {
     showToast(error instanceof Error ? error.message : "同步订阅源失败", "warn");
+    return false;
   }
 }
 
@@ -381,6 +418,14 @@ export function resetFeed(): void {
   feedPlatform.value = "all";
   feedKeywordQuery.value = "";
   likedFeedIds.value = readLikedIds();
+  activeFeedVideoKey.value = null;
 }
 
 registerSessionReset(resetFeed);
+
+// 离开动态流路由时立刻收起内联播放器，避免 iframe 在后台继续解码。
+effect(() => {
+  if (route.value !== "feed") {
+    setActiveFeedVideo(null);
+  }
+});

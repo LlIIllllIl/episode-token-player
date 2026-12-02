@@ -61,7 +61,7 @@ function createFakePool({
     },
     async execute(sql, params = []) {
       calls.push({ type: "execute", sql, params });
-      if (/INSERT INTO idol_feed_posts/.test(sql)) {
+      if (/INSERT (?:IGNORE )?INTO idol_feed_posts/.test(sql)) {
         const affectedRows = insertResults[Math.min(insertIndex, insertResults.length - 1)];
         insertIndex += 1;
         const row = postRow({
@@ -350,9 +350,15 @@ test("动态批量入库区分新增、更新与跳过，并支持删除", async
   ]);
   assert.equal(result.inserted, 1);
   assert.equal(result.updated, 1);
+  assert.equal(result.duplicates, 1);
+  assert.equal(result.failed, 1);
   assert.equal(result.skipped, 2);
   assert.match(result.firstError, /动态平台/);
   assert.equal(warn.mock.callCount(), 1);
+
+  const updateSql = fake.calls.find((call) => /INSERT INTO idol_feed_posts/.test(call.sql || ""));
+  assert.match(updateSql.sql, /text_content = VALUES\(text_content\)/, "默认入库仍允许更新已有动态");
+  assert.doesNotMatch(updateSql.sql, /INSERT IGNORE/, "skipExisting=false 必须保留 upsert 语义");
 
   const post = await store.upsertPost({
     idolId: "sulong",
@@ -363,6 +369,32 @@ test("动态批量入库区分新增、更新与跳过，并支持删除", async
   assert.equal(post.textContent, "单条手动动态");
   assert.equal(await store.removePost(post.id), true);
   await assert.rejects(() => store.removePost("bad-id"), /动态编号/);
+});
+
+test("skipExisting 批量入库不改写已有动态，重复条目计入 duplicates", async () => {
+  const fake = createFakePool({ insertResults: [1, 0] });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const result = await store.ingest([
+    { idolId: "sulong", platform: "instagram", textContent: "新动态", externalPostId: "ig-new" },
+    { idolId: "sulong", platform: "instagram", textContent: "旧动态", externalPostId: "ig-old" },
+  ], { skipExisting: true });
+
+  assert.deepEqual(result, {
+    inserted: 1,
+    updated: 0,
+    skipped: 1,
+    duplicates: 1,
+    failed: 0,
+  });
+
+  const insertCalls = fake.calls.filter((call) => /INSERT (?:IGNORE )?INTO idol_feed_posts/.test(call.sql || ""));
+  assert.equal(insertCalls.length, 2);
+  for (const call of insertCalls) {
+    assert.match(call.sql, /INSERT IGNORE INTO idol_feed_posts/);
+    assert.doesNotMatch(call.sql, /ON DUPLICATE KEY UPDATE/);
+    assert.doesNotMatch(call.sql, /text_content = VALUES/);
+  }
 });
 
 test("订阅源配置执行 SSRF 校验并支持状态写回", async () => {

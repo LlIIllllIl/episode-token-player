@@ -361,6 +361,9 @@
     color-mix(in srgb, var(--bg-surface-1) 94%, transparent);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
   overflow: hidden;
+  /* 跳过屏外卡片的布局与绘制，长列表滚动更稳。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }
 
 .feed-card::before {
@@ -466,19 +469,107 @@
   gap: 8px;
 }
 
+/* 富文本容器：多段落 / 引用 / 列表，统一由 .feed-rich 提供块级节奏。 */
+.feed-rich {
+  display: grid;
+  gap: 0.55em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.feed-rich p,
+.feed-rich blockquote,
+.feed-rich ul,
+.feed-rich ol {
+  margin: 0;
+}
+
+.feed-rich blockquote {
+  padding: 3px 0 3px 11px;
+  border-left: 2px solid color-mix(in srgb, var(--accent-secondary) 52%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--accent-secondary) 7%, transparent);
+  color: var(--ink-secondary);
+}
+
+.feed-rich ul,
+.feed-rich ol {
+  display: grid;
+  gap: 0.18em;
+  padding-left: 1.35em;
+}
+
+.feed-rich li::marker {
+  color: var(--accent-foil);
+}
+
+.feed-rich hr {
+  height: 1px;
+  margin: 0.15em 0;
+  border: 0;
+  background: var(--border-hairline);
+}
+
+.feed-rich-link {
+  color: color-mix(in srgb, var(--accent-secondary) 74%, var(--ink-primary));
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+
+.feed-rich-link:hover,
+.feed-rich-link:focus-visible {
+  color: var(--accent-foil);
+}
+
+.feed-rich-tag {
+  display: inline;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-secondary) 12%, transparent);
+  color: color-mix(in srgb, var(--accent-secondary) 72%, var(--ink-primary));
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+button.feed-rich-tag {
+  cursor: pointer;
+}
+
+button.feed-rich-tag:hover,
+button.feed-rich-tag:focus-visible {
+  color: var(--accent-foil);
+}
+
+.feed-rich-mention {
+  color: color-mix(in srgb, var(--accent-primary) 68%, var(--ink-primary));
+  font-weight: 600;
+}
+
+.feed-rich-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--bg-surface-2) 82%, var(--accent-secondary));
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
 .feed-card-text {
   color: var(--ink-primary);
   font-size: 14px;
   line-height: 1.68;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
+/* 多块富文本不能用 -webkit-line-clamp，改用高度裁切 + 底部渐隐。 */
 .feed-card-text.is-clamped {
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
+  max-height: calc(1.68em * 5.2);
   overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 72%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
 }
 
 .feed-text-toggle {
@@ -711,9 +802,8 @@
   border: 1.5px solid rgba(255, 255, 255, 0.72);
   border-radius: 50%;
   color: #fff;
-  background: rgba(24, 14, 24, 0.54);
+  background: rgba(20, 12, 20, 0.72);
   box-shadow: 0 8px 22px rgba(10, 6, 14, 0.32);
-  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
@@ -727,11 +817,10 @@
   padding: 3px 8px;
   border-radius: var(--radius-pill);
   color: #fff;
-  background: rgba(20, 12, 20, 0.62);
+  background: rgba(20, 12, 20, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.18);
   font-size: 10px;
   letter-spacing: 0.02em;
-  backdrop-filter: blur(8px);
 }
 
 .feed-video-hint {
@@ -859,6 +948,8 @@
   background:
     radial-gradient(90% 60% at 0% 0%, color-mix(in srgb, var(--feed-accent) 10%, transparent), transparent 60%),
     color-mix(in srgb, var(--bg-surface-1) 95%, transparent);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
 }
 
 .feed-lookbook-open {
@@ -922,9 +1013,8 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  color: var(--ink-primary);
-  background: color-mix(in srgb, var(--bg-canvas) 62%, transparent);
-  backdrop-filter: blur(8px);
+  color: #fffdf9;
+  background: rgba(20, 12, 20, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
@@ -1104,6 +1194,15 @@
   min-height: var(--touch-target);
 }
 
+.feed-load-more-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch-target);
+  color: var(--ink-muted);
+  font-size: var(--text-caption);
+}
+
 /* ---------- Lightbox ---------- */
 .feed-lightbox {
   position: fixed;
@@ -1237,7 +1336,12 @@
   color: var(--accent-foil);
 }
 
+.feed-lightbox-quote-text {
+  width: 100%;
+}
+
 .feed-lightbox-quote p {
+  margin: 0;
   font-family: var(--font-display);
   font-size: 18px;
   line-height: 1.55;
@@ -1282,11 +1386,10 @@
   overscroll-behavior: contain;
 }
 
-.feed-lightbox-copy > p:first-child {
+.feed-lightbox-text {
   font-size: 14px;
   line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  color: var(--ink-primary);
 }
 
 .feed-lightbox-hashtags {

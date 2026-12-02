@@ -22,6 +22,7 @@ import { safeExternalUrl } from "../../utils/url";
 import { ImageWithFallback } from "../primitives/ImageWithFallback";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { FeedMedia } from "./FeedMedia";
+import { FeedRichText } from "./FeedRichText";
 import type { IdolFeedPost } from "../../types";
 
 export interface FeedTimelineCardProps {
@@ -35,7 +36,7 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
   const saved = isFeedPostSaved(post.id);
   const liked = isFeedLiked(post.id);
   const likeCount = feedLikeCount(post);
-  const longText = post.textContent.length > 110;
+  const longText = post.textContent.length > 110 || post.textContent.split("\n").length > 5;
   const originalUrl = safeExternalUrl(post.originalUrl);
   const media = post.media.slice(0, 9);
   const mediaClass = media.length === 1
@@ -95,9 +96,11 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
       </header>
 
       <div class="feed-card-body">
-        <p class={`feed-card-text${longText && !expanded ? " is-clamped" : ""}`}>
-          {post.textContent}
-        </p>
+        <FeedRichText
+          text={post.textContent}
+          class={`feed-card-text${longText && !expanded ? " is-clamped" : ""}`}
+          onTagClick={setFeedQuery}
+        />
         {longText ? (
           <button
             type="button"
@@ -133,6 +136,7 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
                 platform={post.platform}
                 idolName={idol?.name || post.authorName || "偶像"}
                 inlineVideo
+                videoKey={`${post.id}-media-${index}`}
                 onClick={() => onOpenMedia(index)}
               />
             ))}

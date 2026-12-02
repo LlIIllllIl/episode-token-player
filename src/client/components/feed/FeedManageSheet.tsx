@@ -70,6 +70,15 @@ const EMPTY_IDOL_FORM: IdolFormState = {
 
 const SOCIAL_KEYS: Array<keyof SocialAccounts> = ["instagram", "x", "weibo", "youtube", "bilibili"];
 
+/** 订阅源未填名称时用于生成「偶像名 · 平台标签」默认名称。 */
+const SOURCE_PLATFORM_LABELS: Record<FeedPlatform, string> = {
+  instagram: "Instagram",
+  x: "X",
+  weibo: "微博",
+  youtube: "YouTube",
+  bilibili: "B站",
+};
+
 /** 从粘贴的链接识别 YouTube / B站 / 直链视频，生成与后端一致的视频媒体项。 */
 function parseVideoLink(raw: string): FeedMedia | null {
   const text = String(raw || "").trim();
@@ -283,25 +292,46 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
   const handleAddSource = async (event: Event) => {
     event.preventDefault();
     setSourceMessage("");
-    if (!sourceIdol || !sourceName.trim() || !sourceUrl.trim()) {
-      setSourceMessage("请填写偶像、订阅源名称和 Feed 地址");
+    if (!sourceIdol) {
+      setSourceMessage("请选择订阅源所属偶像");
       return;
     }
+    const feedUrl = sourceUrl.trim();
+    if (!feedUrl) {
+      setSourceMessage("请填写 Feed 地址");
+      return;
+    }
+    // 手动校验协议，避免移动端粘贴带首尾空格时被浏览器原生 url 输入框静默拦截。
+    if (!/^https?:\/\//i.test(feedUrl)) {
+      setSourceMessage("Feed 地址必须以 http:// 或 https:// 开头");
+      return;
+    }
+    const idolName = findIdol(sourceIdol)?.name || sourceIdol;
+    const name = sourceName.trim()
+      || `${idolName} · ${SOURCE_PLATFORM_LABELS[sourcePlatform] || sourcePlatform}`;
     setSourceBusy(true);
-    const ok = await saveFeedSource({
+    const saved = await saveFeedSource({
       idolId: sourceIdol,
       platform: sourcePlatform,
-      name: sourceName.trim(),
-      feedUrl: sourceUrl.trim(),
+      name,
+      feedUrl,
       format: sourceFormat,
       enabled: true,
     });
-    setSourceBusy(false);
-    if (ok) {
-      setSourceName("");
-      setSourceUrl("");
-      setSourceMessage("订阅源已保存");
+    if (!saved) {
+      setSourceBusy(false);
+      return;
     }
+    setSourceMessage("已保存，正在同步…");
+    const synced = await syncFeedSources(saved.id);
+    setSourceBusy(false);
+    setSourceName("");
+    setSourceUrl("");
+    setSourceMessage(
+      synced
+        ? "订阅源已保存并完成同步"
+        : "订阅源已保存，但同步失败，可在上方列表查看原因后重试",
+    );
   };
 
   const handleSourceUrlChange = (value: string) => {
@@ -644,11 +674,11 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
             </div>
             <label class="field">
               <span class="field-label">名称</span>
-              <input class="input" value={sourceName} maxLength={120} placeholder="RSSHub · 汪苏泷微博" onInput={(event) => setSourceName((event.currentTarget as HTMLInputElement).value)} />
+              <input class="input" value={sourceName} maxLength={120} placeholder="留空自动生成：偶像名 · 平台" onInput={(event) => setSourceName((event.currentTarget as HTMLInputElement).value)} />
             </label>
             <label class="field">
               <span class="field-label">Feed 地址</span>
-              <input class="input" type="url" inputMode="url" value={sourceUrl} placeholder="https://www.youtube.com/feeds/videos.xml?channel_id=..." onInput={(event) => handleSourceUrlChange((event.currentTarget as HTMLInputElement).value)} />
+              <input class="input" type="text" inputMode="url" value={sourceUrl} placeholder="https://www.youtube.com/feeds/videos.xml?channel_id=..." onInput={(event) => handleSourceUrlChange((event.currentTarget as HTMLInputElement).value)} />
             </label>
             {sourceMessage ? <p class="feed-manage-message" role="status">{sourceMessage}</p> : null}
             <Button type="submit" variant="primary" block loading={sourceBusy}>

@@ -160,6 +160,8 @@ let eraConfig;
 let eraConsoleUtils;
 let imageProcessor;
 let urlUtils;
+let feedRichText;
+let routerStore;
 
 function resetJournal() {
   journalStore.journalState.value = journalStore.normalizeJournalState({});
@@ -221,6 +223,8 @@ test.before(async () => {
   eraConsoleUtils = await server.ssrLoadModule("/utils/eraConsole.ts");
   imageProcessor = await server.ssrLoadModule("/services/imageProcessor.ts");
   urlUtils = await server.ssrLoadModule("/utils/url.ts");
+  feedRichText = await server.ssrLoadModule("/services/feedRichText.ts");
+  routerStore = await server.ssrLoadModule("/stores/router.ts");
 });
 
 test.after(async () => {
@@ -412,6 +416,113 @@ test("v3 动态流：发给 AI 热聊会解锁追星手账家星章", () => {
   feedStore.resetFeed();
 });
 
+test("v3 订阅源：保存返回订阅源对象，单源同步把 sourceId 传给 POST /api/idol-feed/sync", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const respond = (payload) => ({
+    ok: true,
+    status: 200,
+    headers: { get() { return null; } },
+    async text() { return JSON.stringify(payload); },
+  });
+  const sourceItem = {
+    id: "src-1",
+    idolId: "sulong",
+    platform: "youtube",
+    name: "汪苏泷 · YouTube",
+    feedUrl: "https://www.youtube.com/feeds/videos.xml?channel_id=UC-test",
+    format: "atom",
+    enabled: true,
+    lastSyncedAt: null,
+    lastStatus: "idle",
+    lastError: "",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({
+        url: String(url),
+        method: init?.method || "GET",
+        body: init?.body ? JSON.parse(init.body) : null,
+      });
+      if (String(url) === "/api/idol-feed/sync") {
+        return respond({
+          ok: true,
+          results: [{ sourceId: "src-1", status: "ok", fetched: 3, upserted: 2, skipped: 1 }],
+        });
+      }
+      if (String(url) === "/api/idol-feed/sources") {
+        // PUT 保存返回单条 item，GET 列表返回 items。
+        return respond(init?.method === "PUT" ? { item: sourceItem } : { items: [sourceItem] });
+      }
+      if (String(url).startsWith("/api/idol-feed?")) {
+        return respond({ items: [], nextCursor: null, totalStored: 0 });
+      }
+      return respond({ ok: true });
+    };
+
+    const saved = await feedStore.saveFeedSource({
+      idolId: "sulong",
+      platform: "youtube",
+      name: "汪苏泷 · YouTube",
+      feedUrl: sourceItem.feedUrl,
+      format: "atom",
+      enabled: true,
+    });
+    assert.equal(saved?.id, "src-1", "saveFeedSource 必须返回保存后的订阅源对象");
+
+    const singleOk = await feedStore.syncFeedSources(saved.id);
+    assert.equal(singleOk, true, "同步成功时应返回 true");
+    const singleSync = calls.find((call) => call.url === "/api/idol-feed/sync");
+    assert.equal(singleSync.method, "POST");
+    assert.deepEqual(singleSync.body, { sourceId: "src-1" });
+
+    const allOk = await feedStore.syncFeedSources();
+    assert.equal(allOk, true);
+    const allSync = calls.filter((call) => call.url === "/api/idol-feed/sync").at(-1);
+    assert.deepEqual(allSync.body, {}, "不传 sourceId 时同步全部启用源");
+
+    globalThis.fetch = async (url) => {
+      if (String(url) === "/api/idol-feed/sync") {
+        return respond({
+          ok: true,
+          results: [{ sourceId: "src-1", status: "error", fetched: 0, upserted: 0, error: "HTTP 502" }],
+        });
+      }
+      if (String(url) === "/api/idol-feed/sources") {
+        return respond({ items: [sourceItem] });
+      }
+      return respond({ items: [], nextCursor: null, totalStored: 0 });
+    };
+    const failedOk = await feedStore.syncFeedSources(saved.id);
+    assert.equal(failedOk, false, "同步返回 error 状态时应返回 false");
+  } finally {
+    globalThis.fetch = originalFetch;
+    feedStore.resetFeed();
+  }
+});
+
+test("v3 订阅源：Feed 地址输入不再使用 type=url，新增保存后自动单源同步", () => {
+  const source = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/FeedManageSheet.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    source,
+    /field-label">Feed 地址<\/span>[\s\S]{0,400}type="url"/,
+    "Feed 地址不得使用原生 type=url",
+  );
+  assert.match(source, /inputMode="url"/, "Feed 地址需保留移动端 url 键盘");
+  assert.match(source, /syncFeedSources\(saved\.id\)/, "新增订阅源保存后必须自动同步该源");
+  assert.match(source, /SOURCE_PLATFORM_LABELS/, "未填名称时应按偶像名 · 平台标签补全");
+  assert.match(source, /必须以 http:\/\/ 或 https:\/\/ 开头/, "提交前需给出协议校验提示");
+  const toggleHandler = source.match(/const handleToggleSource = [\s\S]*?\n  \};/);
+  assert.ok(toggleHandler, "应能定位启停订阅源的处理函数");
+  assert.doesNotMatch(toggleHandler[0], /syncFeedSources/, "启停订阅源不得触发同步");
+});
+
 test("v3 EraConsole：游客隐藏管理入口，登录后恢复全部能力", () => {
   assert.deepEqual(eraConsoleUtils.eraConsoleCapabilities("guest"), {
     canManageSources: false,
@@ -433,6 +544,7 @@ test("v3 外链白名单：只放行 http/https，拒绝脚本与本地协议", 
   for (const unsafe of [
     "javascript:alert(1)",
     "data:text/html,<script>alert(1)</script>",
+    "https://user:pass@example.com/post",
     "file:///etc/passwd",
     "/relative/path",
     "",
@@ -679,4 +791,212 @@ test("v3 工程红线：无 innerHTML / @legacy，hls 与 ticketPoster 保持动
   assert.match(concertStore, /await import\("\.\.\/services\/ticketPoster"\)/);
   const ticketsTab = fs.readFileSync(path.join(CLIENT_ROOT, "components/library/JournalTicketsTab.tsx"), "utf8");
   assert.match(ticketsTab, /await import\("\.\.\/\.\.\/services\/ticketPoster"\)/);
+});
+
+test("v3 富文本：块级与行内解析覆盖链接、排版、话题与提及", () => {
+  const { parseFeedRichText, parseFeedInline } = feedRichText;
+  const source = [
+    "今晚看直播 https://example.com/live。记得带灯牌",
+    "",
+    "> 引用 **高甜** 片段",
+    "",
+    "- 第一项",
+    "- 第二项",
+    "",
+    "1. 开场",
+    "2. 安可",
+    "",
+    "---",
+    "",
+    "#罗曼城# 与 @汪苏泷 还有 foo@bar.com 以及 `code` 和 *斜体* 与 [官网](https://example.com)",
+  ].join("\n");
+
+  const blocks = parseFeedRichText(source);
+  assert.deepEqual(
+    blocks.map((block) => block.type),
+    ["paragraph", "quote", "list", "list", "hr", "paragraph"],
+  );
+
+  const firstLine = parseFeedInline(blocks[0].lines[0]);
+  const firstLink = firstLine.find((node) => node.type === "link");
+  assert.equal(firstLink.href, "https://example.com/live", "裸链必须剥离尾部中文标点");
+  assert.equal(
+    firstLine.some((node) => node.type === "text" && node.value.includes("https://")),
+    false,
+    "裸链不应残留为纯文本",
+  );
+  assert.equal(
+    firstLine.some((node) => node.type === "text" && node.value.includes("。记得带灯牌")),
+    true,
+    "句读标点必须留在正文",
+  );
+
+  const quoteInline = parseFeedInline(blocks[1].lines[0]);
+  const strong = quoteInline.find((node) => node.type === "strong");
+  assert.ok(strong, "引用中的 **加粗** 必须解析为 strong");
+  assert.equal(strong.children.map((node) => node.value).join(""), "高甜");
+
+  assert.deepEqual(blocks[2], { type: "list", ordered: false, start: 1, items: ["第一项", "第二项"] });
+  assert.deepEqual(blocks[3], { type: "list", ordered: true, start: 1, items: ["开场", "安可"] });
+
+  const richInline = parseFeedInline(blocks[5].lines[0]);
+  assert.deepEqual(
+    richInline.filter((node) => node.type === "tag").map((node) => node.value),
+    ["罗曼城"],
+  );
+  assert.deepEqual(
+    richInline.filter((node) => node.type === "mention").map((node) => node.value),
+    ["汪苏泷"],
+    "邮箱 foo@bar.com 不得误判为提及",
+  );
+  assert.equal(richInline.some((node) => node.type === "code" && node.value === "code"), true);
+  const em = richInline.find((node) => node.type === "em");
+  assert.ok(em, "*斜体* 必须解析为 em");
+  assert.equal(em.children.map((node) => node.value).join(""), "斜体");
+  const mdLink = richInline.find((node) => node.type === "link");
+  assert.deepEqual(
+    { href: mdLink.href, label: mdLink.label },
+    { href: "https://example.com", label: "官网" },
+  );
+});
+
+test("v3 富文本：恶意 HTML 与危险协议只作为纯文本", () => {
+  const { parseFeedRichText, parseFeedInline } = feedRichText;
+  const source = '<script>alert(1)</script> <img src=x onerror=alert(1)> [坏链](javascript:alert(1)) https://example.com/ok';
+  const blocks = parseFeedRichText(source);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].type, "paragraph");
+
+  const nodes = parseFeedInline(blocks[0].lines[0]);
+  const links = nodes.filter((node) => node.type === "link");
+  assert.equal(links.length, 1, "只允许安全裸链生成链接");
+  assert.equal(links[0].href, "https://example.com/ok");
+
+  const text = nodes.filter((node) => node.type === "text").map((node) => node.value).join("");
+  assert.match(text, /<script>alert\(1\)<\/script>/, "脚本标签必须原样作为文本");
+  assert.match(text, /<img src=x onerror=alert\(1\)>/, "恶意图片标签必须原样作为文本");
+  assert.match(text, /\[坏链\]\(javascript:alert\(1\)\)/, "危险协议链接必须降级为纯文本");
+
+  for (const unsafe of [
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "https://user:pass@example.com/x",
+  ]) {
+    const inline = parseFeedInline(`[x](${unsafe})`);
+    assert.equal(
+      inline.some((node) => node.type === "link"),
+      false,
+      `不得为 ${unsafe} 生成链接`,
+    );
+  }
+});
+
+test("v3 富文本：plainFeedSummary 折叠链接与轻量标记", () => {
+  const summary = feedRichText.plainFeedSummary(
+    "[官网](https://example.com) **今晚** *高甜* `code`\n> 引用\n- 列表\n1、第一\n---",
+  );
+  assert.equal(summary, "官网 今晚 高甜 code 引用 列表 第一");
+  assert.doesNotMatch(summary, /\*\*|\*|`|^>|\n/);
+});
+
+test("v3 富文本：时间轴与 Lightbox 接入安全富文本，画报卡只用纯文本摘要", () => {
+  const timeline = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/FeedTimelineCard.tsx"),
+    "utf8",
+  );
+  const lightbox = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/MediaLightbox.tsx"),
+    "utf8",
+  );
+  const richText = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/FeedRichText.tsx"),
+    "utf8",
+  );
+  const lookbook = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/FeedLookbookCard.tsx"),
+    "utf8",
+  );
+  const teaser = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/stage/FeedTeaserStrip.tsx"),
+    "utf8",
+  );
+
+  assert.match(timeline, /<FeedRichText\b/, "时间轴卡片必须使用 FeedRichText");
+  assert.match(timeline, /onTagClick=\{setFeedQuery\}/, "话题点击必须回填动态筛选");
+  assert.match(timeline, /split\("\\n"\)\.length > 5/, "长文判断必须考虑换行数");
+  assert.match(lightbox, /<FeedRichText\b/, "Lightbox 正文与引语必须使用 FeedRichText");
+  assert.match(lightbox, /setActiveFeedVideo\(null\)/, "打开 Lightbox 需收起内联视频");
+
+  assert.match(richText, /target="_blank"/, "外链必须新窗口打开");
+  assert.match(richText, /rel="noopener noreferrer nofollow"/, "外链必须带安全 rel");
+  assert.match(richText, /event\.stopPropagation\(\)/, "链接与话题点击必须阻止冒泡");
+  assert.match(richText, /<button[\s\S]*?feed-rich-tag/, "传入 onTagClick 时话题渲染为按钮");
+  assert.doesNotMatch(richText, /dangerouslySetInnerHTML|innerHTML/);
+
+  assert.match(lookbook, /plainFeedSummary\(post\.textContent\)/);
+  assert.match(teaser, /plainFeedSummary\(post\.textContent\)/);
+  const openButton = lookbook.match(/<button[\s\S]*?<\/button>/);
+  assert.ok(openButton, "画报卡应保留打开按钮");
+  assert.doesNotMatch(openButton[0], /<a\b/, "按钮内不得嵌套链接");
+  assert.doesNotMatch(openButton[0], /FeedRichText/, "按钮内不得渲染富文本链接");
+});
+
+test("v3 内联视频：activeFeedVideoKey 单实例互斥且 resetFeed 清空", () => {
+  // 路由离开动态流时会主动清空内联视频，本测试先切到 feed 路由再验证互斥。
+  routerStore.route.value = "feed";
+  feedStore.setActiveFeedVideo("post-a-media-0");
+  assert.equal(feedStore.activeFeedVideoKey.value, "post-a-media-0");
+  feedStore.setActiveFeedVideo("post-b-media-1");
+  assert.equal(feedStore.activeFeedVideoKey.value, "post-b-media-1", "新视频必须顶掉旧视频");
+  feedStore.setActiveFeedVideo(null);
+  assert.equal(feedStore.activeFeedVideoKey.value, null);
+  feedStore.setActiveFeedVideo("post-c-media-0");
+  feedStore.resetFeed();
+  assert.equal(feedStore.activeFeedVideoKey.value, null, "resetFeed 必须清空内联视频");
+
+  const mediaSource = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/FeedMedia.tsx"),
+    "utf8",
+  );
+  assert.match(mediaSource, /activeFeedVideoKey\.value === videoKey/);
+  assert.match(mediaSource, /setActiveFeedVideo\(videoKey \|\| null\)/);
+  routerStore.route.value = "stage";
+  const timeline = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/feed/FeedTimelineCard.tsx"),
+    "utf8",
+  );
+  assert.match(timeline, /videoKey=\{`\$\{post\.id\}-media-\$\{index\}`\}/);
+});
+
+test("v3 性能红线：移除大面积模糊动画与内联播放器 backdrop-filter", () => {
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+
+  const surfaces = read("styles/surfaces.css");
+  assert.doesNotMatch(surfaces, /blur\(48px\)/, "光柱不得保留 48px 高斯模糊");
+  assert.doesNotMatch(surfaces, /beam-sway/, "光柱不得保留永动旋转动画");
+
+  const navigation = read("styles/navigation.css");
+  assert.doesNotMatch(navigation, /orb-pulse/, "悬浮球不得动画 box-shadow");
+  assert.match(navigation, /\.topbar\s*\{[^}]*backdrop-filter:\s*blur\(10px\)/);
+  assert.match(navigation, /\.tabbar\s*\{[^}]*backdrop-filter:\s*blur\(10px\)/);
+
+  const stage = read("styles/stage.css");
+  assert.doesNotMatch(stage, /\.stage-hero::before\s*\{[^}]*filter:\s*blur/, "Hero 光晕不得使用 blur");
+  assert.match(stage, /\.stage-search\s*\{[^}]*backdrop-filter:\s*blur\(10px\)/);
+
+  const feedCss = read("styles/feed.css");
+  for (const selector of [".feed-video-play", ".feed-video-badge", ".feed-lookbook-platform"]) {
+    const escaped = selector.replace(/\./g, "\\.");
+    const block = feedCss.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`));
+    assert.ok(block, `${selector} 必须存在`);
+    assert.doesNotMatch(block[0], /backdrop-filter/, `${selector} 不得使用 backdrop-filter`);
+  }
+  assert.match(feedCss, /\.feed-card\s*\{[^}]*content-visibility:\s*auto/);
+  assert.match(feedCss, /\.feed-lookbook-card\s*\{[^}]*content-visibility:\s*auto/);
+  assert.match(feedCss, /\.feed-card-text\.is-clamped\s*\{[^}]*mask-image/);
+  assert.doesNotMatch(feedCss, /\.feed-card-text\.is-clamped\s*\{[^}]*-webkit-line-clamp/);
+
+  const canvas = read("components/layout/StageBackdropCanvas.tsx");
+  assert.match(canvas, /Math\.min\(MAX_DPR, window\.devicePixelRatio \|\| 1\)/);
+  assert.doesNotMatch(canvas, /particles\.filter|bursts\.filter/, "粒子回收不得新建数组");
 });

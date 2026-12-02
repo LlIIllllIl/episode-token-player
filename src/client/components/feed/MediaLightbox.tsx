@@ -16,6 +16,7 @@ import {
   formatFeedCount,
   isFeedLiked,
   openFeedChat,
+  setActiveFeedVideo,
   toggleFeedLike,
   toggleFeedSaved,
 } from "../../stores/feed";
@@ -24,6 +25,7 @@ import { formatRelativeTime } from "../../utils/time";
 import { safeExternalUrl } from "../../utils/url";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { FeedMedia } from "./FeedMedia";
+import { FeedRichText } from "./FeedRichText";
 import type { IdolFeedPost } from "../../types";
 
 export interface MediaLightboxProps {
@@ -46,6 +48,11 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
   useEffect(() => {
     setIndex(Math.max(0, Math.min(startIndex, Math.max(0, media.length - 1))));
   }, [post.id, startIndex, media.length]);
+
+  useEffect(() => {
+    // 打开画报时收起时间轴内联播放器，避免 iframe 与 Lightbox 视频双重播放。
+    setActiveFeedVideo(null);
+  }, []);
 
   useEffect(() => {
     const unlock = acquireScrollLock();
@@ -108,7 +115,7 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
           ) : (
             <div class="feed-lightbox-quote">
               <span aria-hidden="true">“</span>
-              <p>{post.textContent}</p>
+              <FeedRichText text={post.textContent} class="feed-lightbox-quote-text" />
             </div>
           )}
           {media.length > 1 ? (
@@ -137,7 +144,7 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
         </div>
 
         <div class="feed-lightbox-copy">
-          <p>{post.textContent}</p>
+          <FeedRichText text={post.textContent} class="feed-lightbox-text" />
           {post.hashtags.length > 0 ? (
             <p class="feed-lightbox-hashtags">{post.hashtags.map((tag) => `#${tag}`).join("  ")}</p>
           ) : null}

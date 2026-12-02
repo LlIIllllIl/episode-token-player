@@ -2,6 +2,7 @@ import { ExternalLink, MessageCircle, Pin, Star } from "lucide-preact";
 import { findIdol } from "../../stores/idols";
 import { openFeedChat, toggleFeedSaved } from "../../stores/feed";
 import { isFeedPostSaved } from "../../stores/journal";
+import { plainFeedSummary } from "../../services/feedRichText";
 import { formatRelativeTime } from "../../utils/time";
 import { safeExternalUrl } from "../../utils/url";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
@@ -52,7 +53,7 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
           <span class="feed-lookbook-quote-mark" aria-hidden="true">“</span>
         )}
         <span class="feed-lookbook-copy">
-          <span class="feed-lookbook-text">{post.textContent}</span>
+          <span class="feed-lookbook-text">{plainFeedSummary(post.textContent)}</span>
           <span class="feed-lookbook-meta">
             <span>{idol?.name || post.authorName}</span>
             <span>{platformLabel(post.platform)}</span>

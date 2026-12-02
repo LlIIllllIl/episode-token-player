@@ -50,26 +50,28 @@
   overflow: hidden;
 }
 
+/* 静态多段径向光晕：保留氛围，零每帧 GPU 高斯模糊与旋转合成开销。 */
 .app-beams span {
   position: absolute;
   top: -20%;
   width: 46%;
   height: 80%;
-  filter: blur(48px);
   opacity: 0.4;
-  transform-origin: 50% 0;
-  animation: beam-sway 16s ease-in-out infinite alternate;
+  pointer-events: none;
 }
 
 .app-beams span:first-child {
   left: -12%;
-  background: linear-gradient(180deg, var(--spotlight-left), transparent 78%);
+  background:
+    radial-gradient(58% 44% at 42% 10%, var(--spotlight-left), transparent 74%),
+    radial-gradient(46% 34% at 70% 26%, var(--spotlight-left), transparent 80%);
 }
 
 .app-beams span:last-child {
   right: -12%;
-  background: linear-gradient(180deg, var(--spotlight-right), transparent 78%);
-  animation-delay: -8s;
+  background:
+    radial-gradient(58% 44% at 58% 10%, var(--spotlight-right), transparent 74%),
+    radial-gradient(46% 34% at 30% 26%, var(--spotlight-right), transparent 80%);
 }
 
 /* 浅色手账：大幅弱化霓虹光柱，保持纸面干净 */
@@ -77,14 +79,8 @@
   opacity: 0.16;
 }
 
-@keyframes beam-sway {
-  from { transform: rotate(4deg) translateY(-2%); }
-  to { transform: rotate(-5deg) translateY(2%); }
-}
-
 .is-quiet-mode .app-beams span,
 .is-playing .app-beams span {
-  animation-play-state: paused;
   opacity: 0.22;
 }
 
@@ -419,7 +415,6 @@ body.is-playing .stage-particles {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-beams span,
   .mascot-medallion.is-idle {
     animation: none;
   }

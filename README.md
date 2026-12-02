@@ -293,7 +293,9 @@ POST /api/idol-feed/sync
 （`youtube | bilibili | direct`）、`videoId` 和白名单内的 `embedUrl`。
 YouTube 官方订阅源地址形如
 `https://www.youtube.com/feeds/videos.xml?channel_id=...`，格式可选 Atom 或由服务端
-根据响应体自动探测。
+根据响应体自动探测。图文平台（`instagram / x / weibo`）订阅源同步只抓取最近 30 天内发布的动态，`youtube / bilibili` 视频订阅源不受 30 天窗口限制；已入库的条目不会重复写入
+（`POST /api/idol-feed/sync` 的结果中 `skipped` 为跳过总数，`duplicates` 为重复条目数，
+`filteredOld` 为超出时间窗口的条目数）。
 
 所有 API 都需要请求头：
 

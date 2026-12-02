@@ -9,6 +9,7 @@ const {
   readBodyWithLimit,
   resolveAndValidateFeedUrl,
   rewriteMediaProxy,
+  stripHtml,
   validateFeedUrl,
 } = require("../src/server/services/idol-feed-sync");
 
@@ -85,6 +86,35 @@ test("RSS 2.0 解析会剥离 HTML/脚本并提取媒体、话题与发布时间
   assert.deepEqual(item.media.map((media) => media.type), ["image", "video"]);
   assert.equal(item.media[1].provider, "direct");
   assert.ok(!item.textContent.includes("alert"));
+});
+
+test("stripHtml 保留安全超链接与段落换行，拒绝危险协议与脚本", () => {
+  const html = [
+    "<p>今晚的舞台<br>灯光很暖</p>",
+    '<p>详情见 <a href="https://example.com/live?a=1&amp;b=2" target="_blank">官方直播</a>。</p>',
+    '<p><a href="javascript:alert(1)">危险链接</a> 与 <a href="https://user:pass@example.com/x">带凭据</a></p>',
+    '<img src=x onerror="alert(1)">',
+    "<script>alert(2)</script>",
+    "<style>.x{color:red}</style>",
+  ].join("");
+
+  const text = stripHtml(html);
+  assert.match(text, /今晚的舞台\n灯光很暖/);
+  assert.match(text, /\[官方直播\]\(https:\/\/example\.com\/live\?a=1&b=2\)/);
+  assert.match(text, /危险链接/);
+  assert.doesNotMatch(text, /javascript:/);
+  assert.doesNotMatch(text, /user:pass/);
+  assert.doesNotMatch(text, /onerror|alert|<script|color:red/i);
+  assert.doesNotMatch(text, /\n{3,}/);
+
+  const rss = `<rss><channel><item>
+    <title>超链接动态</title>
+    <guid>link-1</guid>
+    <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>
+    <description><![CDATA[<p>看这里 <a href="https://example.com/tour">巡演详情</a></p><script>alert(1)</script>]]></description>
+  </item></channel></rss>`;
+  const [item] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  assert.equal(item.textContent, "看这里 [巡演详情](https://example.com/tour)");
 });
 
 test("Atom 与 JSON Feed 解析可提取正文、链接和媒体", () => {
@@ -381,11 +411,14 @@ test("同步服务写入清洗后的动态、回写状态并重写图片代理",
     fetched: 1,
     upserted: 1,
     skipped: 0,
+    duplicates: 0,
+    filteredOld: 0,
   });
   assert.equal(ingested[0].items[0].idolId, "sulong");
   assert.equal(ingested[0].items[0].platform, "weibo");
   assert.match(ingested[0].items[0].media[0].url, /img-proxy\.example\.com/);
   assert.equal(ingested[0].options.sourceKind, "rss");
+  assert.equal(ingested[0].options.skipExisting, true, "订阅源同步必须跳过已入库动态");
   assert.equal(statuses[0].status.lastStatus, "ok");
 });
 
@@ -398,7 +431,14 @@ test("同步写入全部被跳过时返回错误状态并记录首条原因", as
   const service = createIdolFeedSyncService({
     store: {
       async ingest() {
-        return { inserted: 0, updated: 0, skipped: 1, firstError: "动态平台不合法" };
+        return {
+          inserted: 0,
+          updated: 0,
+          skipped: 1,
+          duplicates: 0,
+          failed: 1,
+          firstError: "动态平台不合法",
+        };
       },
       async updateSourceStatus(id, status) {
         statuses.push({ id, status });
@@ -553,7 +593,165 @@ test("超过 50 条的 RSS 同步会截断入库而不是整源失败", async ()
   assert.equal(result.status, "ok");
   assert.equal(result.fetched, 60);
   assert.equal(result.upserted, 50);
+  assert.equal(result.skipped, 10, "超出单次上限的条目应计入跳过");
   assert.equal(ingested.length, 50);
   assert.equal(ingested[0].externalPostId, "bulk-0");
   assert.equal(ingested[49].externalPostId, "bulk-49");
+});
+
+test("同步只保留最近 30 天内发布的动态", async () => {
+  const recentDate = new Date(NOW - 10 * 24 * 60 * 60 * 1000).toUTCString();
+  const oldDate = new Date(NOW - 40 * 24 * 60 * 60 * 1000).toUTCString();
+  const rss = `<rss><channel>
+    <item><title>最近动态</title><guid>recent-1</guid><pubDate>${recentDate}</pubDate></item>
+    <item><title>陈旧动态</title><guid>old-1</guid><pubDate>${oldDate}</pubDate></item>
+  </channel></rss>`;
+  const ingested = [];
+  const service = createIdolFeedSyncService({
+    store: {
+      async ingest(items, options) {
+        ingested.push({ items, options });
+        return { inserted: items.length, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+      },
+      async updateSourceStatus() {
+        return true;
+      },
+    },
+    config: { idolFeedSyncTimeoutMs: 5000 },
+    resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+    fetchImpl: async () => new Response(rss, { status: 200 }),
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+
+  const result = await service.syncSource({
+    id: "source-window",
+    idolId: "sulong",
+    platform: "weibo",
+    format: "rss",
+    feedUrl: "https://feeds.example/rss.xml",
+  });
+
+  assert.equal(result.status, "ok");
+  assert.equal(result.fetched, 2);
+  assert.equal(result.upserted, 1);
+  assert.equal(result.filteredOld, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(ingested.length, 1);
+  assert.deepEqual(
+    ingested[0].items.map((item) => item.externalPostId),
+    ["recent-1"],
+  );
+});
+
+test("youtube / bilibili 视频订阅源不受 30 天窗口过滤，仍按发布时间倒序入库", async () => {
+  const day = 24 * 60 * 60 * 1000;
+  const oldDate = new Date(NOW - 90 * day).toUTCString();
+  const recentDate = new Date(NOW - 2 * day).toUTCString();
+  const rss = `<rss><channel>
+    <item><title>九十天前的视频</title><guid>video-old</guid><pubDate>${oldDate}</pubDate></item>
+    <item><title>两天前的视频</title><guid>video-new</guid><pubDate>${recentDate}</pubDate></item>
+  </channel></rss>`;
+
+  for (const platform of ["youtube", "bilibili"]) {
+    const ingested = [];
+    const service = createIdolFeedSyncService({
+      store: {
+        async ingest(items) {
+          ingested.push(items);
+          return { inserted: items.length, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+        },
+        async updateSourceStatus() {
+          return true;
+        },
+      },
+      config: { idolFeedSyncTimeoutMs: 5000 },
+      resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+      fetchImpl: async () => new Response(rss, { status: 200 }),
+      now: () => NOW,
+      logger: { warn() {} },
+    });
+
+    const result = await service.syncSource({
+      id: `source-video-${platform}`,
+      idolId: "sulong",
+      platform,
+      format: "rss",
+      feedUrl: "https://feeds.example/videos.xml",
+    });
+
+    assert.equal(result.status, "ok", platform);
+    assert.equal(result.fetched, 2, platform);
+    assert.equal(result.filteredOld, 0, `${platform} 不应按 30 天窗口过滤`);
+    assert.equal(result.upserted, 2, platform);
+    assert.equal(result.skipped, 0, platform);
+    assert.deepEqual(
+      ingested[0].map((item) => item.externalPostId),
+      ["video-new", "video-old"],
+      `${platform} 入库顺序应为发布时间倒序`,
+    );
+  }
+});
+
+test("同步会跳过同一批次内重复的动态", async () => {
+  const date = new Date(NOW - 5 * 24 * 60 * 60 * 1000).toUTCString();
+  const itemXml = `<item>
+    <title>重复动态</title>
+    <guid>dup-1</guid>
+    <pubDate>${date}</pubDate>
+  </item>`;
+  const rss = `<rss><channel>${itemXml}${itemXml}</channel></rss>`;
+  const ingested = [];
+  const service = createIdolFeedSyncService({
+    store: {
+      async ingest(items) {
+        ingested.push(items);
+        return { inserted: items.length, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+      },
+      async updateSourceStatus() {
+        return true;
+      },
+    },
+    config: { idolFeedSyncTimeoutMs: 5000 },
+    resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+    fetchImpl: async () => new Response(rss, { status: 200 }),
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+
+  const result = await service.syncSource({
+    id: "source-dup",
+    idolId: "sulong",
+    platform: "weibo",
+    format: "rss",
+    feedUrl: "https://feeds.example/rss.xml",
+  });
+
+  assert.equal(result.status, "ok");
+  assert.equal(result.fetched, 2);
+  assert.equal(result.upserted, 1);
+  assert.equal(result.duplicates, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(ingested[0].length, 1);
+});
+
+test("缺少 guid/link 的动态使用内容指纹生成稳定编号", () => {
+  const rss = `<rss><channel><item>
+    <title>无编号动态</title>
+    <description>同样的正文</description>
+  </item></channel></rss>`;
+  const [first] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  const [second] = parseFeedDocument(rss, "rss", { now: () => NOW + 60_000 });
+  assert.match(first.externalPostId, /^rss-/);
+  assert.equal(first.externalPostId, second.externalPostId, "重复解析必须得到相同编号");
+
+  const json = JSON.stringify({
+    items: [
+      { content_text: "无编号正文 A" },
+      { content_text: "无编号正文 B" },
+    ],
+  });
+  const [a, b] = parseFeedDocument(json, "json", { now: () => NOW });
+  assert.match(a.externalPostId, /^json-/);
+  assert.notEqual(a.externalPostId, b.externalPostId, "同一批次的无编号条目不能互相覆盖");
 });
