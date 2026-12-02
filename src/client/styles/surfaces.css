@@ -1,0 +1,434 @@
+/* 暗夜丝绒舞台基底 */
+.app-shell {
+  position: relative;
+  min-height: 100dvh;
+  isolation: isolate;
+}
+
+.app-stage-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-backdrop);
+  pointer-events: none;
+  background:
+    radial-gradient(58% 42% at 12% -6%, var(--spotlight-left), transparent 70%),
+    radial-gradient(56% 40% at 92% -4%, var(--spotlight-right), transparent 72%),
+    var(--bg-canvas);
+}
+
+.app-stage-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.5;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 0.6px, transparent 0.7px);
+  background-size: 3px 3px;
+  mask-image: radial-gradient(120% 90% at 50% 0%, #000 12%, transparent 78%);
+}
+
+/* 浅色手账：极细暖灰圆点纸纹，替代暗夜星尘 */
+:is([data-era="editorial"], [data-era="romanova"]) .app-stage-backdrop::before {
+  opacity: 0.75;
+  background-image: radial-gradient(rgba(110, 99, 113, 0.16) 0.8px, transparent 0.9px);
+  background-size: 14px 14px;
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.6) 52%, transparent 100%);
+}
+
+.app-stage-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 44%;
+  background: linear-gradient(to top, var(--bg-canvas), transparent);
+}
+
+.app-beams {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-backdrop);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.app-beams span {
+  position: absolute;
+  top: -20%;
+  width: 46%;
+  height: 80%;
+  filter: blur(48px);
+  opacity: 0.4;
+  transform-origin: 50% 0;
+  animation: beam-sway 16s ease-in-out infinite alternate;
+}
+
+.app-beams span:first-child {
+  left: -12%;
+  background: linear-gradient(180deg, var(--spotlight-left), transparent 78%);
+}
+
+.app-beams span:last-child {
+  right: -12%;
+  background: linear-gradient(180deg, var(--spotlight-right), transparent 78%);
+  animation-delay: -8s;
+}
+
+/* 浅色手账：大幅弱化霓虹光柱，保持纸面干净 */
+:is([data-era="editorial"], [data-era="romanova"]) .app-beams {
+  opacity: 0.16;
+}
+
+@keyframes beam-sway {
+  from { transform: rotate(4deg) translateY(-2%); }
+  to { transform: rotate(-5deg) translateY(2%); }
+}
+
+.is-quiet-mode .app-beams span,
+.is-playing .app-beams span {
+  animation-play-state: paused;
+  opacity: 0.22;
+}
+
+/* 桌面兜底：460px 星光移动剧场框 */
+.app-frame {
+  position: relative;
+  z-index: var(--z-content);
+  width: 100%;
+  min-height: 100dvh;
+  margin: 0 auto;
+  background: transparent;
+}
+
+@media (min-width: 520px) {
+  body {
+    background:
+      radial-gradient(46% 50% at 18% 8%, var(--spotlight-left), transparent 70%),
+      radial-gradient(46% 50% at 82% 6%, var(--spotlight-right), transparent 70%),
+      var(--bg-canvas);
+  }
+
+  .app-frame {
+    max-width: var(--mobile-max-width);
+    border-inline: 1px solid var(--border-hairline);
+    box-shadow: 0 0 80px rgba(0, 0, 0, 0.45);
+  }
+
+  .app-frame.is-broad {
+    max-width: none;
+    border-inline: 0;
+  }
+}
+
+/* 卡片材质 */
+.starlight-card {
+  position: relative;
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--shadow-card);
+}
+
+.starlight-card.is-soft {
+  background: color-mix(in srgb, var(--bg-surface-1) 86%, transparent);
+}
+
+.glass-panel {
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  border: 1px solid var(--border-hairline);
+}
+
+.foil-text {
+  background: var(--foil-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.foil-hairline {
+  height: 1px;
+  border: 0;
+  background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+}
+
+/* 潮玩吉祥物徽章座 */
+.mascot-medallion {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background:
+    radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--idol-glow, var(--accent-primary)) 26%, transparent), transparent 66%),
+    var(--bg-surface-2);
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.42), 0 10px 28px rgba(0, 0, 0, 0.32);
+  overflow: hidden;
+}
+
+.mascot-medallion img {
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.4));
+}
+
+.mascot-medallion::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, var(--idol-glow, var(--accent-primary)) 38%, transparent);
+  pointer-events: none;
+}
+
+.mascot-medallion.is-idle {
+  animation: medallion-float 6s ease-in-out infinite;
+}
+
+/* 浅色手账：圆章改用暖灰外投影与轻白内高光，去掉重黑内阴影 */
+:is([data-era="editorial"], [data-era="romanova"]) .mascot-medallion {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 18px rgba(255, 255, 255, 0.34),
+    0 10px 24px rgba(92, 74, 66, 0.14);
+}
+
+:is([data-era="editorial"], [data-era="romanova"]) .mascot-medallion img {
+  filter: drop-shadow(0 6px 10px rgba(92, 74, 66, 0.18));
+}
+
+@keyframes medallion-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+/* 杂志引语卡 / 图片降级 */
+.editorial-quote-card {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  min-height: 132px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background:
+    radial-gradient(120% 90% at 10% 0%, color-mix(in srgb, var(--accent-secondary) 18%, transparent), transparent 60%),
+    var(--bg-surface-2);
+  color: var(--ink-secondary);
+}
+
+.editorial-quote-card::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: calc(var(--radius-sm) - 4px);
+  pointer-events: none;
+}
+
+.media-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+}
+
+.media-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.media-frame.is-failed {
+  display: grid;
+  place-items: center;
+  min-height: 132px;
+}
+
+/* 星光粒子 Canvas */
+.stage-particles {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-backdrop);
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.82;
+}
+
+.is-quiet-mode .stage-particles {
+  opacity: 0.24;
+}
+
+body.is-playing .stage-particles {
+  opacity: 0.18;
+}
+
+/* 3D 烫金卡：手指/指针映射 ±8deg 倾角与箔光坐标 */
+.foil-card {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --foil-x: 50%;
+  --foil-y: 30%;
+  position: relative;
+  border-radius: var(--radius-lg);
+  transform: perspective(900px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transform-style: preserve-3d;
+  transition: transform 300ms var(--ease-out);
+  will-change: transform;
+}
+
+.foil-card-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.foil-card-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--foil-x) var(--foil-y),
+    rgba(255, 255, 255, 0.34),
+    rgba(255, 255, 255, 0.08) 38%,
+    transparent 68%
+  );
+  mix-blend-mode: screen;
+  transition: opacity 240ms ease;
+}
+
+.foil-card.is-interactive:hover .foil-card-sheen,
+.foil-card.is-interactive:active .foil-card-sheen {
+  opacity: 1;
+}
+
+/* 图片丝绒占位与首字降级 */
+.image-fallback {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--accent-primary) 22%, transparent), transparent 66%),
+    var(--bg-surface-2);
+  color: var(--accent-foil);
+}
+
+.image-fallback-mark {
+  opacity: 0.72;
+}
+
+.image-fallback-initial {
+  position: absolute;
+  font-family: var(--font-display);
+  font-size: clamp(30px, 16vw, 52px);
+  font-weight: 600;
+  line-height: 1;
+  color: color-mix(in srgb, var(--ink-primary) 34%, transparent);
+  transform: translateY(1px);
+}
+
+/* 辅助跳转与加载态 */
+.skip-link {
+  position: fixed;
+  top: -80px;
+  left: 50%;
+  z-index: calc(var(--z-toast) + 1);
+  transform: translateX(-50%);
+  min-height: 44px;
+  padding: 12px 18px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-primary);
+  transition: top 160ms ease;
+}
+
+.skip-link:focus {
+  top: var(--safe-top);
+}
+
+.boot-screen {
+  position: relative;
+  z-index: var(--z-content);
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-3);
+  min-height: 100dvh;
+  padding: calc(var(--safe-top) + var(--space-6)) var(--space-5) calc(var(--safe-bottom) + var(--space-6));
+  text-align: center;
+}
+
+.boot-emblem {
+  display: grid;
+  place-items: center;
+  width: 82px;
+  height: 82px;
+  margin-bottom: var(--space-2);
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background:
+    radial-gradient(circle at 50% 36%, color-mix(in srgb, var(--accent-primary) 24%, transparent), transparent 68%),
+    var(--bg-surface-2);
+  color: var(--accent-foil);
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.4), 0 0 38px color-mix(in srgb, var(--accent-foil) 14%, transparent);
+}
+
+.boot-screen .spinner {
+  width: 22px;
+  height: 22px;
+  margin-top: var(--space-2);
+}
+
+/* M2 路由占位（后续里程碑由真实视图替换） */
+.placeholder-view {
+  align-content: start;
+}
+
+.placeholder-stage {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  background:
+    radial-gradient(120% 90% at 12% 0%, color-mix(in srgb, var(--accent-primary) 16%, transparent), transparent 62%),
+    var(--bg-surface-1);
+}
+
+.placeholder-emblem {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-2);
+  color: var(--accent-foil);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-beams span,
+  .mascot-medallion.is-idle {
+    animation: none;
+  }
+
+  .foil-card {
+    transform: none;
+  }
+
+  .foil-card-sheen {
+    display: none;
+  }
+}

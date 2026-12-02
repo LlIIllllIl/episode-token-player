@@ -1,75 +1,90 @@
+import { computed, signal } from "@preact/signals";
+import { FAN_MOOD_META } from "../config/fanContent";
+import { findDyttCloudFallback, findMatchingEpisodeIndex } from "../media/playbackFallback";
 import {
-  findDyttCloudFallback,
-  findMatchingEpisodeIndex,
-} from "@legacy/core/playback-fallback.js";
-import { normalizePlaylist, normalizeSourceDetail } from "@legacy/core/normalizers.js";
-import { readPlaybackProgress } from "@legacy/core/playback-progress.js";
-import { normalizeRecentPlays } from "@legacy/core/recent-plays.js";
-import { createTimeoutMonitor } from "@legacy/core/timeout-monitor.js";
-import { STORAGE_KEYS } from "@legacy/core/constants.js";
-import { getNextEpisode } from "@legacy/features/autoplay-countdown.js";
-import { shouldShowResumePrompt } from "@legacy/features/resume-prompt.js";
-import { getHlsMediaUrl } from "@legacy/services/hls-url.js";
-import { createSourceQualitySession } from "@legacy/services/source-quality.js";
+  createSourceQualitySession,
+  type SourceQualitySession,
+} from "../media/sourceQuality";
 import {
-  restorePlaylist,
-  restoreSourceDetail,
-  saveCurrentEpisode,
-  savePlaylist,
-  saveSourceDetail,
-} from "@legacy/services/storage.js";
-import { effect, signal } from "@preact/signals";
+  createVideoEngine,
+  resolveEpisodeSurface,
+  type VideoEngine,
+} from "../media/videoEngine";
+import { buildImportPath } from "../services/apiClient";
+import { readRaw, writeRaw } from "../services/storage";
+import { formatMediaTime } from "../utils/time";
 import {
-  beginPlaybackIntent,
-  clearUnifiedMediaSource,
-  isCurrentPlaybackIntent,
-  loadUnifiedMediaPlayer,
-} from "../media/playerLoader";
+  companionDuty,
+  clearCompanionMood,
+  pushCompanionWhisper,
+  reactToMood,
+  requestCompanionChat,
+} from "./companion";
+import {
+  addEpisodeBookmark,
+  episodeBookmarks,
+  episodeMoodCounts,
+  issueTicket,
+  removeEpisodeBookmark,
+} from "./journal";
+import {
+  isPlaybackSuppressedForUrl,
+  loadRecentPlays,
+  loadWatchlist,
+  recentPlays,
+  saveRecentPlay,
+} from "./library";
+import { takePlayRequest, type PlayRequest, type PlayRequestKind } from "./playRequest";
+import { route, setRoute } from "./router";
+import { apiRequest, authSessionSerial, token } from "./session";
+import { showToast } from "./ui";
+import { vibrate } from "../services/haptics";
 import type {
+  AppRoute,
   Episode,
-  MediaPlayerElement,
+  FanMood,
   PlaybackPhase,
   RecentPlayItem,
-  SearchResultItem,
   SourceDetail,
+  SourceOption,
   StatusTone,
-  WatchlistItem,
 } from "../types";
-import { apiRequest, authSessionSerial, buildImportPath, token } from "./api";
-import { companionDuty, getCurrentEpisodeMoods } from "./companion";
-import { emitFanBurst, quietMode } from "./fan";
-import { issueTicket } from "./fanJournal";
-import { showToast } from "./toast";
-import {
-  clearPlaybackSuppression,
-  closeLibrarySheet,
-  commitSyncedRecentPlay,
-  enqueueRecentMutation,
-  getRecentClearGeneration,
-  isPlaybackSuppressedForUrl,
-  isRecentWriteBlocked,
-  openLibrarySheet,
-  recentBusyId,
-  recentMessage,
-  recentPlays,
-  watchlistBusyId,
-  watchlistMessage,
-} from "./library";
-import { isPlayHash, route, setRoute } from "./router";
-import { searchMessage, selectedResultDetailUrl, setSearchStatus } from "./search";
-import { closeVodSourceSheet } from "./vodSources";
 
-export type EpisodeStatus = "idle" | "resolving" | "ready" | "error";
+export type PlayerSurfaceMode = "video" | "iframe";
 
 export interface ResumePromptState {
   progressSeconds: number;
+  expiresAt: number;
 }
 
 export interface AutoplayCountdownState {
   nextIndex: number;
   nextTitle: string;
-  duration: number;
-  sessionSerial: number;
+  expiresAt: number;
+}
+
+interface ImportedPlaylist {
+  dramaName: string;
+  detailUrl: string;
+  cover: string;
+  sources: SourceOption[];
+  sourceId: string;
+  sourceName: string;
+  episodePanelTitle: string;
+  episodeCountText: string;
+  episodes: Episode[];
+}
+
+interface PlayerSeed {
+  detailUrl: string;
+  dramaName: string;
+  sourceId: string;
+  episodeIndex: number;
+  episodeNumber: number;
+  episodeTitle: string;
+  cover: string;
+  resumeRecent?: RecentPlayItem;
+  kind: PlayRequestKind | "refresh";
 }
 
 interface PlaybackSession {
@@ -78,1264 +93,1481 @@ interface PlaybackSession {
   episode: Episode;
   detailUrl: string;
   dramaName: string;
+  cover: string;
   sourceId: string;
-  token: string;
-  authSerial: number;
-  clearGeneration: number;
-  ready: boolean;
-  suppressed?: boolean;
-  mediaUrl?: string;
+  sourceName: string;
+  quality: SourceQualitySession | null;
   lastSavedAt: number;
   lastSavedTime: number | null;
-  autoTicketIssued?: boolean;
-  quality?: ReturnType<typeof createSourceQualitySession>;
+  initialRecorded: boolean;
+  autoTicketIssued: boolean;
+  endedHandled: boolean;
+  fallbackKey: string;
 }
 
-function readInitialEpisodeIndex(): number {
-  try {
-    const parsed = Number(globalThis.localStorage?.getItem(STORAGE_KEYS.currentEpisode) || "0");
-    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
-  } catch {
-    return 0;
-  }
-}
-
-const PLAYBACK_RATE_KEY = "etp-playback-rate-v1";
+const PLAYBACK_RATE_KEY = "etp-playback-rate-v3";
 export const PLAYBACK_RATE_PRESETS = [0.75, 1, 1.25, 1.5, 2] as const;
-let applyingPlaybackRate = false;
+const RESUME_PROMPT_MS = 5_000;
+const AUTOPLAY_SECONDS = 5;
+const PROGRESS_SAVE_MS = 12_000;
+const AUTO_TICKET_RATIO = 0.65;
+
+const MOOD_ORDER: readonly FanMood[] = ["volt", "coffee", "leaf", "tissue"];
 
 function normalizePlaybackRate(value: number): number {
   return Number.isFinite(value) && value >= 0.5 && value <= 2.5 ? value : 1;
 }
 
 function readPlaybackRate(): number {
-  try {
-    return normalizePlaybackRate(Number(globalThis.localStorage?.getItem(PLAYBACK_RATE_KEY)));
-  } catch {
-    return 1;
-  }
+  return normalizePlaybackRate(Number(readRaw(PLAYBACK_RATE_KEY)) || 1);
 }
 
-export const playbackRate = signal<number>(readPlaybackRate());
-export const dramaName = signal<string>("");
-export const episodePanelTitle = signal<string>("选集");
-export const episodeCountText = signal<string>("");
-export const episodes = signal<Episode[]>([]);
-export const currentIndex = signal<number>(readInitialEpisodeIndex());
-export const currentSourceId = signal<string>("");
-export const sourceDetail = signal<SourceDetail | null>(null);
+function cleanText(value: unknown, maxLength: number): string {
+  return typeof value === "string"
+    ? value.replace(/\s+/g, " ").trim().slice(0, maxLength)
+    : "";
+}
 
+function cleanUrl(value: unknown): string {
+  return typeof value === "string" ? value.trim().slice(0, 4096) : "";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export const dramaName = signal("");
+export const detailUrl = signal("");
+export const playerCover = signal("");
+export const sourceDetail = signal<SourceDetail | null>(null);
+export const currentSourceId = signal("");
+export const currentSourceName = signal("");
+export const episodes = signal<Episode[]>([]);
+export const currentIndex = signal(0);
+export const episodePanelTitle = signal("选集剧场");
+export const episodeCountText = signal("");
 export const playbackPhase = signal<PlaybackPhase>("idle");
-export const playbackReady = signal<boolean>(false);
-export const surfaceMode = signal<"video" | "iframe">("video");
-export const iframeSrc = signal<string>("about:blank");
-export const nowTitle = signal<string>("");
-export const playerStatus = signal<string>("");
-export const playerStatusState = signal<"" | "resolving" | "ready" | "error">("");
-export const sourceStatus = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
-export const showRecoveryActions = signal<boolean>(false);
-export const episodesLoading = signal<boolean>(false);
-export const episodesLoadingMessage = signal<string>("正在加载选集…");
-export const switchingSourceId = signal<string>("");
-export const episodeStatusMap = signal<Record<number, EpisodeStatus>>({});
+export const surfaceMode = signal<PlayerSurfaceMode>("video");
+export const iframeSrc = signal("about:blank");
+export const currentTime = signal(0);
+export const duration = signal(0);
+export const isPlaying = signal(false);
+export const isBuffering = signal(false);
+export const canSeek = signal(false);
+export const playbackRate = signal(readPlaybackRate());
+export const playerReady = signal(false);
+export const playerError = signal("");
+export const switchingSourceId = signal("");
 export const resumePrompt = signal<ResumePromptState | null>(null);
 export const autoplayCountdown = signal<AutoplayCountdownState | null>(null);
-export const episodeSheetOpen = signal<boolean>(false);
+export const mediaEpoch = signal(0);
+export const playerOriginRoute = signal<AppRoute>("stage");
+export const playerStatus = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
 
-export const registeredMediaPlayer = signal<MediaPlayerElement | null>(null);
-let mediaPlayerEl: MediaPlayerElement | null = null;
-let resolveSerial = 0;
+export const currentEpisode = computed(() => episodes.value[currentIndex.value] || null);
+export const showRecoveryActions = computed(() => Boolean(playerError.value) && !switchingSourceId.value);
+export const hasNextEpisode = computed(() => currentIndex.value + 1 < episodes.value.length);
+export const hasPreviousEpisode = computed(() => currentIndex.value > 0);
+
+let playerMounted = false;
+let lifecycleSerial = 0;
+let playbackSerial = 0;
+let mediaSerial = 0;
 let sourceSwitchSerial = 0;
-let activePlaybackController: AbortController | null = null;
+let activeSeed: PlayerSeed | null = null;
+let activeImportController: AbortController | null = null;
 let activeSourceSwitchController: AbortController | null = null;
-let selectionController: AbortController | null = null;
-let playbackSession: PlaybackSession | null = null;
-let activePlaybackFallbackKey = "";
-let endedAdvancedSrc: string | null = null;
-let cancelResumeSelection: (() => void) | null = null;
-let resolveResumeChoice: ((time: number | null) => void) | null = null;
+let currentSession: PlaybackSession | null = null;
+let currentEngine: VideoEngine | null = null;
+let videoElement: HTMLVideoElement | null = null;
+let attachedEpoch = -1;
+let pendingStartTime = 0;
+let resumeResolve: ((choice: number | null) => void) | null = null;
+let resumeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+let autoplayTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+const fallbackAttempts = new Set<string>();
 
-const playbackMonitor = createTimeoutMonitor<{ session: PlaybackSession; phase: string }>(
-  15000,
-  ({ session, phase }) => {
-    if (playbackSession !== session || session.serial !== resolveSerial) {
-      return;
+function setStatus(text: string, tone: StatusTone = ""): void {
+  playerStatus.value = { text, tone };
+}
+
+function setPlayerFailure(message: string): void {
+  playerError.value = message;
+  playbackPhase.value = "error";
+  playerReady.value = false;
+  isPlaying.value = false;
+  isBuffering.value = false;
+  canSeek.value = false;
+  setStatus(message, "warn");
+}
+
+function clearTimestamp(timer: ReturnType<typeof globalThis.setTimeout> | null): null {
+  if (timer !== null) {
+    globalThis.clearTimeout(timer);
+  }
+  return null;
+}
+
+function clearAutoplayTimer(): void {
+  autoplayTimer = clearTimestamp(autoplayTimer);
+}
+
+function clearResumeTimer(): void {
+  resumeTimer = clearTimestamp(resumeTimer);
+}
+
+function cancelPendingResume(choice: number | null = null): void {
+  clearResumeTimer();
+  resumePrompt.value = null;
+  const resolve = resumeResolve;
+  resumeResolve = null;
+  resolve?.(choice);
+}
+
+function originForKind(kind: PlayRequestKind | "refresh"): AppRoute {
+  if (kind === "watchlist") {
+    return "library";
+  }
+  if (kind === "oracle") {
+    return "concert";
+  }
+  return "stage";
+}
+
+function normalizeImportedPlaylist(
+  raw: unknown,
+  requested: { detailUrl: string; dramaName: string; sourceId: string },
+): ImportedPlaylist {
+  if (!isRecord(raw)) {
+    throw new Error("播放列表格式不正确");
+  }
+  const data = raw;
+  const rawEpisodes = Array.isArray(data.episodes) ? data.episodes : [];
+  const nextEpisodes: Episode[] = [];
+  for (const item of rawEpisodes) {
+    if (!isRecord(item)) {
+      continue;
     }
-    setSourceStatus(`${phase}超时，请重试或切换播放源`, "warn");
-    showRecoveryActions.value = true;
-  },
-);
-
-export function registerMediaPlayer(el: MediaPlayerElement | null): void {
-  mediaPlayerEl = el;
-  registeredMediaPlayer.value = el;
-  if (!el) {
-    playbackReady.value = false;
-    if (playbackPhase.value === "playing") playbackPhase.value = "idle";
+    const url = cleanUrl(item.url);
+    const mediaUrl = cleanUrl(item.mediaUrl);
+    if (!url && !mediaUrl) {
+      continue;
+    }
+    const rawNumber = Number(item.number);
+    const number = Number.isSafeInteger(rawNumber) && rawNumber > 0
+      ? rawNumber
+      : nextEpisodes.length + 1;
+    nextEpisodes.push({
+      index: nextEpisodes.length,
+      number,
+      title: cleanText(item.title, 120) || `第 ${number} 集`,
+      url,
+      mediaUrl,
+      resolved: item.resolved === undefined ? Boolean(url) : Boolean(item.resolved),
+    });
   }
-}
-
-export function mountPlayerDocumentTitle(): () => void {
-  return effect(() => {
-    const activeRoute = route.value;
-    const title = dramaName.value.trim();
-    const index = currentIndex.value;
-    const statusTitle = nowTitle.value;
-    const episodeTitle = (episodes.value[index]?.title ?? statusTitle).trim();
-    document.title = activeRoute === "play" && title
-      ? `${title}${episodeTitle ? ` · ${episodeTitle}` : ""} - 發發的放映室`
-      : "發發的放映室 · SANCTUARY";
-  });
-}
-
-export function restorePlaybackRate(): void {
-  if (surfaceMode.value !== "video" || !mediaPlayerEl) return;
-  const rate = playbackRate.value;
-  // provider 切换期间可能尚不可写；就绪回调会再次应用。
-  applyingPlaybackRate = true;
-  try {
-    try {
-      if ("playbackRate" in mediaPlayerEl) mediaPlayerEl.playbackRate = rate;
-    } catch { /* 静默降级 */ }
-    try {
-      const video = mediaPlayerEl.provider?.video;
-      if (video && video.playbackRate !== rate) video.playbackRate = rate;
-    } catch { /* 静默降级 */ }
-  } finally {
-    applyingPlaybackRate = false;
+  if (nextEpisodes.length === 0) {
+    throw new Error("这个播放源暂时没有可用选集");
   }
-}
 
-export function setPlaybackRate(value: number): void {
-  playbackRate.value = normalizePlaybackRate(value);
-  try {
-    globalThis.localStorage?.setItem(PLAYBACK_RATE_KEY, String(playbackRate.value));
-  } catch { /* 存储不可用时保留本次会话设置。 */ }
-  restorePlaybackRate();
-}
-
-export function handleMediaRateChange(event?: Event): void {
-  // 换集/清空媒体以及程序主动同步倍速时，不反向覆盖用户偏好。
-  if (applyingPlaybackRate || surfaceMode.value !== "video" || !playbackSession?.ready || !mediaPlayerEl) return;
-  const detailRate = typeof (event as CustomEvent | undefined)?.detail === "number"
-    ? (event as CustomEvent<number>).detail
-    : NaN;
-  const rawRate = Number.isFinite(detailRate) && detailRate >= 0.5 && detailRate <= 2.5
-    ? detailRate
-    : Number(mediaPlayerEl.provider?.video?.playbackRate ?? mediaPlayerEl.playbackRate);
-  if (Number.isFinite(rawRate) && rawRate !== playbackRate.value) {
-    setPlaybackRate(rawRate);
+  const drama = cleanText(data.dramaName, 160) || requested.dramaName || "未命名剧场";
+  const importedDetailUrl = cleanText(data.detailUrl, 2048) || requested.detailUrl;
+  const rawSources = Array.isArray(data.sources) ? data.sources : [];
+  const sources: SourceOption[] = rawSources
+    .filter(isRecord)
+    .map((source) => {
+      const sourceId = cleanText(source.sourceId, 128);
+      const sourceName = cleanText(source.sourceName, 120) || sourceId;
+      const count = Number(source.count);
+      return {
+        sourceId,
+        sourceName,
+        count: Number.isSafeInteger(count) && count >= 0 ? count : 0,
+      };
+    })
+    .filter((source) => source.sourceId && source.count > 0);
+  const sourceId = cleanText(data.sourceId, 128)
+    || requested.sourceId
+    || sources[0]?.sourceId
+    || "";
+  const sourceName = cleanText(data.sourceName, 120)
+    || sources.find((source) => source.sourceId === sourceId)?.sourceName
+    || sourceId
+    || "默认线路";
+  if (sources.length === 0 && sourceId) {
+    sources.push({ sourceId, sourceName, count: nextEpisodes.length });
   }
-}
 
-export function canSeekPlayback(): boolean {
-  if (surfaceMode.value !== "video" || !mediaPlayerEl) return false;
-  const phase = playbackPhase.value;
-  return playbackReady.value && (phase === "ready" || phase === "playing" || phase === "countdown")
-    && !episodesLoading.value && !showRecoveryActions.value
-    && mediaPlayerEl.state?.canSeek !== false && !mediaPlayerEl.state?.live
-    && mediaPlayerEl.provider?.video?.readyState !== 0;
-}
-
-export function seekBySeconds(deltaSeconds: number): boolean {
-  if (!Number.isFinite(deltaSeconds) || !canSeekPlayback() || !mediaPlayerEl) return false;
-  const media = mediaPlayerEl.provider?.video ?? mediaPlayerEl;
-  const currentTime = Number(media.currentTime);
-  if (!Number.isFinite(currentTime)) return false;
-  const duration = Number(media.duration);
-  const upperBound = Number.isFinite(duration) && duration >= 0 ? Math.max(0, duration - 1) : Infinity;
-  const target = Math.min(upperBound, Math.max(0, currentTime + deltaSeconds));
-  try {
-    if (mediaPlayerEl.remoteControl?.seek) mediaPlayerEl.remoteControl.seek(target);
-    else mediaPlayerEl.currentTime = target;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function getCurrentPlaybackTime(): number | null {
-  if (surfaceMode.value !== "video" || !mediaPlayerEl || !canSeekPlayback()) {
-    return null;
-  }
-  const media = mediaPlayerEl.provider?.video ?? mediaPlayerEl;
-  const currentTime = Number(media.currentTime);
-  return Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : null;
-}
-
-export function seekToSeconds(targetSeconds: number): boolean {
-  if (!Number.isFinite(targetSeconds) || !canSeekPlayback() || !mediaPlayerEl) return false;
-  const media = mediaPlayerEl.provider?.video ?? mediaPlayerEl;
-  const duration = Number(media.duration);
-  const upperBound = Number.isFinite(duration) && duration >= 0 ? Math.max(0, duration - 1) : Infinity;
-  const target = Math.min(upperBound, Math.max(0, targetSeconds));
-  try {
-    // 与 seekBySeconds 一致：优先走 unified-media-player 的 remoteControl，
-    // 保留 HLS/Safari 的 seek 恢复链，绝不裸写 video.currentTime。
-    if (mediaPlayerEl.remoteControl?.seek) mediaPlayerEl.remoteControl.seek(target);
-    else mediaPlayerEl.currentTime = target;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function setSourceStatus(text: string, tone: StatusTone = ""): void {
-  sourceStatus.value = { text, tone };
-}
-
-function updateEpisodeStatus(index: number, status: EpisodeStatus): void {
-  episodeStatusMap.value = {
-    ...episodeStatusMap.value,
-    [index]: status,
-  };
-}
-
-function isDirectVideoUrl(rawUrl?: string): boolean {
-  if (!rawUrl) {
-    return false;
-  }
-  try {
-    const parsed = new URL(rawUrl);
-    return /\.(mp4|webm|ogg|ogv|mov)(?:$|\?)/i.test(parsed.pathname + parsed.search);
-  } catch {
-    return false;
-  }
-}
-
-export function supportsDirectVideo(episode?: { url?: string; mediaUrl?: string }): boolean {
-  return Boolean(getHlsMediaUrl(episode) || isDirectVideoUrl(episode?.url));
-}
-
-export function getCurrentWatchlistCandidate(): {
-  detailUrl: string;
-  dramaName: string;
-  remark: string;
-} {
   return {
-    detailUrl: sourceDetail.value?.detailUrl || "",
-    dramaName: dramaName.value || sourceDetail.value?.dramaName || "",
-    remark: episodeCountText.value || (episodes.value.length ? `共 ${episodes.value.length} 集` : ""),
+    dramaName: drama,
+    detailUrl: importedDetailUrl,
+    cover: cleanUrl(data.cover),
+    sources,
+    sourceId,
+    sourceName,
+    episodePanelTitle: cleanText(data.episodePanelTitle, 160) || `${drama} · 选集`,
+    episodeCountText: cleanText(data.episodeCountText, 80) || `共 ${nextEpisodes.length} 集`,
+    episodes: nextEpisodes,
   };
 }
 
-function persistCurrentPlaylist(): void {
-  savePlaylist({
-    dramaName: dramaName.value,
-    sourceId: currentSourceId.value,
-    episodePanelTitle: episodePanelTitle.value,
-    episodeCountText: episodeCountText.value,
-    episodes: episodes.value,
-  });
+async function requestPlaylist(
+  seed: { detailUrl: string; dramaName: string; sourceId: string; cover?: string },
+  signal?: AbortSignal,
+): Promise<ImportedPlaylist> {
+  const raw = await apiRequest<unknown>(
+    buildImportPath(seed.detailUrl, seed.sourceId, seed.dramaName),
+    { signal },
+  );
+  const playlist = normalizeImportedPlaylist(raw, seed);
+  if (!playlist.cover) {
+    playlist.cover = cleanUrl(seed.cover);
+  }
+  return playlist;
 }
 
-function hydratePlaylist(
-  data: Record<string, unknown>,
-  options: { resetEpisode?: boolean; persist?: boolean } = {},
-): void {
-  const playlist = normalizePlaylist(data);
-  dramaName.value = playlist.dramaName;
-  episodePanelTitle.value = playlist.episodePanelTitle;
-  episodeCountText.value = playlist.episodeCountText;
-  episodes.value = playlist.episodes;
-  episodeStatusMap.value = {};
-  endedAdvancedSrc = null;
-
-  if (data.sourceId) {
-    currentSourceId.value = String(data.sourceId);
-  }
-
-  if (options.resetEpisode) {
+function applyImportedPlaylist(data: ImportedPlaylist): void {
+  dramaName.value = data.dramaName;
+  detailUrl.value = data.detailUrl;
+  playerCover.value = data.cover;
+  currentSourceId.value = data.sourceId;
+  currentSourceName.value = data.sourceName;
+  sourceDetail.value = {
+    dramaName: data.dramaName,
+    detailUrl: data.detailUrl,
+    sources: data.sources,
+  };
+  episodes.value = data.episodes;
+  episodePanelTitle.value = data.episodePanelTitle;
+  episodeCountText.value = data.episodeCountText;
+  if (currentIndex.value >= data.episodes.length) {
     currentIndex.value = 0;
-    saveCurrentEpisode(0);
   }
+}
 
-  if (currentIndex.value >= playlist.episodes.length) {
-    currentIndex.value = 0;
-    saveCurrentEpisode(0);
-  }
+function seedFromRequest(request: PlayRequest): PlayerSeed {
+  return {
+    detailUrl: request.detailUrl,
+    dramaName: request.dramaName,
+    sourceId: request.sourceId,
+    episodeIndex: request.episodeIndex,
+    episodeNumber: request.episodeNumber,
+    episodeTitle: request.episodeTitle,
+    cover: request.cover,
+    kind: request.kind,
+  };
+}
 
-  if (options.persist !== false) {
-    persistCurrentPlaylist();
+function seedFromRecent(item: RecentPlayItem): PlayerSeed {
+  return {
+    detailUrl: item.detailUrl,
+    dramaName: item.dramaName,
+    sourceId: item.sourceId,
+    episodeIndex: item.episodeIndex,
+    episodeNumber: item.episodeNumber,
+    episodeTitle: item.episodeTitle,
+    cover: item.cover,
+    resumeRecent: item,
+    kind: "refresh",
+  };
+}
+
+function chooseInitialIndex(playlistEpisodes: Episode[], seed: PlayerSeed | null): number {
+  if (!seed) {
+    return 0;
   }
+  const matched = findMatchingEpisodeIndex(playlistEpisodes, {
+    index: seed.episodeIndex,
+    number: seed.episodeNumber,
+    title: seed.episodeTitle,
+  });
+  if (matched >= 0) {
+    return matched;
+  }
+  return Math.min(Math.max(0, seed.episodeIndex), Math.max(0, playlistEpisodes.length - 1));
+}
+
+function findResumeCandidate(index: number, episodeNumber: number, sourceId: string): RecentPlayItem | null {
+  const candidates = recentPlays.value.filter((item) => (
+    item.detailUrl === detailUrl.value && String(item.sourceId) === String(sourceId)
+  ));
+  return candidates.find((item) => item.episodeIndex === index)
+    || candidates.find((item) => item.episodeNumber === episodeNumber)
+    || null;
+}
+
+function shouldShowResumePrompt(recent: RecentPlayItem | null): boolean {
+  if (!recent) {
+    return false;
+  }
+  const progress = Number(recent.progressSeconds);
+  const total = Number(recent.durationSeconds);
+  return Number.isFinite(progress)
+    && Number.isFinite(total)
+    && total > 0
+    && progress >= 15
+    && progress < total
+    && total - progress > 30;
+}
+
+function waitForResumeChoice(progressSeconds: number): Promise<number | null> {
+  cancelPendingResume(null);
+  return new Promise((resolve) => {
+    resumeResolve = resolve;
+    resumePrompt.value = {
+      progressSeconds,
+      expiresAt: Date.now() + RESUME_PROMPT_MS,
+    };
+    resumeTimer = globalThis.setTimeout(() => {
+      resolveResumePrompt(progressSeconds);
+    }, RESUME_PROMPT_MS);
+  });
 }
 
 export function resolveResumePrompt(choice: number | null): void {
-  resolveResumeChoice?.(choice);
-}
-
-function chooseResumePosition(recentPlay: RecentPlayItem): Promise<number | null> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (time: number | null) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      resumePrompt.value = null;
-      resolveResumeChoice = null;
-      cancelResumeSelection = null;
-      resolve(time);
-    };
-    resolveResumeChoice = finish;
-    cancelResumeSelection = () => finish(null);
-    resumePrompt.value = { progressSeconds: recentPlay.progressSeconds };
-  });
-}
-
-export async function recordRecentPlay(
-  index: number,
-  progressSeconds = 0,
-  durationSeconds = 0,
-  snapshot: PlaybackSession | null = null,
-  options: { keepalive?: boolean } = {},
-): Promise<void> {
-  const episode = snapshot?.episode || episodes.value[index];
-  const detailUrl = String(snapshot?.detailUrl || sourceDetail.value?.detailUrl || "");
-  const sessionToken = token.value;
-  const sessionSerial = authSessionSerial.value;
-  const clearGeneration = getRecentClearGeneration();
-
-  if (!episode || !detailUrl || !sessionToken) {
+  if (!resumePrompt.value) {
     return;
   }
-
-  if (
-    snapshot
-    && (snapshot.token !== sessionToken
-      || snapshot.authSerial !== sessionSerial
-      || snapshot.clearGeneration !== clearGeneration
-      || snapshot.suppressed
-      || isPlaybackSuppressedForUrl(detailUrl))
-  ) {
-    return;
-  }
-
-  const payload = {
-    detailUrl,
-    dramaName: snapshot?.dramaName || dramaName.value,
-    sourceId: snapshot?.sourceId ?? currentSourceId.value,
-    episodeIndex: index,
-    episodeNumber: episode.number,
-    episodeTitle: episode.title,
-    progressSeconds,
-    durationSeconds,
-  };
-
-  try {
-    await enqueueRecentMutation(async () => {
-      if (
-        token.value !== sessionToken
-        || authSessionSerial.value !== sessionSerial
-        || isRecentWriteBlocked(detailUrl, clearGeneration)
-        || isPlaybackSuppressedForUrl(detailUrl)
-      ) {
-        return;
-      }
-
-      const data = await apiRequest<{ item?: unknown }>("/api/recent-plays", {
-        method: "PUT",
-        body: payload,
-        keepalive: Boolean(options.keepalive),
-      });
-
-      if (
-        token.value !== sessionToken
-        || authSessionSerial.value !== sessionSerial
-        || isRecentWriteBlocked(detailUrl, clearGeneration)
-        || !data.item
-      ) {
-        return;
-      }
-
-      commitSyncedRecentPlay(data.item, clearGeneration, detailUrl);
-    });
-  } catch (error) {
-    if (
-      token.value === sessionToken
-      && authSessionSerial.value === sessionSerial
-      && currentIndex.value === index
-    ) {
-      const err = error as Error;
-      setSourceStatus(`播放正常，最近记录同步失败：${err.message}`, "warn");
-    }
-  }
+  cancelPendingResume(choice);
 }
 
-export function savePlaybackProgress({ force = false, keepalive = false } = {}): Promise<void> | undefined {
-  const session = playbackSession;
-  if (
-    !session?.ready
-    || session.serial !== resolveSerial
-    || session.suppressed
-    || isPlaybackSuppressedForUrl(session.detailUrl)
-    || session.token !== token.value
-    || session.authSerial !== authSessionSerial.value
-    || !mediaPlayerEl
-  ) {
-    return undefined;
-  }
-
-  const progress = readPlaybackProgress(mediaPlayerEl);
-  if (!progress || mediaPlayerEl.dataset.playbackUrl !== session.mediaUrl) {
-    return undefined;
-  }
-
-  const now = Date.now();
-  if ((!force && now - session.lastSavedAt < 10000) || progress.currentTime === session.lastSavedTime) {
-    return undefined;
-  }
-
-  session.lastSavedAt = now;
-  session.lastSavedTime = progress.currentTime;
-  return recordRecentPlay(session.index, progress.currentTime, progress.duration, session, { keepalive });
-}
-
-export function cancelPlaybackTasks({ save = true } = {}): Promise<void> | undefined {
-  const saved = save ? savePlaybackProgress({ force: true }) : undefined;
-  playbackSession?.quality?.dispose();
-  playbackSession = null;
-  playbackReady.value = false;
-  playbackMonitor.stop();
+function stopAutoplayCountdown(): void {
+  clearAutoplayTimer();
   autoplayCountdown.value = null;
-  cancelResumeSelection?.();
-  cancelResumeSelection = null;
-  resolveResumeChoice = null;
-  resumePrompt.value = null;
-  return saved;
-}
-
-export async function playEpisode(
-  index: number,
-  shouldAutoplay: boolean,
-  options: { resume?: boolean; fromUserSelect?: boolean } = {},
-): Promise<void> {
-  const episode = episodes.value[index];
-  if (!episode || !token.value) {
-    return;
-  }
-
-  const previousSave = cancelPlaybackTasks();
-  activePlaybackFallbackKey = "";
-  endedAdvancedSrc = null;
-  resolveSerial += 1;
-  const requestSerial = resolveSerial;
-  activePlaybackController?.abort();
-  const playbackController = new AbortController();
-  activePlaybackController = playbackController;
-
-  const detailUrl = sourceDetail.value?.detailUrl || "";
-  if (options.fromUserSelect !== false && detailUrl) {
-    clearPlaybackSuppression(detailUrl);
-  }
-
-  const session: PlaybackSession = {
-    serial: requestSerial,
-    index,
-    episode,
-    detailUrl,
-    dramaName: dramaName.value,
-    sourceId: currentSourceId.value,
-    token: token.value,
-    authSerial: authSessionSerial.value,
-    clearGeneration: getRecentClearGeneration(),
-    ready: false,
-    lastSavedAt: 0,
-    lastSavedTime: null,
-    autoTicketIssued: false,
-  };
-  session.quality = createSourceQualitySession({
-    apiRequest,
-    detailUrl: session.detailUrl,
-    sourceId: session.sourceId,
-  });
-  playbackSession = session;
-
-  currentIndex.value = index;
-  saveCurrentEpisode(index);
-  clearUnifiedMediaSource(mediaPlayerEl);
-  surfaceMode.value = "video";
-  iframeSrc.value = "about:blank";
-  playbackPhase.value = "resolving";
-  nowTitle.value = `${episode.title} · 正在解析`;
-  playerStatus.value = "正在解析播放地址…";
-  playerStatusState.value = "resolving";
-  updateEpisodeStatus(index, "resolving");
-  setSourceStatus("正在准备播放…");
-  showRecoveryActions.value = false;
-  playbackMonitor.start({ session, phase: "播放准备" });
-
-  try {
-    await previousSave;
-    if (requestSerial !== resolveSerial) {
-      return;
-    }
-    if (!episode.url) {
-      throw new Error("本集缺少播放地址，请重新导入片源");
-    }
-
-    let recent: RecentPlayItem | undefined;
-    if (options.resume !== false && supportsDirectVideo(episode) && session.detailUrl) {
-      recent = recentPlays.value.find((item) => item.detailUrl === session.detailUrl);
-      try {
-        const data = await apiRequest<{ items?: unknown }>("/api/recent-plays", {
-          signal: playbackController.signal,
-        });
-        recent = normalizeRecentPlays(data.items).find((item) => item.detailUrl === session.detailUrl);
-      } catch (error) {
-        const err = error as Error;
-        if (err.name === "AbortError") {
-          throw err;
-        }
-      }
-    }
-
-    if (requestSerial !== resolveSerial) {
-      return;
-    }
-    playbackMonitor.stop();
-
-    let startTime = 0;
-    let effectiveAutoplay = shouldAutoplay;
-    if (recent && shouldShowResumePrompt(recent, index, session.sourceId)) {
-      cancelResumeSelection?.();
-      const chosenTime = await chooseResumePosition(recent);
-      if (chosenTime === null || requestSerial !== resolveSerial || playbackSession !== session) {
-        return;
-      }
-      startTime = chosenTime;
-      effectiveAutoplay = true;
-    }
-
-    if (requestSerial !== resolveSerial || playbackSession !== session) {
-      return;
-    }
-
-    nowTitle.value = episode.title;
-    playerStatus.value = "已就绪";
-    playerStatusState.value = "ready";
-    playbackPhase.value = "ready";
-    updateEpisodeStatus(index, "ready");
-    setSourceStatus("");
-
-    const hlsMediaUrl = getHlsMediaUrl(episode);
-    const directVideoUrl = hlsMediaUrl || (isDirectVideoUrl(episode.url) ? episode.url : "");
-
-    if (directVideoUrl) {
-      surfaceMode.value = "video";
-      playbackMonitor.start({ session, phase: "视频加载" });
-      const intent = beginPlaybackIntent();
-      void loadUnifiedMediaPlayer().then(
-        (playerModule) => {
-          if (
-            !isCurrentPlaybackIntent(intent)
-            || requestSerial !== resolveSerial
-            || playbackSession !== session
-            || !mediaPlayerEl
-          ) {
-            return;
-          }
-
-          playerModule.setUnifiedMediaSource(mediaPlayerEl, directVideoUrl, {
-            autoplay: effectiveAutoplay,
-            startTime,
-            onReady() {
-              if (playbackSession !== session || requestSerial !== resolveSerial) {
-                return;
-              }
-              restorePlaybackRate();
-              session.ready = true;
-              playbackReady.value = true;
-              session.mediaUrl = mediaPlayerEl?.dataset.playbackUrl || "";
-              playbackMonitor.stop();
-              showRecoveryActions.value = false;
-              playbackPhase.value = effectiveAutoplay ? "playing" : "ready";
-              const progress = readPlaybackProgress(mediaPlayerEl);
-              void recordRecentPlay(index, startTime, progress?.duration || 0, session);
-              session.lastSavedAt = Date.now();
-              session.lastSavedTime = startTime;
-            },
-            onError(error) {
-              if (mediaPlayerEl?.dataset.playbackUrl !== directVideoUrl) {
-                return;
-              }
-              const message = error.message || "播放失败";
-              nowTitle.value = `${episode.title} · ${message}`;
-              playerStatus.value = message;
-              playerStatusState.value = "error";
-              playbackPhase.value = "error";
-              updateEpisodeStatus(index, "error");
-              clearUnifiedMediaSource(mediaPlayerEl);
-              handlePlaybackError({
-                episodeUrl: episode.url,
-                index,
-                mediaUrl: directVideoUrl,
-                sourceId: String(currentSourceId.value || ""),
-                error,
-              });
-            },
-          });
-        },
-        (error) => {
-          if (!isCurrentPlaybackIntent(intent) || requestSerial !== resolveSerial) {
-            return;
-          }
-          playbackMonitor.stop();
-          nowTitle.value = `${episode.title} · 播放器加载失败`;
-          playerStatus.value = "播放器加载失败，请检查网络后重试";
-          playerStatusState.value = "error";
-          playbackPhase.value = "error";
-          updateEpisodeStatus(index, "error");
-          handlePlaybackError({
-            episodeUrl: episode.url,
-            index,
-            mediaUrl: directVideoUrl,
-            sourceId: String(currentSourceId.value || ""),
-            error: error as Error & { code?: string },
-          });
-        },
-      );
-    } else {
-      playbackMonitor.stop();
-      surfaceMode.value = "iframe";
-      iframeSrc.value = episode.url;
-      playbackPhase.value = "playing";
-      void recordRecentPlay(index, 0, 0, session);
-    }
-  } catch (error) {
-    const err = error as Error;
-    if (requestSerial !== resolveSerial || err.name === "AbortError") {
-      return;
-    }
-    playbackMonitor.stop();
-    session.quality?.failure();
-    const message = err.message || "播放准备失败";
-    playbackPhase.value = "error";
-    nowTitle.value = `${episode.title} · ${message}`;
-    playerStatus.value = message;
-    playerStatusState.value = "error";
-    updateEpisodeStatus(index, "error");
-    setSourceStatus(message, "warn");
-    showRecoveryActions.value = true;
-  } finally {
-    if (activePlaybackController === playbackController) {
-      activePlaybackController = null;
-    }
-  }
-}
-
-export function playEpisodeByOffset(offset: number): void {
-  const index = currentIndex.value;
-  const total = episodes.value.length;
-  const target = index + offset;
-  if (switchingSourceId.value || episodesLoading.value
-    || !Number.isInteger(index) || index < 0 || index >= total
-    || !Number.isInteger(target) || target < 0 || target >= total) {
-    return;
-  }
-  episodeSheetOpen.value = false;
-  void playEpisode(target, true, { resume: false });
-}
-
-export function playPreviousEpisode(): void {
-  playEpisodeByOffset(-1);
-}
-
-export function playNextEpisode(): void {
-  playEpisodeByOffset(1);
-}
-
-export function retryCurrentEpisode(): void {
-  void playEpisode(currentIndex.value, true);
-}
-
-export function switchToAlternateSource(): void {
-  const alternate = sourceDetail.value?.sources.find(
-    (item) => String(item.sourceId) !== String(currentSourceId.value),
-  );
-  if (alternate) {
-    void switchSource(alternate.sourceId);
-  } else {
-    setSourceStatus("暂无其他播放源，请重试本集或返回搜索", "warn");
-  }
-}
-
-export function handleMediaTimeUpdate(): void {
-  const session = playbackSession;
-  if (!mediaPlayerEl) {
-    return;
-  }
-  const progress = readPlaybackProgress(mediaPlayerEl);
-  if (
-    !session?.ready
-    || !progress
-    || session.serial !== resolveSerial
-    || mediaPlayerEl.dataset.playbackUrl !== session.mediaUrl
-  ) {
-    return;
-  }
-  const media = (mediaPlayerEl.provider?.video ?? mediaPlayerEl) as HTMLMediaElement | MediaPlayerElement;
-  session.quality?.observe({
-    ...progress,
-    paused: media.paused,
-    seeking: "seeking" in media ? Boolean(media.seeking) : false,
-    playbackRate: "playbackRate" in media ? Number(media.playbackRate || 1) : 1,
-  });
-  // 进度到 85% 且时长足够时静默存入本集票根；同剧同集同日由 store 内去重。
-  if (
-    !session.autoTicketIssued
-    && progress.duration >= 60
-    && progress.currentTime >= progress.duration * 0.85
-  ) {
-    session.autoTicketIssued = true;
-    const duty = typeof companionDuty !== "undefined" ? companionDuty.value : "dual";
-    const moodCounts = typeof getCurrentEpisodeMoods === "function" ? getCurrentEpisodeMoods() : {};
-    issueTicket({
-      dramaName: session.dramaName,
-      episodeTitle: session.episode.title,
-      companion: duty,
-      moodCounts,
-      silent: true,
-    });
-  }
-  void savePlaybackProgress();
-}
-
-export function handleMediaPause(): void {
-  if (playbackPhase.value === "playing") playbackPhase.value = "ready";
-  playbackSession?.quality?.resetObservation();
-  void savePlaybackProgress({ force: true });
-}
-
-export function handleMediaSeekingOrWaiting(): void {
-  playbackSession?.quality?.resetObservation();
-}
-
-export function handleMediaPlay(): void {
-  autoplayCountdown.value = null;
-  if (playbackSession?.ready) {
-    playbackPhase.value = "playing";
-  }
-}
-
-export function confirmAutoplayNext(): void {
-  const active = autoplayCountdown.value;
-  autoplayCountdown.value = null;
-  if (
-    !active
-    || !playbackSession?.ready
-    || playbackSession.serial !== active.sessionSerial
-    || playbackSession.serial !== resolveSerial
-    || !token.value
-    || route.value !== "play"
-  ) {
-    return;
-  }
-  void playEpisode(active.nextIndex, true, { resume: false });
 }
 
 export function cancelAutoplayCountdown(): void {
-  autoplayCountdown.value = null;
-  if (playbackSession?.ready) {
+  const hadCountdown = Boolean(autoplayCountdown.value);
+  stopAutoplayCountdown();
+  if (hadCountdown && currentSession && !playerError.value) {
     playbackPhase.value = "ready";
   }
 }
 
-function celebrateSeriesEnd(): void {
-  setSourceStatus("已经是最后一集了", "warn");
-  showToast("全剧终啦，这一路的票根都帮你收好了", "ok", {
-    durationMs: 6000,
-    actionLabel: "查看票根",
-    onAction: () => openLibrarySheet("journal"),
-  });
-  if (!quietMode.value) {
-    emitFanBurst({
-      palette: ["#ff4f9a", "#9567c7", "#ffd166", "#49a86b"],
-      shape: "confetti",
-      count: 34,
-    });
+function disposeMedia(): void {
+  mediaSerial += 1;
+  attachedEpoch = -1;
+  if (currentEngine) {
+    currentEngine.destroy();
+    currentEngine = null;
+  }
+  try {
+    videoElement?.pause();
+  } catch {
+    // 媒体元素已卸载时忽略。
+  }
+  canSeek.value = false;
+  isBuffering.value = false;
+  isPlaying.value = false;
+}
+
+function unbindVideoEvents(video: HTMLVideoElement): void {
+  video.removeEventListener("timeupdate", handleVideoTimeUpdate);
+  video.removeEventListener("loadedmetadata", handleVideoLoadedMetadata);
+  video.removeEventListener("play", handleVideoPlay);
+  video.removeEventListener("pause", handleVideoPause);
+  video.removeEventListener("waiting", handleVideoWaiting);
+  video.removeEventListener("playing", handleVideoPlaying);
+  video.removeEventListener("seeking", handleVideoSeeking);
+  video.removeEventListener("seeked", handleVideoSeeked);
+  video.removeEventListener("ended", handleVideoEnded);
+}
+
+function bindVideoEvents(video: HTMLVideoElement): void {
+  unbindVideoEvents(video);
+  video.addEventListener("timeupdate", handleVideoTimeUpdate);
+  video.addEventListener("loadedmetadata", handleVideoLoadedMetadata);
+  video.addEventListener("play", handleVideoPlay);
+  video.addEventListener("pause", handleVideoPause);
+  video.addEventListener("waiting", handleVideoWaiting);
+  video.addEventListener("playing", handleVideoPlaying);
+  video.addEventListener("seeking", handleVideoSeeking);
+  video.addEventListener("seeked", handleVideoSeeked);
+  video.addEventListener("ended", handleVideoEnded);
+}
+
+export function attachVideoElement(video: HTMLVideoElement): void {
+  if (videoElement !== video) {
+    if (videoElement) {
+      unbindVideoEvents(videoElement);
+    }
+    videoElement = video;
+    bindVideoEvents(video);
+  }
+  if (currentSession && surfaceMode.value === "video" && mediaEpoch.value !== attachedEpoch) {
+    void startAttachedMedia();
   }
 }
 
-export function handlePlaybackEnded(): void {
-  if (playbackPhase.value === "playing") playbackPhase.value = "ready";
-  if (!mediaPlayerEl) {
+export function detachVideoElement(video?: HTMLVideoElement): void {
+  if (video && video !== videoElement) {
     return;
   }
-  const media = (mediaPlayerEl.provider?.video ?? mediaPlayerEl) as HTMLMediaElement | MediaPlayerElement;
-  const duration = Number(media.duration);
-  const currentTime = Number(media.currentTime);
+  mediaSerial += 1;
+  attachedEpoch = -1;
+  if (currentEngine) {
+    currentEngine.destroy();
+    currentEngine = null;
+  }
+  if (videoElement) {
+    unbindVideoEvents(videoElement);
+  }
+  videoElement = null;
+  canSeek.value = false;
+  isBuffering.value = false;
+  isPlaying.value = false;
+}
 
-  if (!Number.isFinite(duration) || duration <= 0) {
-    return;
-  }
-  if (!Number.isFinite(currentTime) || currentTime < duration - 1.5) {
-    return;
-  }
-
-  const endedSrc =
-    ("currentSrc" in media ? media.currentSrc : "")
-    || (typeof media.src === "string" ? media.src : "")
-    || mediaPlayerEl.dataset.playbackUrl
-    || "";
-  if (!endedSrc || endedSrc === endedAdvancedSrc) {
-    return;
-  }
-  if (!playbackSession?.ready || playbackSession.serial !== resolveSerial) {
+async function startAttachedMedia(): Promise<void> {
+  const session = currentSession;
+  const video = videoElement;
+  const episode = session ? episodes.value[session.index] : null;
+  if (!session || !video || !episode || surfaceMode.value !== "video") {
     return;
   }
 
-  void savePlaybackProgress({ force: true });
+  const serial = ++mediaSerial;
+  const epoch = mediaEpoch.value;
+  attachedEpoch = epoch;
+  const surface = resolveEpisodeSurface(episode);
+  if (!surface.playable || surface.mode !== "video") {
+    setPlayerFailure("本集缺少可播放的视频地址");
+    return;
+  }
+
+  playbackPhase.value = "resolving";
+  playerReady.value = false;
+  canSeek.value = false;
+  setStatus("正在铺设星幕…");
+  if (currentEngine) {
+    currentEngine.destroy();
+    currentEngine = null;
+  }
+
+  try {
+    const engine = await createVideoEngine({
+      video,
+      src: surface.src,
+      hls: surface.hls,
+      startTime: pendingStartTime,
+      autoplay: true,
+      onReady: () => {
+        if (currentSession !== session || serial !== mediaSerial) {
+          return;
+        }
+        playerReady.value = true;
+        canSeek.value = true;
+        duration.value = Number.isFinite(video.duration) ? video.duration : 0;
+        playbackPhase.value = video.paused ? "ready" : "playing";
+        isBuffering.value = video.readyState < 3;
+        setStatus(video.paused ? "已就绪，点击播放" : "正在播放");
+        try {
+          video.playbackRate = playbackRate.value;
+        } catch {
+          // 原生播放器可能尚未接受倍速。
+        }
+      },
+      onError: (error) => handleMediaFailure(session, serial, error.message, error.code),
+      onSeekStall: (error) => handleMediaFailure(session, serial, error.message, error.code),
+      onAutoplayBlocked: () => {
+        if (currentSession !== session || serial !== mediaSerial) {
+          return;
+        }
+        playbackPhase.value = "ready";
+        isPlaying.value = false;
+        isBuffering.value = false;
+        setStatus("点击画面开始播放", "warn");
+      },
+    });
+
+    if (currentSession !== session || serial !== mediaSerial || epoch !== mediaEpoch.value) {
+      engine.destroy();
+      return;
+    }
+    currentEngine = engine;
+    engine.setPlaybackRate(playbackRate.value);
+  } catch (error) {
+    if (currentSession !== session || serial !== mediaSerial) {
+      return;
+    }
+    handleMediaFailure(
+      session,
+      serial,
+      error instanceof Error ? error.message : "播放内核加载失败",
+      "MEDIA_ENGINE_ERROR",
+    );
+  }
+}
+
+function bindLifecycle(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.addEventListener("pagehide", handlePageHide);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+}
+
+function unbindLifecycle(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.removeEventListener("pagehide", handlePageHide);
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+}
+
+function handlePageHide(): void {
+  void persistProgress({ force: true, keepalive: true });
+}
+
+function handleVisibilityChange(): void {
+  if (document.visibilityState === "hidden") {
+    void persistProgress({ force: true, keepalive: true });
+  }
+}
+
+function isActiveMediaEvent(): boolean {
+  return Boolean(
+    playerMounted
+    && currentSession
+    && attachedEpoch >= 0
+    && attachedEpoch === mediaEpoch.value,
+  );
+}
+
+function handleVideoLoadedMetadata(): void {
+  const video = videoElement;
+  if (!video || !isActiveMediaEvent()) {
+    return;
+  }
+  duration.value = Number.isFinite(video.duration) ? video.duration : 0;
+  if (video.duration > 0) {
+    canSeek.value = true;
+  }
+  try {
+    video.playbackRate = playbackRate.value;
+  } catch {
+    // 忽略。
+  }
+}
+
+function handleVideoTimeUpdate(): void {
+  const session = currentSession;
+  const video = videoElement;
+  if (!session || !video || !isActiveMediaEvent()) {
+    return;
+  }
+  const time = Number(video.currentTime);
+  const total = Number(video.duration);
+  if (Number.isFinite(time) && time >= 0) {
+    currentTime.value = time;
+  }
+  if (Number.isFinite(total) && total > 0) {
+    duration.value = total;
+  }
+  session.quality?.observe({
+    currentTime: time,
+    playbackRate: video.playbackRate || 1,
+    paused: video.paused,
+    seeking: video.seeking,
+  });
+  if (!session.initialRecorded && time >= 0.5) {
+    session.initialRecorded = true;
+    void persistProgress({ force: true });
+  } else {
+    void persistProgress();
+  }
+  maybeAutoTicket(session, time, total);
+}
+
+function maybeAutoTicket(session: PlaybackSession, time: number, total: number): void {
+  if (
+    session.autoTicketIssued
+    || !Number.isFinite(total) || total <= 0
+    || !Number.isFinite(time) || time < total * AUTO_TICKET_RATIO
+  ) {
+    return;
+  }
+  session.autoTicketIssued = true;
+  const summary = currentMoodSummary();
+  issueTicket({
+    detailUrl: session.detailUrl,
+    dramaName: session.dramaName,
+    episodeNumber: session.episode.number,
+    episodeTitle: session.episode.title,
+    progressSeconds: time,
+    durationSeconds: total,
+    ...(summary ? { mood: summary.mood, moodCount: summary.count } : {}),
+    silent: true,
+  });
+  pushCompanionWhisper("本集星光进度已过 65%，纪念票根悄悄打孔收好啦。");
+}
+
+function handleVideoPlay(): void {
+  if (!isActiveMediaEvent()) {
+    return;
+  }
+  isPlaying.value = true;
+  isBuffering.value = false;
+  stopAutoplayCountdown();
+  if (!playerError.value) {
+    playbackPhase.value = "playing";
+    setStatus("正在播放");
+  }
+}
+
+function handleVideoPause(): void {
+  if (!isActiveMediaEvent() || !currentSession) {
+    return;
+  }
+  isPlaying.value = false;
+  currentSession.quality?.resetObservation();
+  if (!playerError.value && playbackPhase.value === "playing") {
+    playbackPhase.value = "ready";
+    setStatus("已暂停");
+  }
+  void persistProgress({ force: true });
+}
+
+function handleVideoWaiting(): void {
+  if (!isActiveMediaEvent() || !currentSession) {
+    return;
+  }
+  isBuffering.value = true;
+  currentSession.quality?.resetObservation();
+}
+
+function handleVideoPlaying(): void {
+  if (!isActiveMediaEvent()) {
+    return;
+  }
+  isBuffering.value = false;
+  isPlaying.value = true;
+}
+
+function handleVideoSeeking(): void {
+  if (!isActiveMediaEvent() || !currentSession) {
+    return;
+  }
+  currentSession.quality?.resetObservation();
+  isBuffering.value = true;
+}
+
+function handleVideoSeeked(): void {
+  if (!isActiveMediaEvent()) {
+    return;
+  }
+  isBuffering.value = false;
+}
+
+function handleVideoEnded(): void {
+  if (!isActiveMediaEvent()) {
+    return;
+  }
+  handlePlaybackEnded();
+}
+
+async function persistProgress({
+  force = false,
+  keepalive = false,
+}: { force?: boolean; keepalive?: boolean } = {}): Promise<void> {
+  const session = currentSession;
+  const video = videoElement;
+  if (
+    !session
+    || !video
+    || !isActiveMediaEvent()
+    || isPlaybackSuppressedForUrl(session.detailUrl)
+  ) {
+    return;
+  }
+  const time = Number(video.currentTime);
+  const total = Number(video.duration);
+  if (!Number.isFinite(time) || time < 0 || !Number.isFinite(total) || total <= 0) {
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - session.lastSavedAt < PROGRESS_SAVE_MS) {
+    return;
+  }
+  if (session.lastSavedTime !== null && Math.abs(session.lastSavedTime - time) < 0.25) {
+    return;
+  }
+  session.lastSavedAt = now;
+  session.lastSavedTime = time;
+  const sessionToken = token.value;
+  const sessionSerial = authSessionSerial.value;
+  try {
+    await saveRecentPlay({
+      detailUrl: session.detailUrl,
+      dramaName: session.dramaName,
+      sourceId: session.sourceId,
+      episodeIndex: session.index,
+      episodeNumber: session.episode.number,
+      episodeTitle: session.episode.title,
+      cover: session.cover,
+      progressSeconds: time,
+      durationSeconds: total,
+      keepalive,
+    });
+  } catch (error) {
+    if (playerMounted && token.value === sessionToken && authSessionSerial.value === sessionSerial) {
+      setStatus(`播放正常，进度同步稍后重试${error instanceof Error ? `：${error.message}` : ""}`, "warn");
+    }
+  }
+}
+
+export function savePlaybackProgress(
+  options: { force?: boolean; keepalive?: boolean } = { force: true },
+): void {
+  void persistProgress({ force: options.force !== false, keepalive: Boolean(options.keepalive) });
+}
+
+function handleMediaFailure(
+  session: PlaybackSession,
+  serial: number,
+  message: string,
+  code: string,
+): void {
+  if (currentSession !== session || serial !== mediaSerial) {
+    return;
+  }
+  session.quality?.failure();
+  isPlaying.value = false;
+  isBuffering.value = false;
+  canSeek.value = false;
+  const cleaned = message || "播放失败，请切换播放源";
+  playerError.value = cleaned;
+
+  const fallback = findDyttCloudFallback({
+    detailUrl: sourceDetail.value?.detailUrl || session.detailUrl,
+    currentSourceId: session.sourceId,
+    sources: sourceDetail.value?.sources,
+  });
+  const fallbackKey = [session.detailUrl, session.sourceId, session.episode.number, code].join("|");
+  if (fallback?.sourceId && !fallbackAttempts.has(fallbackKey)) {
+    fallbackAttempts.add(fallbackKey);
+    session.fallbackKey = fallbackKey;
+    setStatus("直连播放失败，正在自动切换电影天堂云…", "warn");
+    playbackPhase.value = "resolving";
+    void switchSource(fallback.sourceId, {
+      automatic: true,
+      keepEpisode: {
+        index: session.index,
+        number: session.episode.number,
+        title: session.episode.title,
+      },
+    });
+    return;
+  }
+
+  setPlayerFailure(code === "HLS_SEEK_STALL"
+    ? "跳转后长时间没有恢复，播放地址可能已失效，请重试或切换播放源"
+    : cleaned);
+}
+
+async function startEpisode(
+  index: number,
+  {
+    allowResume = false,
+    resumeCandidate = null,
+    startAt = 0,
+  }: {
+    allowResume?: boolean;
+    resumeCandidate?: RecentPlayItem | null;
+    startAt?: number;
+  } = {},
+): Promise<void> {
+  if (!playerMounted) {
+    return;
+  }
+  const episode = episodes.value[index];
+  if (!episode) {
+    return;
+  }
+  const serial = ++playbackSerial;
+  stopAutoplayCountdown();
+  cancelPendingResume(null);
+  await persistProgress({ force: true });
+  if (serial !== playbackSerial || !playerMounted) {
+    return;
+  }
+
+  currentSession?.quality?.dispose();
+  currentSession = null;
+  updateVideoSurface();
+  disposeMedia();
+  currentIndex.value = index;
+  playerError.value = "";
+  playerReady.value = false;
+  canSeek.value = false;
+  currentTime.value = Math.max(0, startAt);
+  duration.value = 0;
+  isPlaying.value = false;
+  isBuffering.value = true;
+  setStatus("正在准备播放…");
+  playbackPhase.value = "resolving";
+
+  const surface = resolveEpisodeSurface(episode);
+  if (!surface.playable) {
+    setPlayerFailure("本集缺少可用播放地址，请切换播放源或重新导入");
+    isBuffering.value = false;
+    return;
+  }
+  surfaceMode.value = surface.mode;
+  if (surface.mode === "iframe") {
+    iframeSrc.value = surface.src;
+    isBuffering.value = false;
+    playerReady.value = true;
+    playbackPhase.value = "ready";
+    isPlaying.value = false;
+    canSeek.value = false;
+    currentSession = {
+      serial,
+      index,
+      episode,
+      detailUrl: detailUrl.value,
+      dramaName: dramaName.value,
+      cover: playerCover.value,
+      sourceId: currentSourceId.value,
+      sourceName: currentSourceName.value,
+      quality: null,
+      lastSavedAt: 0,
+      lastSavedTime: null,
+      initialRecorded: false,
+      autoTicketIssued: false,
+      endedHandled: false,
+      fallbackKey: "",
+    };
+    setStatus("网页播放源 · 使用源站控件");
+    return;
+  }
+
+  iframeSrc.value = "about:blank";
+  let chosenStart = Math.max(0, startAt);
+  if (allowResume && shouldShowResumePrompt(resumeCandidate)) {
+    setStatus(`上次看到 ${formatMediaTime(resumeCandidate!.progressSeconds)}`);
+    playbackPhase.value = "resolving";
+    const choice = await waitForResumeChoice(resumeCandidate!.progressSeconds);
+    if (serial !== playbackSerial || !playerMounted) {
+      return;
+    }
+    if (choice === null) {
+      return;
+    }
+    chosenStart = Math.max(0, choice);
+    playbackPhase.value = "resolving";
+    setStatus("正在准备播放…");
+  }
+
+  const quality = createSourceQualitySession({
+    apiRequest,
+    detailUrl: detailUrl.value,
+    sourceId: currentSourceId.value,
+  });
+  currentSession = {
+    serial,
+    index,
+    episode,
+    detailUrl: detailUrl.value,
+    dramaName: dramaName.value,
+    cover: playerCover.value,
+    sourceId: currentSourceId.value,
+    sourceName: currentSourceName.value,
+    quality,
+    lastSavedAt: 0,
+    lastSavedTime: null,
+    initialRecorded: false,
+    autoTicketIssued: false,
+    endedHandled: false,
+    fallbackKey: "",
+  };
+  pendingStartTime = chosenStart;
+  currentTime.value = chosenStart;
+  mediaEpoch.value += 1;
+}
+
+function updateVideoSurface(): void {
+  const episode = episodes.value[currentIndex.value];
+  if (!episode) {
+    surfaceMode.value = "video";
+    iframeSrc.value = "about:blank";
+    return;
+  }
+  const surface = resolveEpisodeSurface(episode);
+  surfaceMode.value = surface.mode;
+  iframeSrc.value = surface.mode === "iframe" ? surface.src : "about:blank";
+}
+
+async function loadSeed(seed: PlayerSeed, lifecycle: number): Promise<void> {
+  activeSeed = seed;
+  activeImportController?.abort();
+  const controller = new AbortController();
+  activeImportController = controller;
+  playerError.value = "";
+  playbackPhase.value = "importing";
+  playerReady.value = false;
+  isBuffering.value = true;
+  canSeek.value = false;
+  setStatus("正在导入播放列表…");
+  try {
+    const data = await requestPlaylist(seed, controller.signal);
+    if (lifecycle !== lifecycleSerial || controller.signal.aborted) {
+      return;
+    }
+    applyImportedPlaylist(data);
+    const index = chooseInitialIndex(data.episodes, seed);
+    currentIndex.value = index;
+    const episode = data.episodes[index];
+    const recent = seed.resumeRecent || findResumeCandidate(index, episode.number, data.sourceId);
+    isBuffering.value = false;
+    await startEpisode(index, {
+      allowResume: true,
+      resumeCandidate: recent,
+      startAt: 0,
+    });
+  } catch (error) {
+    if (lifecycle !== lifecycleSerial || controller.signal.aborted) {
+      return;
+    }
+    const name = (error as Error)?.name;
+    if (name === "AbortError") {
+      return;
+    }
+    isBuffering.value = false;
+    setPlayerFailure(error instanceof Error ? error.message : "播放列表导入失败");
+  } finally {
+    if (activeImportController === controller) {
+      activeImportController = null;
+    }
+  }
+}
+
+export async function mountPlayer(): Promise<void> {
+  if (playerMounted) {
+    return;
+  }
+  playerMounted = true;
+  const lifecycle = ++lifecycleSerial;
+  const request = takePlayRequest();
+  playerOriginRoute.value = originForKind(request?.kind || "refresh");
+  activeSeed = null;
+  fallbackAttempts.clear();
+  currentSession = null;
+  currentEngine = null;
+  videoElement = null;
+  mediaEpoch.value = 0;
+  attachedEpoch = -1;
+  pendingStartTime = 0;
+  dramaName.value = "";
+  detailUrl.value = "";
+  playerCover.value = "";
+  sourceDetail.value = null;
+  currentSourceId.value = "";
+  currentSourceName.value = "";
+  episodes.value = [];
+  currentIndex.value = 0;
+  surfaceMode.value = "video";
+  iframeSrc.value = "about:blank";
+  currentTime.value = 0;
+  duration.value = 0;
+  isPlaying.value = false;
+  isBuffering.value = true;
+  canSeek.value = false;
+  playerReady.value = false;
+  playerError.value = "";
+  switchingSourceId.value = "";
+  stopAutoplayCountdown();
+  cancelPendingResume(null);
+  bindLifecycle();
+
+  await Promise.all([
+    loadRecentPlays({ loading: false }).catch(() => undefined),
+    loadWatchlist({ loading: false }).catch(() => undefined),
+  ]);
+  if (lifecycle !== lifecycleSerial || !playerMounted) {
+    return;
+  }
+
+  let seed: PlayerSeed | null = request ? seedFromRequest(request) : null;
+  if (!seed) {
+    const recent = recentPlays.value[0];
+    if (recent) {
+      seed = seedFromRecent(recent);
+    }
+  }
+  if (!seed) {
+    isBuffering.value = false;
+    setPlayerFailure("还没有可以播放的剧集，回星光大厅挑一部吧");
+    return;
+  }
+  await loadSeed(seed, lifecycle);
+}
+
+export function unmountPlayer(): void {
+  if (!playerMounted) {
+    return;
+  }
+  void persistProgress({ force: true, keepalive: true });
+  playerMounted = false;
+  lifecycleSerial += 1;
+  playbackSerial += 1;
+  mediaSerial += 1;
+  sourceSwitchSerial += 1;
+  activeImportController?.abort();
+  activeImportController = null;
+  activeSourceSwitchController?.abort();
+  activeSourceSwitchController = null;
+  stopAutoplayCountdown();
+  cancelPendingResume(null);
+  currentSession?.quality?.dispose();
+  currentSession = null;
+  disposeMedia();
+  if (videoElement) {
+    unbindVideoEvents(videoElement);
+  }
+  videoElement = null;
+  unbindLifecycle();
+  clearCompanionMood();
+  playerReady.value = false;
+  isPlaying.value = false;
+  isBuffering.value = false;
+  canSeek.value = false;
+  playbackPhase.value = "idle";
+}
+
+export function goBackFromPlayer(): void {
+  void persistProgress({ force: true, keepalive: true });
+  setRoute(playerOriginRoute.value);
+}
+
+export function retryPlayerLoad(): void {
+  if (!activeSeed || !playerMounted) {
+    return;
+  }
+  void loadSeed(activeSeed, lifecycleSerial);
+}
+
+export function retryCurrentEpisode(): void {
+  if (episodes.value.length === 0) {
+    retryPlayerLoad();
+    return;
+  }
+  const startAt = Math.max(0, currentTime.value);
+  void startEpisode(currentIndex.value, { startAt });
+}
+
+export function playEpisodeByIndex(index: number): void {
+  if (switchingSourceId.value || index < 0 || index >= episodes.value.length) {
+    return;
+  }
+  void startEpisode(index);
+}
+
+export function playPreviousEpisode(): void {
+  if (!hasPreviousEpisode.value) {
+    return;
+  }
+  void startEpisode(currentIndex.value - 1);
+}
+
+export function playNextEpisode(): void {
+  if (!hasNextEpisode.value) {
+    return;
+  }
+  void startEpisode(currentIndex.value + 1);
+}
+
+export function confirmAutoplayNext(): void {
+  const countdown = autoplayCountdown.value;
+  if (!countdown || !playerMounted || route.value !== "play") {
+    stopAutoplayCountdown();
+    return;
+  }
+  stopAutoplayCountdown();
+  void startEpisode(countdown.nextIndex);
+}
+
+function handlePlaybackEnded(): void {
+  const session = currentSession;
+  if (!session || session.endedHandled) {
+    return;
+  }
+  session.endedHandled = true;
+  isPlaying.value = false;
+  void persistProgress({ force: true });
   const nextIndex = currentIndex.value + 1;
   if (nextIndex >= episodes.value.length) {
-    endedAdvancedSrc = endedSrc;
-    celebrateSeriesEnd();
+    playbackPhase.value = "ready";
+    setStatus("已经是最后一集了");
+    showToast("全剧终啦，这一路的票根都帮你收好了", "ok", { durationMs: 4200 });
     return;
   }
-
-  const nextEpisode = getNextEpisode(currentIndex.value, episodes.value);
-  if (!nextEpisode) {
-    endedAdvancedSrc = endedSrc;
-    celebrateSeriesEnd();
-    return;
-  }
-
-  endedAdvancedSrc = endedSrc;
+  const nextEpisode = episodes.value[nextIndex];
   playbackPhase.value = "countdown";
   autoplayCountdown.value = {
     nextIndex,
     nextTitle: nextEpisode.title,
-    duration: 5,
-    sessionSerial: playbackSession.serial,
+    expiresAt: Date.now() + AUTOPLAY_SECONDS * 1000,
   };
+  clearAutoplayTimer();
+  autoplayTimer = globalThis.setTimeout(() => {
+    autoplayTimer = null;
+    confirmAutoplayNext();
+  }, AUTOPLAY_SECONDS * 1000);
 }
 
-export function handlePlaybackError(payload: {
-  episodeUrl?: string;
-  index: number;
-  mediaUrl?: string;
-  sourceId?: string;
-  error?: Error & { code?: string };
-}): void {
-  const { episodeUrl, index, mediaUrl, sourceId, error } = payload;
-  const episode = episodes.value[index];
-  if (
-    !episode
-    || index !== currentIndex.value
-    || String(sourceId) !== String(currentSourceId.value)
-    || episode.url !== episodeUrl
-  ) {
+export function togglePlayback(): void {
+  const video = videoElement;
+  if (!video) {
     return;
   }
-
-  if (playbackPhase.value === "playing") playbackPhase.value = "idle";
-  playbackReady.value = false;
-  playbackSession?.quality?.failure();
-  if (playbackSession) {
-    playbackSession.ready = false;
+  if (video.paused) {
+    const result = currentEngine ? currentEngine.play() : video.play();
+    void result.catch(() => {
+      setStatus("点击画面重新播放", "warn");
+    });
+  } else {
+    if (currentEngine) {
+      currentEngine.pause();
+    } else {
+      video.pause();
+    }
   }
-  playbackMonitor.stop();
-  autoplayCountdown.value = null;
-  showRecoveryActions.value = true;
+}
 
-  const fallback = findDyttCloudFallback({
-    detailUrl: sourceDetail.value?.detailUrl,
-    currentSourceId: currentSourceId.value,
-    sources: sourceDetail.value?.sources,
+export function getCurrentPlaybackTime(): number | null {
+  return surfaceMode.value === "video" ? Math.max(0, currentTime.value) : null;
+}
+
+export function canSeekPlayback(): boolean {
+  return surfaceMode.value === "video" && canSeek.value && Boolean(videoElement);
+}
+
+export function seekToSeconds(seconds: number): boolean {
+  if (!canSeekPlayback() || !Number.isFinite(seconds)) {
+    return false;
+  }
+  currentSession?.quality?.resetObservation();
+  currentEngine?.seekTo(seconds);
+  currentTime.value = Math.max(0, seconds);
+  return true;
+}
+
+export function seekBySeconds(deltaSeconds: number): boolean {
+  if (!canSeekPlayback() || !Number.isFinite(deltaSeconds)) {
+    return false;
+  }
+  const durationValue = duration.value;
+  const upperBound = durationValue > 0 ? Math.max(0, durationValue - 0.5) : Infinity;
+  const target = Math.min(upperBound, Math.max(0, currentTime.value + deltaSeconds));
+  return seekToSeconds(target);
+}
+
+export function skipIntro(): void {
+  if (!canSeekPlayback()) {
+    return;
+  }
+  if (seekBySeconds(90)) {
+    showToast("已跳过 90 秒片头", "ok", { durationMs: 1600 });
+  }
+}
+
+export function setPlaybackRate(value: number): void {
+  const normalized = normalizePlaybackRate(value);
+  playbackRate.value = normalized;
+  writeRaw(PLAYBACK_RATE_KEY, String(normalized));
+  currentEngine?.setPlaybackRate(normalized);
+  if (videoElement) {
+    try {
+      videoElement.playbackRate = normalized;
+    } catch {
+      // 忽略。
+    }
+  }
+}
+
+export function cyclePlaybackRate(): void {
+  const current = playbackRate.value;
+  const next = PLAYBACK_RATE_PRESETS.find((preset) => preset > current + 0.001)
+    ?? PLAYBACK_RATE_PRESETS[0];
+  setPlaybackRate(next);
+}
+
+export function setTemporaryPlaybackRate(value: number): void {
+  if (!videoElement) {
+    return;
+  }
+  try {
+    videoElement.playbackRate = Math.min(2.5, Math.max(0.5, value));
+  } catch {
+    // 忽略。
+  }
+}
+
+export function restorePlaybackRate(): void {
+  setTemporaryPlaybackRate(playbackRate.value);
+}
+
+export function requestPlayerFullscreen(): void {
+  const video = videoElement as (HTMLVideoElement & {
+    webkitEnterFullscreen?: () => void;
+    webkitSupportsFullscreen?: boolean;
+  }) | null;
+  if (!video) {
+    return;
+  }
+  try {
+    if (typeof video.webkitEnterFullscreen === "function") {
+      video.webkitEnterFullscreen();
+      return;
+    }
+    if (typeof video.requestFullscreen === "function") {
+      void video.requestFullscreen().catch(() => {
+        setStatus("当前浏览器暂不允许全屏", "warn");
+      });
+      return;
+    }
+    const container = video.parentElement;
+    if (container && typeof container.requestFullscreen === "function") {
+      void container.requestFullscreen().catch(() => {
+        setStatus("当前浏览器暂不允许全屏", "warn");
+      });
+    }
+  } catch {
+    setStatus("当前浏览器暂不允许全屏", "warn");
+  }
+}
+
+export function togglePictureInPicture(): void {
+  const video = videoElement as (HTMLVideoElement & {
+    requestPictureInPicture?: () => Promise<unknown>;
+  }) | null;
+  const pipDocument = document as Document & {
+    pictureInPictureEnabled?: boolean;
+    pictureInPictureElement?: Element | null;
+    exitPictureInPicture?: () => Promise<void>;
+  };
+  if (!video || !pipDocument.pictureInPictureEnabled) {
+    setStatus("当前浏览器不支持画中画", "warn");
+    return;
+  }
+  try {
+    if (pipDocument.pictureInPictureElement) {
+      void pipDocument.exitPictureInPicture?.().catch(() => undefined);
+      return;
+    }
+    if (typeof video.requestPictureInPicture === "function") {
+      void video.requestPictureInPicture().catch(() => {
+        setStatus("画中画打开失败", "warn");
+      });
+    }
+  } catch {
+    setStatus("画中画打开失败", "warn");
+  }
+}
+
+function currentMoodSummary(): { mood: FanMood; count: number } | null {
+  const episode = currentEpisode.value;
+  if (!episode || !detailUrl.value) {
+    return null;
+  }
+  const counts = episodeMoodCounts(detailUrl.value, episode.number);
+  let mood: FanMood | null = null;
+  let count = 0;
+  for (const candidate of MOOD_ORDER) {
+    if (counts[candidate] > count) {
+      mood = candidate;
+      count = counts[candidate];
+    }
+  }
+  return mood && count > 0 ? { mood, count } : null;
+}
+
+export function punchEpisodeTicket(): void {
+  const episode = currentEpisode.value;
+  if (!episode || !detailUrl.value || !dramaName.value) {
+    return;
+  }
+  const summary = currentMoodSummary();
+  issueTicket({
+    detailUrl: detailUrl.value,
+    dramaName: dramaName.value,
+    episodeNumber: episode.number,
+    episodeTitle: episode.title,
+    progressSeconds: currentTime.value,
+    durationSeconds: duration.value,
+    ...(summary ? { mood: summary.mood, moodCount: summary.count } : {}),
   });
+}
 
-  if (!fallback) {
-    const message =
-      error?.code === "HLS_SEEK_STALL"
-        ? "跳转后长时间未恢复，播放地址可能已失效，请切换播放源或重新选择本集"
-        : error?.message || "播放失败，请切换播放源或重新选择本集";
-    setSourceStatus(message, "warn");
+export function triggerCompanionCall(mood: FanMood): void {
+  const episode = currentEpisode.value;
+  if (!episode || !detailUrl.value || !dramaName.value) {
     return;
   }
-
-  const fallbackKey = [sourceDetail.value?.detailUrl || "", sourceId || "", episode.number, mediaUrl || ""].join(
-    "|",
-  );
-  if (activePlaybackFallbackKey === fallbackKey) {
+  reactToMood(mood);
+  vibrate("tap");
+  const meta = FAN_MOOD_META[mood];
+  if (surfaceMode.value === "video" && canSeekPlayback()) {
+    const seconds = Math.max(0, Math.floor(currentTime.value));
+    addEpisodeBookmark({
+      detailUrl: detailUrl.value,
+      episodeNumber: episode.number,
+      episodeTitle: episode.title,
+      seconds,
+      mood,
+    });
+    showToast(
+      `已记下 ${formatMediaTime(seconds)} 的${meta.shortLabel}时间点`,
+      "ok",
+      { durationMs: 1800 },
+    );
     return;
   }
-  activePlaybackFallbackKey = fallbackKey;
+  // iframe 无法读取精确秒数：降级为本集心情贴纸并写入票根。
+  issueTicket({
+    detailUrl: detailUrl.value,
+    dramaName: dramaName.value,
+    episodeNumber: episode.number,
+    episodeTitle: episode.title,
+    progressSeconds: currentTime.value,
+    durationSeconds: duration.value,
+    mood,
+    bumpMood: true,
+    silent: true,
+  });
+  showToast("网页播放源读不到秒数，心情贴纸已收进本集票根", "ok", { durationMs: 2000 });
+}
 
-  setSourceStatus("直连播放失败，正在切换电影天堂云…", "warn");
-  void switchSource(fallback.sourceId, {
-    automatic: true,
-    keepEpisode: {
-      index,
-      number: episode.number,
-      title: episode.title,
+export function removeBookmarkFromEpisode(id: string): void {
+  removeEpisodeBookmark(id);
+}
+
+export function bookmarksForCurrentEpisode() {
+  const episode = currentEpisode.value;
+  if (!episode) {
+    return [];
+  }
+  return episodeBookmarks(detailUrl.value, episode.number);
+}
+
+export function moodCountsForCurrentEpisode(): Record<FanMood, number> {
+  const episode = currentEpisode.value;
+  if (!episode) {
+    return { volt: 0, coffee: 0, leaf: 0, tissue: 0 };
+  }
+  return episodeMoodCounts(detailUrl.value, episode.number);
+}
+
+export function openChatForCurrentEpisode(): void {
+  const episode = currentEpisode.value;
+  if (!episode) {
+    return;
+  }
+  const duty = companionDuty.value;
+  const time = getCurrentPlaybackTime();
+  requestCompanionChat({
+    persona: duty,
+    mode: duty === "dual" ? "dual_theater" : "single",
+    context: {
+      dramaName: dramaName.value,
+      episodeTitle: episode.title,
+      progressText: time !== null ? `看到 ${formatMediaTime(time)}` : "网页播放源",
     },
   });
 }
 
-function throwIfImportCancelled(options: { signal?: AbortSignal; isCurrent?: () => boolean }): void {
-  if (options.signal?.aborted || options.isCurrent?.() === false) {
-    const error = new Error("播放源切换已取消");
-    error.name = "AbortError";
-    throw error;
-  }
-}
-
-export function openPlayer(options: { updateHash?: boolean; autoplay?: boolean } = {}): void {
-  closeLibrarySheet();
-  closeVodSourceSheet();
-  setRoute("play", { updateHash: options.updateHash !== false });
-  void playEpisode(currentIndex.value, Boolean(options.autoplay));
-}
-
-export function openSearchPage(options: { updateHash?: boolean; stop?: boolean } = {}): void {
-  if (options.stop !== false) {
-    void cancelPlaybackTasks();
-    selectionController?.abort();
-    activeSourceSwitchController?.abort();
-    sourceSwitchSerial += 1;
-    resolveSerial += 1;
-    activePlaybackController?.abort();
-    activePlaybackController = null;
-    clearUnifiedMediaSource(mediaPlayerEl);
-    iframeSrc.value = "about:blank";
-    playbackPhase.value = "idle";
-  }
-  closeLibrarySheet();
-  closeVodSourceSheet();
-  episodeSheetOpen.value = false;
-  setRoute("search", { updateHash: options.updateHash !== false });
-}
-
-export function routeToCurrentHash(options: { updateHash?: boolean } = {}): void {
-  if (isPlayHash() && episodes.value.length > 0) {
-    if (playbackSession && route.value === "play") {
-      return;
-    }
-    openPlayer({ updateHash: options.updateHash, autoplay: false });
-    return;
-  }
-  openSearchPage({ updateHash: isPlayHash() || options.updateHash === true, stop: true });
-}
-
-export function restoreSavedPlayback(): void {
-  const detail = restoreSourceDetail(dramaName.value);
-  if (detail) {
-    sourceDetail.value = detail;
-  }
-  const savedPlaylist = restorePlaylist();
-  if (savedPlaylist && savedPlaylist.episodes.length > 0) {
-    hydratePlaylist(savedPlaylist as unknown as Record<string, unknown>, { persist: false });
-  }
-}
-
-export function resetPlayer(): void {
-  void cancelPlaybackTasks({ save: false });
-  activeSourceSwitchController?.abort();
-  activeSourceSwitchController = null;
-  sourceSwitchSerial += 1;
-  selectionController?.abort();
-  selectionController = null;
-  activePlaybackController?.abort();
-  activePlaybackController = null;
-  resolveSerial += 1;
-  clearUnifiedMediaSource(mediaPlayerEl);
-  dramaName.value = "";
-  episodePanelTitle.value = "选集";
-  episodeCountText.value = "";
-  episodes.value = [];
-  currentIndex.value = 0;
-  currentSourceId.value = "";
-  sourceDetail.value = null;
-  playbackPhase.value = "idle";
-  surfaceMode.value = "video";
-  iframeSrc.value = "about:blank";
-  nowTitle.value = "";
-  playerStatus.value = "";
-  playerStatusState.value = "";
-  sourceStatus.value = { text: "", tone: "" };
-  showRecoveryActions.value = false;
-  episodesLoading.value = false;
-  switchingSourceId.value = "";
-  episodeStatusMap.value = {};
-  episodeSheetOpen.value = false;
-}
-
-export interface ImportSourceOptions {
-  resetEpisode?: boolean;
-  autoplay?: boolean;
-  dramaName?: string;
-  keepEpisode?: { index: number; number?: number; title?: string };
-  requireEpisodeMatch?: boolean;
-  sourceDetail?: SourceDetail | null;
-  fromPlayer?: boolean;
-  fromRecent?: boolean;
-  fromWatchlist?: boolean;
-  signal?: AbortSignal;
-  isCurrent?: () => boolean;
-}
-
-export async function importSource(
-  detailUrl: string,
-  sourceId: string,
-  options: ImportSourceOptions = {},
-): Promise<void> {
-  throwIfImportCancelled(options);
-  playbackPhase.value = "importing";
-  const savedDetail = sourceDetail.value?.detailUrl === detailUrl ? sourceDetail.value : null;
-  const normalizedDetail = normalizeSourceDetail(
-    (options.sourceDetail || savedDetail) as Record<string, unknown> | null,
-    dramaName.value,
-  );
-  const requestedDramaName = options.dramaName || normalizedDetail?.dramaName || "";
-  if (normalizedDetail) {
-    sourceDetail.value = normalizedDetail;
-    saveSourceDetail(normalizedDetail);
-  }
-
-  if (options.fromPlayer) {
-    setSourceStatus("正在载入播放源目录…");
-  } else if (options.fromRecent) {
-    recentMessage.value = { text: "正在载入选集…", tone: "" };
-  } else if (options.fromWatchlist) {
-    watchlistMessage.value = { text: "正在载入选集…", tone: "" };
-  } else {
-    setSearchStatus("正在读取详情与播放源目录…");
-  }
-
-  try {
-    const data = await apiRequest<Record<string, unknown>>(
-      buildImportPath(detailUrl, sourceId, requestedDramaName),
-      { signal: options.signal },
-    );
-    throwIfImportCancelled(options);
-
-    const nextEpisodes = Array.isArray(data.episodes) ? (data.episodes as Episode[]) : [];
-    let keptEpisodeIndex = -1;
-    if (options.keepEpisode) {
-      keptEpisodeIndex = findMatchingEpisodeIndex(nextEpisodes, options.keepEpisode);
-      if (keptEpisodeIndex < 0 && options.requireEpisodeMatch) {
-        throw new Error(
-          `电影天堂云没有第 ${options.keepEpisode.number || options.keepEpisode.index + 1} 集`,
-        );
-      }
-    }
-
-    void cancelPlaybackTasks();
-    const importedDetail = normalizeSourceDetail(data, String(data.dramaName || ""));
-    if (importedDetail) {
-      sourceDetail.value = importedDetail;
-      saveSourceDetail(importedDetail);
-    }
-
-    currentSourceId.value = String(data.sourceId || sourceId);
-
-    if (Number.isInteger(keptEpisodeIndex) && keptEpisodeIndex >= 0) {
-      currentIndex.value = keptEpisodeIndex;
-      saveCurrentEpisode(keptEpisodeIndex);
-    } else if (options.keepEpisode) {
-      const clampedIndex = Math.min(options.keepEpisode.index, Math.max(nextEpisodes.length - 1, 0));
-      currentIndex.value = clampedIndex;
-      saveCurrentEpisode(clampedIndex);
-    }
-
-    hydratePlaylist(data, { resetEpisode: Boolean(options.resetEpisode) });
-    openPlayer({ autoplay: options.autoplay !== false });
-
-    if (options.fromPlayer) {
-      setSourceStatus("已切换，正在解析当前集…", "ok");
-    } else if (options.fromRecent) {
-      recentMessage.value = { text: "已接上，正在播放", tone: "ok" };
-    } else if (options.fromWatchlist) {
-      watchlistMessage.value = { text: "已打开，正在播放", tone: "ok" };
-    } else {
-      setSearchStatus(
-        `已载入 ${String(data.dramaName || "")} ${String(data.episodeCountText || "")}，正在解析当前集…`,
-        "ok",
-      );
-    }
-  } catch (error) {
-    const err = error as Error;
-    if (err.name === "AbortError") {
-      throw err;
-    }
-    if (options.fromPlayer) {
-      setSourceStatus(err.message || "切换失败", "warn");
-    } else if (options.fromRecent) {
-      recentMessage.value = { text: err.message || "续播失败", tone: "warn" };
-    } else if (options.fromWatchlist) {
-      watchlistMessage.value = { text: err.message || "打开待看失败", tone: "warn" };
-    } else {
-      setSearchStatus(err.message || "导入失败", "warn");
-    }
-    throw err;
-  }
-}
-
 export async function switchSource(
   sourceId: string,
-  options: {
+  {
+    automatic = false,
+    keepEpisode,
+  }: {
     automatic?: boolean;
-    keepEpisode?: { index: number; number?: number; title?: string };
+    keepEpisode?: { index?: number; number?: number; title?: string };
   } = {},
 ): Promise<void> {
-  if (!sourceDetail.value?.detailUrl) {
-    setSourceStatus("缺少播放源信息，请返回搜索重新选择", "warn");
+  const normalizedSourceId = String(sourceId || "").trim();
+  if (
+    !normalizedSourceId
+    || !sourceDetail.value?.detailUrl
+    || switchingSourceId.value
+    || normalizedSourceId === currentSourceId.value
+  ) {
     return;
   }
-  if (String(sourceId) === String(currentSourceId.value)) {
-    return;
-  }
-
-  void cancelPlaybackTasks();
-  const activeIdx = currentIndex.value;
-  const keepEpisode = options.keepEpisode || {
-    index: activeIdx,
-    number: episodes.value[activeIdx]?.number,
-    title: episodes.value[activeIdx]?.title,
+  const previousEpisode = currentEpisode.value;
+  const identity = keepEpisode || {
+    index: currentIndex.value,
+    number: previousEpisode?.number,
+    title: previousEpisode?.title,
   };
-  sourceSwitchSerial += 1;
-  const requestSerial = sourceSwitchSerial;
+  const detail = sourceDetail.value;
+  const recentDramaName = dramaName.value;
+  const serial = ++sourceSwitchSerial;
   activeSourceSwitchController?.abort();
   const controller = new AbortController();
   activeSourceSwitchController = controller;
-  resolveSerial += 1;
-  activePlaybackController?.abort();
-  activePlaybackController = null;
-
-  switchingSourceId.value = String(sourceId);
-  episodesLoading.value = true;
-  episodesLoadingMessage.value = options.automatic
-    ? "直连播放失败，正在加载云播放源…"
-    : "正在加载新播放源选集…";
-  setSourceStatus(
-    options.automatic ? "正在切换电影天堂云，会保留当前集数…" : "正在切换播放源，会保留当前集数…",
-  );
+  switchingSourceId.value = normalizedSourceId;
+  playerError.value = "";
+  playbackPhase.value = "resolving";
+  setStatus(automatic ? "直连播放失败，正在切换电影天堂云…" : "正在切换播放源，会保留当前集数…", "warn");
+  await persistProgress({ force: true });
+  currentSession?.quality?.dispose();
+  currentSession = null;
+  disposeMedia();
 
   try {
-    await importSource(sourceDetail.value.detailUrl, sourceId, {
-      resetEpisode: false,
-      autoplay: true,
-      dramaName: dramaName.value,
-      keepEpisode,
-      requireEpisodeMatch: Boolean(options.automatic),
-      sourceDetail: sourceDetail.value,
-      fromPlayer: true,
-      signal: controller.signal,
-      isCurrent: () => requestSerial === sourceSwitchSerial,
-    });
-  } catch (error) {
-    const err = error as Error;
-    if (err.name === "AbortError" || requestSerial !== sourceSwitchSerial) {
+    const data = await requestPlaylist({
+      detailUrl: detail.detailUrl,
+      dramaName: recentDramaName,
+      sourceId: normalizedSourceId,
+    }, controller.signal);
+    if (serial !== sourceSwitchSerial || controller.signal.aborted) {
       return;
     }
-    setSourceStatus(err.message || "切换失败", "warn");
+    const matchedIndex = findMatchingEpisodeIndex(data.episodes, identity);
+    if (automatic && matchedIndex < 0) {
+      throw new Error(`新播放源没有第 ${identity.number || Number(identity.index) + 1} 集`);
+    }
+    applyImportedPlaylist(data);
+    const targetIndex = matchedIndex >= 0
+      ? matchedIndex
+      : Math.min(Math.max(0, Number(identity.index) || 0), data.episodes.length - 1);
+    currentIndex.value = targetIndex;
+    switchingSourceId.value = "";
+    await startEpisode(targetIndex);
+  } catch (error) {
+    if (serial !== sourceSwitchSerial || controller.signal.aborted) {
+      return;
+    }
+    const name = (error as Error)?.name;
+    if (name === "AbortError") {
+      return;
+    }
+    setPlayerFailure(error instanceof Error ? error.message : "切换播放源失败");
   } finally {
     if (activeSourceSwitchController === controller) {
       activeSourceSwitchController = null;
+    }
+    if (serial === sourceSwitchSerial) {
       switchingSourceId.value = "";
-      episodesLoading.value = false;
     }
   }
 }
 
-export async function selectSearchResult(item: Pick<SearchResultItem, "detailUrl" | "title">): Promise<void> {
-  let controller: AbortController | null = null;
-  selectedResultDetailUrl.value = item.detailUrl;
-  setSearchStatus(`正在解析 ${item.title || "选中结果"} 播放源…`);
-  clearPlaybackSuppression(item.detailUrl);
-
-  try {
-    selectionController?.abort();
-    controller = new AbortController();
-    selectionController = controller;
-    await importSource(item.detailUrl, "", {
-      resetEpisode: true,
-      autoplay: true,
-      dramaName: item.title,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const err = error as Error;
-    if (err.name === "AbortError") {
-      return;
-    }
-    setSearchStatus(err.message || "详情解析失败", "warn");
-    if (searchMessage.value.text === err.message) {
-      // keep message visible
-    }
-  } finally {
-    if (selectionController === controller) {
-      selectionController = null;
-      if (route.value !== "play") {
-        selectedResultDetailUrl.value = "";
-      }
-    }
+export function switchToAlternateSource(): void {
+  const alternate = sourceDetail.value?.sources.find(
+    (source) => source.sourceId !== currentSourceId.value,
+  );
+  if (!alternate) {
+    setStatus("暂无其他播放源，请重新导入或重试本集", "warn");
+    return;
   }
+  void switchSource(alternate.sourceId);
 }
 
-export async function selectRecentPlay(item: RecentPlayItem): Promise<void> {
-  let controller: AbortController | null = null;
-  recentBusyId.value = item.id;
-  recentMessage.value = { text: `正在接上 ${item.dramaName}…`, tone: "" };
-  clearPlaybackSuppression(item.detailUrl);
-  closeLibrarySheet();
 
-  try {
-    selectionController?.abort();
-    controller = new AbortController();
-    selectionController = controller;
-    await importSource(item.detailUrl, item.sourceId, {
-      autoplay: true,
-      dramaName: item.dramaName,
-      fromRecent: true,
-      keepEpisode: {
-        index: item.episodeIndex,
-        number: item.episodeNumber,
-        title: item.episodeTitle,
-      },
-      resetEpisode: false,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const err = error as Error;
-    if (err.name !== "AbortError") {
-      recentMessage.value = { text: err.message || "续播失败", tone: "warn" };
-    }
-  } finally {
-    if (selectionController === controller) {
-      selectionController = null;
-      recentBusyId.value = "";
-    }
-  }
-}
-
-export async function selectWatchlistItem(item: WatchlistItem): Promise<void> {
-  let controller: AbortController | null = null;
-  watchlistBusyId.value = item.id;
-  watchlistMessage.value = { text: `正在打开 ${item.dramaName}…`, tone: "" };
-  clearPlaybackSuppression(item.detailUrl);
-  closeLibrarySheet();
-
-  try {
-    selectionController?.abort();
-    controller = new AbortController();
-    selectionController = controller;
-    await importSource(item.detailUrl, "", {
-      resetEpisode: true,
-      autoplay: true,
-      dramaName: item.dramaName,
-      fromWatchlist: true,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const err = error as Error;
-    if (err.name !== "AbortError") {
-      watchlistMessage.value = { text: err.message || "打开待看失败", tone: "warn" };
-    }
-  } finally {
-    if (selectionController === controller) {
-      selectionController = null;
-      watchlistBusyId.value = "";
-    }
-  }
+export function isPlayRouteActive(): boolean {
+  return route.value === "play";
 }

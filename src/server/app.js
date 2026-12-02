@@ -7,6 +7,9 @@ const { createStaticHandler } = require("./http/static-handler");
 const { createAccessLogStore } = require("./services/access-log-store");
 const { createAnnouncementStore } = require("./services/announcement-store");
 const { createChatUserMessageStore } = require("./services/chat-user-message-store");
+const { createIdolStore } = require("./services/idol-store");
+const { createIdolFeedStore } = require("./services/idol-feed-store");
+const { createIdolFeedSyncService } = require("./services/idol-feed-sync");
 const { createMysqlPool } = require("./services/mysql-pool");
 const { createRecentPlayStore } = require("./services/recent-play-store");
 const { createSourceQualityTracker } = require("./services/source-quality-tracker");
@@ -73,6 +76,13 @@ function createApp(config, dependencies = {}) {
   });
   const announcementStore = dependencies.announcementStore || createAnnouncementStore({ pool: mysqlPool });
   const chatUserMessageStore = dependencies.chatUserMessageStore || createChatUserMessageStore({ pool: mysqlPool });
+  // 保留了可注入空实现的入口：无 MySQL 的单元测试不会因为多偶像模块而被迫连库。
+  const idolStore = dependencies.idolStore
+    || (mysqlPool ? createIdolStore({ pool: mysqlPool }) : null);
+  const idolFeedStore = dependencies.idolFeedStore
+    || (mysqlPool ? createIdolFeedStore({ pool: mysqlPool }) : null);
+  const idolFeedSyncService = dependencies.idolFeedSyncService
+    || (idolFeedStore ? createIdolFeedSyncService({ store: idolFeedStore, config }) : null);
   const accessLogStore = hasAccessLogStore
     ? dependencies.accessLogStore
     : (needsDefaultAccessLogStore ? createAccessLogStore({ pool: mysqlPool }) : null);
@@ -87,6 +97,9 @@ function createApp(config, dependencies = {}) {
     catalogService,
     vodSourceManager,
     sourceQualityTracker,
+    idolStore,
+    idolFeedStore,
+    idolFeedSyncService,
   });
   const sendStatic = createStaticHandler(config);
 
@@ -133,6 +146,8 @@ function createApp(config, dependencies = {}) {
     await watchlistStore.initialize?.();
     await announcementStore.initialize?.();
     await chatUserMessageStore.initialize?.();
+    await idolStore?.initialize?.();
+    await idolFeedStore?.initialize?.();
     await accessLogStore?.initialize?.();
     await vodSourceManager?.initialize?.();
   };

@@ -778,6 +778,7 @@ function createVodApiService({
     return {
       dramaName,
       detailUrl,
+      cover: detail.cover,
       sources: detail.sources.map((item) => ({
         sourceId: item.sourceId,
         sourceName: item.sourceName,

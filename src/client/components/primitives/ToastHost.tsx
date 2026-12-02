@@ -1,4 +1,16 @@
-import { dismissToast, toasts } from "../../stores/toast";
+import { AlertTriangle, Check, CircleAlert } from "lucide-preact";
+import { toasts } from "../../stores/ui";
+import type { StatusTone } from "../../types";
+
+function ToneIcon({ tone }: { tone: StatusTone }) {
+  if (tone === "warn") {
+    return <AlertTriangle size={16} strokeWidth={1.5} aria-hidden="true" />;
+  }
+  if (tone === "error") {
+    return <CircleAlert size={16} strokeWidth={1.5} aria-hidden="true" />;
+  }
+  return <Check size={16} strokeWidth={1.8} aria-hidden="true" />;
+}
 
 export function ToastHost() {
   const items = toasts.value;
@@ -7,27 +19,17 @@ export function ToastHost() {
   }
 
   return (
-    <div class="toast-host" aria-live="polite" aria-atomic="true">
+    <div class="toast-host" aria-live="polite" aria-atomic="false">
       {items.map((item) => (
         <div
           key={item.id}
-          class="toast-item"
-          data-type={item.tone || undefined}
+          class={`toast is-${item.tone || "ok"}`}
           role="status"
         >
+          <span class={`toast-icon is-${item.tone || "ok"}`} aria-hidden="true">
+            <ToneIcon tone={item.tone} />
+          </span>
           <span>{item.message}</span>
-          {item.actionLabel && item.onAction ? (
-            <button
-              type="button"
-              class="toast-action"
-              onClick={() => {
-                item.onAction?.();
-                dismissToast(item.id);
-              }}
-            >
-              {item.actionLabel}
-            </button>
-          ) : null}
         </div>
       ))}
     </div>

@@ -7,16 +7,14 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
     "strict": true,
-    "allowJs": true,
-    "checkJs": false,
+    "allowJs": false,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
-    "paths": {
-      "@legacy/*": ["./public/assets/js/*"],
-      "@legacy-css/*": ["./public/assets/css/*"]
-    }
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
   },
   "include": [
     "src/client/**/*.ts",

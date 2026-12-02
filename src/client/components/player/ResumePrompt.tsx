@@ -1,50 +1,22 @@
-import { useEffect, useId, useRef } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
+import { History, Play, RotateCcw } from "lucide-preact";
 import { resolveResumePrompt, resumePrompt } from "../../stores/player";
-
-function formatResumeTime(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = safe % 60;
-  const pad = (val: number) => String(val).padStart(2, "0");
-  return hours > 0 ? `${hours}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-}
+import { formatMediaTime } from "../../utils/time";
 
 export function ResumePrompt() {
   const prompt = resumePrompt.value;
-  const titleId = useId();
-  const resumeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const restartBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [remaining, setRemaining] = useState(5);
 
   useEffect(() => {
     if (!prompt) {
       return undefined;
     }
-    const previousFocus = document.activeElement;
-    const frame = window.requestAnimationFrame(() => {
-      resumeBtnRef.current?.focus({ preventScroll: true });
-    });
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        resolveResumePrompt(prompt.progressSeconds);
-      } else if (event.key === "Tab") {
-        event.preventDefault();
-        const buttons = [restartBtnRef.current, resumeBtnRef.current];
-        const index = buttons.findIndex((button) => button === document.activeElement);
-        const next = index < 0 ? (event.shiftKey ? 1 : 0) : (index + (event.shiftKey ? -1 : 1) + 2) % 2;
-        buttons[next]?.focus({ preventScroll: true });
-      }
+    const tick = () => {
+      setRemaining(Math.max(0, Math.ceil((prompt.expiresAt - Date.now()) / 1000)));
     };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", handleKeyDown, true);
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
-        previousFocus.focus({ preventScroll: true });
-      }
-    };
+    tick();
+    const timer = globalThis.setInterval(tick, 200);
+    return () => globalThis.clearInterval(timer);
   }, [prompt]);
 
   if (!prompt) {
@@ -52,38 +24,37 @@ export function ResumePrompt() {
   }
 
   return (
-    <div class="resume-prompt-overlay">
-      <section
-        class="resume-prompt-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <h2 id={titleId} class="resume-prompt-title">
-          继续观看
-        </h2>
-        <p class="resume-prompt-message">
-          上次看到 {formatResumeTime(prompt.progressSeconds)}，要继续播放吗？
-        </p>
-        <div class="resume-prompt-actions">
-          <button
-            ref={restartBtnRef}
-            type="button"
-            class="btn btn-ghost"
-            onClick={() => resolveResumePrompt(0)}
-          >
-            从头播放
-          </button>
-          <button
-            ref={resumeBtnRef}
-            type="button"
-            class="btn btn-primary"
-            onClick={() => resolveResumePrompt(prompt.progressSeconds)}
-          >
-            继续播放
-          </button>
-        </div>
-      </section>
-    </div>
+    <section
+      class="resume-prompt"
+      role="dialog"
+      aria-label="继续观看"
+      aria-live="polite"
+    >
+      <span class="resume-prompt-icon" aria-hidden="true">
+        <History size={18} strokeWidth={1.5} />
+      </span>
+      <div class="resume-prompt-copy">
+        <strong>上次看到 {formatMediaTime(prompt.progressSeconds)}</strong>
+        <span>{remaining > 0 ? `${remaining} 秒后自动从这里续播` : "马上为你续播…"}</span>
+      </div>
+      <div class="resume-prompt-actions">
+        <button
+          type="button"
+          class="resume-prompt-btn is-ghost"
+          onClick={() => resolveResumePrompt(0)}
+        >
+          <RotateCcw size={15} strokeWidth={1.5} aria-hidden="true" />
+          从头
+        </button>
+        <button
+          type="button"
+          class="resume-prompt-btn is-primary"
+          onClick={() => resolveResumePrompt(prompt.progressSeconds)}
+        >
+          <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+          从 {formatMediaTime(prompt.progressSeconds)} 续播
+        </button>
+      </div>
+    </section>
   );
 }

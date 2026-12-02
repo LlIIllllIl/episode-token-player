@@ -15,6 +15,7 @@ const ITEM = {
   episodeIndex: 2,
   episodeNumber: 3,
   episodeTitle: "第 03 集",
+  cover: "",
   updatedAt: 1722744000000,
 };
 const ANNOUNCEMENT = {
@@ -115,6 +116,7 @@ function createMemoryPool({ progressColumns = true } = {}) {
     ...["id", "detail_url", "drama_name", "source_id", "episode_index", "episode_number", "episode_title", "updated_at"].map((columnName) => [columnName, { columnName }]),
     ["status", { columnName: "status", dataType: "varchar", maxLength: 16, isNullable: "NO", columnDefault: "active" }],
     ["deleted_at", { columnName: "deleted_at", dataType: "bigint", columnType: "bigint unsigned", isNullable: "YES", columnDefault: null }],
+    ["cover", { columnName: "cover", dataType: "varchar", columnType: "varchar(2048)", maxLength: 2048, isNullable: "NO", columnDefault: "", extra: "" }],
   ]);
   const addProgressColumn = (columnName) => columns.set(columnName, {
     columnName, dataType: "double", columnType: "double", isNullable: "NO", columnDefault: 0, extra: "",
@@ -163,6 +165,14 @@ function createMemoryPool({ progressColumns = true } = {}) {
       for (const row of records.values()) row[addColumn[1]] = 0;
       return [{ affectedRows: 0 }, []];
     }
+    const addCover = sql.match(/^ALTER TABLE recent_plays ADD COLUMN cover VARCHAR\(2048\) NOT NULL DEFAULT '' AFTER episode_title$/);
+    if (addCover) {
+      assert.equal(lock, "episode-player:recent-plays-schema");
+      assert.equal(columns.has("cover"), false);
+      columns.set("cover", { columnName: "cover", dataType: "varchar", columnType: "varchar(2048)", maxLength: 2048, isNullable: "NO", columnDefault: "", extra: "" });
+      for (const row of records.values()) row.cover = "";
+      return [{ affectedRows: 0 }, []];
+    }
     const insert = sql.match(/INSERT INTO recent_plays\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON DUPLICATE KEY UPDATE([\s\S]+)/);
     if (insert) {
       assert.equal(lock, "episode-player:recent-plays");
@@ -176,21 +186,44 @@ function createMemoryPool({ progressColumns = true } = {}) {
       const values = insert[2].split(",").map(valueOf);
       names.forEach(requireColumn);
       const candidate = Object.fromEntries(names.map((name, index) => [name, values[index]]));
+      const existing = [...records.values()].find((row) => row.id === candidate.id || row.drama_name === candidate.drama_name);
       const updates = {};
-      for (const assignment of insert[3].split(",")) {
-        const [name, binding] = assignment.split("=").map((part) => part.trim());
+      const assignments = [];
+      let depth = 0;
+      let current = "";
+      for (const char of insert[3]) {
+        if (char === "(") depth += 1;
+        else if (char === ")") depth -= 1;
+        if (char === "," && depth === 0) {
+          assignments.push(current);
+          current = "";
+        } else {
+          current += char;
+        }
+      }
+      if (current.trim()) {
+        assignments.push(current);
+      }
+      for (const assignment of assignments) {
+        const eq = assignment.indexOf("=");
+        assert.ok(eq > 0, `无法解析更新子句：${assignment}`);
+        const name = assignment.slice(0, eq).trim();
+        const binding = assignment.slice(eq + 1).trim();
         requireColumn(name);
-        updates[name] = valueOf(binding);
+        if (/^IF\(VALUES\(cover\)\s*<>\s*''\s*,\s*VALUES\(cover\)\s*,\s*cover\)$/.test(binding)) {
+          updates.cover = candidate.cover !== "" ? candidate.cover : (existing?.cover ?? "");
+        } else {
+          updates[name] = valueOf(binding);
+        }
       }
       assert.equal(offset, params.length);
-      const existing = [...records.values()].find((row) => row.id === candidate.id || row.drama_name === candidate.drama_name);
       const stored = existing ? { ...existing, ...updates } : candidate;
       records.set(stored.id, stored);
       return [{ affectedRows: existing ? 2 : 1 }, []];
     }
-    if (/^\s*SELECT id\s+FROM recent_plays\s+WHERE drama_name/.test(sql)) {
+    if (/^\s*SELECT id, cover\s+FROM recent_plays\s+WHERE drama_name/.test(sql)) {
       const row = [...records.values()].find((record) => record.drama_name === params[0]);
-      return [row ? [{ id: row.id }] : [], []];
+      return [row ? [{ id: row.id, cover: row.cover }] : [], []];
     }
     if (/retained_recent_plays/.test(sql)) {
       return [{ affectedRows: 0 }, []];
@@ -439,6 +472,42 @@ test("最近播放 API 需要鉴权并返回列表", async () => {
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).items, [ITEM]);
   });
+});
+
+test("最近播放列表先用待看封面兜底，再用详情封面回填并静默写库", async () => {
+  const watchCover = "https://img.example.com/watch.jpg";
+  const detailCover = "https://img.example.com/detail.jpg";
+  const items = [
+    { ...ITEM, id: "b".repeat(64), detailUrl: "/dytt/vod/201.html", dramaName: "待看剧", cover: "" },
+    { ...ITEM, id: "c".repeat(64), detailUrl: "/dytt/vod/202.html", dramaName: "详情剧", cover: "" },
+  ];
+  const updates = [];
+  const store = {
+    async list() { return items; },
+    async updateCover(id, cover) {
+      updates.push([id, cover]);
+      return true;
+    },
+  };
+  const watchlistStore = {
+    async list() {
+      return [{ detailUrl: items[0].detailUrl, dramaName: items[0].dramaName, cover: watchCover }];
+    },
+  };
+  const catalogService = {
+    async getDetail(detailUrl) {
+      assert.equal(detailUrl, items[1].detailUrl);
+      return { cover: detailCover };
+    },
+  };
+  await withApiHandler(store, async (request) => {
+    const response = await request("/api/recent-plays", { headers: authHeaders() });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.items[0].cover, watchCover);
+    assert.equal(data.items[1].cover, detailCover);
+  }, undefined, catalogService, { watchlistStore });
+  assert.deepEqual(updates, [[items[1].id, detailCover]]);
 });
 
 test("最近播放 API 支持写入、单删和清空", async () => {

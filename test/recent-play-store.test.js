@@ -22,6 +22,15 @@ const PLAY_INPUT = {
 const PROGRESS_COLUMNS = ["progress_seconds", "duration_seconds"].map((columnName) => ({
   columnName, dataType: "double", columnType: "double", isNullable: "NO", columnDefault: 0, extra: "",
 }));
+const COVER_COLUMNS = [{
+  columnName: "cover",
+  dataType: "varchar",
+  columnType: "varchar(2048)",
+  maxLength: 2048,
+  isNullable: "NO",
+  columnDefault: "",
+  extra: "",
+}];
 const SOFT_DELETE_COLUMNS = [
   {
     columnName: "status",
@@ -56,7 +65,7 @@ function createFakePool({
   rows = [],
   storedRows = [],
   schemaRows = [],
-  schemaColumns = [...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...PROGRESS_COLUMNS],
+  schemaColumns = [...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...PROGRESS_COLUMNS, ...COVER_COLUMNS],
   schemaIndexes = SCHEMA_INDEXES,
   failInsert = false,
   failRollback = false,
@@ -90,7 +99,7 @@ function createFakePool({
       }
       if (/CREATE TABLE IF NOT EXISTS recent_plays/.test(sql)) {
         assert.equal(columns.length, 0, "已有表应先预检，不应执行 CREATE TABLE");
-        columns.push(...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...PROGRESS_COLUMNS);
+        columns.push(...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...PROGRESS_COLUMNS, ...COVER_COLUMNS);
         Object.assign(indexes, SCHEMA_INDEXES);
         return [{ affectedRows: 0 }, []];
       }
@@ -98,7 +107,7 @@ function createFakePool({
       if (addColumn) {
         const columnName = addColumn[1];
         assert.equal(columns.some((column) => column.columnName === columnName), false, `重复补列 ${columnName}`);
-        const definition = [...SOFT_DELETE_COLUMNS, ...PROGRESS_COLUMNS].find((column) => column.columnName === columnName);
+        const definition = [...SOFT_DELETE_COLUMNS, ...PROGRESS_COLUMNS, ...COVER_COLUMNS].find((column) => column.columnName === columnName);
         assert.ok(definition, `未识别的列 ${columnName}`);
         columns.push({ ...definition });
       }
@@ -113,7 +122,7 @@ function createFakePool({
       if (/SELECT id, drama_name AS dramaName/.test(sql)) {
         return [schemaRows, []];
       }
-      if (/^\s*SELECT id\s+FROM recent_plays\s+WHERE drama_name/.test(sql)) {
+      if (/^\s*SELECT id, cover\s+FROM recent_plays\s+WHERE drama_name/.test(sql)) {
         return [storedRows, []];
       }
       return [{ affectedRows: 1 }, []];
@@ -184,6 +193,44 @@ test("最近播放输入会规范化并拒绝跨域详情地址", () => {
   assert.throws(() => normalizeRecentPlay({ ...item, episodeIndex: -1 }), /集数索引/);
 });
 
+test("封面 URL 仅接受 http/https 无凭据地址，非法值静默降级为空串", () => {
+  const valid = normalizeRecentPlay({ ...PLAY_INPUT, cover: "https://img.example.com/cover.jpg" });
+  assert.equal(valid.cover, "https://img.example.com/cover.jpg");
+  const invalidCovers = [
+    "javascript:alert(1)",
+    "ftp://img.example.com/cover.jpg",
+    "https://user:pass@img.example.com/cover.jpg",
+    "not a url",
+    `https://img.example.com/${"a".repeat(2048)}`,
+    "",
+    null,
+    42,
+    {},
+  ];
+  for (const cover of invalidCovers) {
+    const item = normalizeRecentPlay({ ...PLAY_INPUT, cover });
+    assert.equal(item.cover, "", `非法封面应降级：${String(cover).slice(0, 40)}`);
+  }
+});
+
+test("updateCover 仅回填合法封面并忽略非法值", async () => {
+  const fake = createFakePool();
+  const store = createRecentPlayStore({ pool: fake.pool });
+  assert.equal(await store.updateCover("a".repeat(64), "https://img.example.com/poster.jpg"), true);
+  const update = fake.calls.find((call) => /UPDATE recent_plays\s+SET cover/.test(call.sql || ""));
+  assert.deepEqual(update.params, ["https://img.example.com/poster.jpg", "a".repeat(64), "active"]);
+  assert.equal(await store.updateCover("a".repeat(64), "javascript:alert(1)"), false);
+  assert.equal(await store.updateCover("bad-id", "https://img.example.com/poster.jpg"), false);
+});
+
+test("独立进度迁移只补进度列，不会补 cover 列", async () => {
+  const fake = createFakePool({ schemaColumns: BASE_COLUMNS, schemaIndexes: {} });
+  await createRecentPlayStore({ pool: fake.pool }).migratePlaybackProgress();
+  const alterations = fake.calls.filter((call) => /ALTER TABLE recent_plays/.test(call.sql || ""));
+  assert.equal(alterations.some((call) => /ADD COLUMN cover/.test(call.sql)), false);
+  assert.ok(alterations.some((call) => /ADD COLUMN progress_seconds/.test(call.sql)));
+});
+
 test("播放秒数保留小数和零值，兼容旧缺字段，并按已知时长裁剪进度", () => {
   assert.equal(MAX_PLAYBACK_SECONDS, 604800);
   for (const input of [PLAY_INPUT, { ...PLAY_INPUT, progressSeconds: null, durationSeconds: "" }]) {
@@ -228,6 +275,7 @@ test("空库建表和全部结构预检均在同一个迁移锁连接内", async
   await store.initialize();
   const createTable = fake.calls.find((call) => /CREATE TABLE IF NOT EXISTS/.test(call.sql || ""));
   assert.equal(createTable.type, "connection-execute");
+  assert.match(createTable.sql, /cover VARCHAR\(2048\) NOT NULL DEFAULT ''/);
   assert.match(createTable.sql, /progress_seconds DOUBLE NOT NULL DEFAULT 0/);
   assert.match(createTable.sql, /duration_seconds DOUBLE NOT NULL DEFAULT 0/);
   assert.match(createTable.sql, /status VARCHAR\(16\) NOT NULL DEFAULT 'active'/);
@@ -274,7 +322,7 @@ test("MySQL 仓库按剧名写入并裁剪旧记录", async () => {
   assert.match(insert.sql, /deleted_at = NULL/);
   assert.equal(insert.params.at(-1), "active");
   assert.doesNotMatch(insert.sql, /\n\s+id = \?/);
-  const stored = fake.calls.find((call) => /^\s*SELECT id\s+FROM recent_plays\s+WHERE drama_name/.test(call.sql || ""));
+  const stored = fake.calls.find((call) => /^\s*SELECT id, cover\s+FROM recent_plays\s+WHERE drama_name/.test(call.sql || ""));
   assert.deepEqual(stored.params, ["繁花"]);
   const prune = fake.calls.find((call) => call.type === "connection-execute" && /retained_recent_plays/.test(call.sql));
   assert.match(prune.sql, /^UPDATE recent_plays/);
@@ -301,7 +349,8 @@ test("现有表会在迁移锁内补齐软删除结构和剧名唯一索引", as
   await store.initialize();
 
   const alterations = fake.calls.filter((call) => /ALTER TABLE recent_plays/.test(call.sql || ""));
-  assert.equal(alterations.length, 6);
+  assert.equal(alterations.length, 7);
+  assert.ok(alterations.some((call) => /ADD COLUMN cover VARCHAR\(2048\) NOT NULL DEFAULT '' AFTER episode_title/.test(call.sql)));
   assert.ok(alterations.some((call) => /ADD COLUMN progress_seconds DOUBLE NOT NULL DEFAULT 0/.test(call.sql)));
   assert.ok(alterations.some((call) => /ADD COLUMN duration_seconds DOUBLE NOT NULL DEFAULT 0/.test(call.sql)));
   assert.ok(alterations.some((call) => /ADD COLUMN status/.test(call.sql)));
@@ -458,7 +507,7 @@ test("已部分迁移的表只补缺失进度字段，再次执行不写 schema 
   for (const method of ["initialize", "migratePlaybackProgress"]) {
     for (const existingProgress of [[], [PROGRESS_COLUMNS[0]], [PROGRESS_COLUMNS[1]], PROGRESS_COLUMNS]) {
       const fake = createFakePool({
-        schemaColumns: [...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...existingProgress.map((column) => ({ ...column, columnDefault: "0.0" }))],
+        schemaColumns: [...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...COVER_COLUMNS, ...existingProgress.map((column) => ({ ...column, columnDefault: "0.0" }))],
       });
       const store = createRecentPlayStore({ pool: fake.pool, });
       await store[method]();
@@ -475,7 +524,7 @@ test("已部分迁移的表只补缺失进度字段，再次执行不写 schema 
 
 test("迁移中断保留已成功 DDL，重试仅补未完成部分并释放迁移锁", async () => {
   for (const method of ["initialize", "migratePlaybackProgress"]) {
-    const fake = createFakePool({ schemaColumns: [...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS], failSqlOnce: /ADD COLUMN duration_seconds/ });
+    const fake = createFakePool({ schemaColumns: [...BASE_COLUMNS, ...SOFT_DELETE_COLUMNS, ...COVER_COLUMNS], failSqlOnce: /ADD COLUMN duration_seconds/ });
     const store = createRecentPlayStore({ pool: fake.pool, });
     await assert.rejects(store[method](), /schema statement failed/);
     assert.ok(fake.calls.some((call) => /ADD COLUMN progress_seconds/.test(call.sql || "")));
@@ -616,14 +665,28 @@ test("进度和时长在 INSERT 及重复键更新分支都使用独立的绑定
     assert.equal(item.progressSeconds, progressSeconds);
     assert.equal(item.durationSeconds, durationSeconds);
     const insert = fake.calls.filter((call) => /INSERT INTO/.test(call.sql || "")).at(-1);
-    assert.match(insert.sql, /episode_title, progress_seconds, duration_seconds,/);
+    assert.match(insert.sql, /episode_title, cover, progress_seconds, duration_seconds,/);
+    assert.match(insert.sql, /cover = IF\(VALUES\(cover\) <> '', VALUES\(cover\), cover\)/);
     assert.match(insert.sql, /progress_seconds = \?,\s*duration_seconds = \?/);
     assert.equal((insert.sql.match(/\?/g) || []).length, insert.params.length);
     assert.deepEqual(insert.params, [
-      item.id, PLAY_INPUT.detailUrl, "繁花", "1", 2, 3, "第 03 集", progressSeconds, durationSeconds, NOW, "active",
+      item.id, PLAY_INPUT.detailUrl, "繁花", "1", 2, 3, "第 03 集", "", progressSeconds, durationSeconds, NOW, "active",
       PLAY_INPUT.detailUrl, "繁花", "1", 2, 3, "第 03 集", progressSeconds, durationSeconds, NOW, "active",
     ]);
   }
+});
+
+test("空封面进度上报会带回数据库保留的封面", async () => {
+  const fake = createFakePool({
+    storedRows: [{ id: "a".repeat(64), cover: "https://img.example/cover.jpg" }],
+  });
+  const store = createRecentPlayStore({ pool: fake.pool, now: () => NOW });
+
+  const item = await store.upsert({ ...PLAY_INPUT, progressSeconds: 12.5, cover: "" });
+  assert.equal(item.cover, "https://img.example/cover.jpg");
+  assert.equal(item.progressSeconds, 12.5);
+  const stored = fake.calls.find((call) => /^\s*SELECT id, cover\s+FROM recent_plays\s+WHERE drama_name/.test(call.sql || ""));
+  assert.ok(stored);
 });
 
 test("MySQL 查询结果映射为前端字段", async () => {
@@ -637,6 +700,7 @@ test("MySQL 查询结果映射为前端字段", async () => {
         episodeIndex: 9,
         episodeNumber: 10,
         episodeTitle: "第 10 集",
+        cover: "https://img.example.com/cover.jpg",
         updatedAt: "1722744000000",
       },
     ],
@@ -648,9 +712,11 @@ test("MySQL 查询结果映射为前端字段", async () => {
   assert.equal(items[0].episodeIndex, 9);
   assert.equal(items[0].dramaName, "繁花");
   assert.equal(items[0].updatedAt, 1722744000000);
+  assert.equal(items[0].cover, "https://img.example.com/cover.jpg");
   assert.equal(items[0].progressSeconds, 0);
   assert.equal(items[0].durationSeconds, 0);
   const select = fake.calls.find((call) => call.type === "pool-execute");
+  assert.match(select.sql, /episode_title AS episodeTitle,\s*cover,/);
   assert.match(select.sql, /progress_seconds AS progressSeconds/);
   assert.match(select.sql, /duration_seconds AS durationSeconds/);
   assert.match(select.sql, /WHERE status = \?/);

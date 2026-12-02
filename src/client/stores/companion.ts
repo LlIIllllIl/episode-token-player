@@ -1,201 +1,164 @@
-import { computed, signal } from "@preact/signals";
-import type { MascotId } from "../types";
-import {
-  getCompanionNextEpisode,
-  getCompanionNowPlaying,
-  type CompanionDuty,
-} from "../features/companion";
-import { playFanSound } from "../features/fanSound";
-import { dutyMascot, emitFanBurst, fanTheme, quietMode } from "./fan";
-import {
-  addBookmark,
-  FAN_MOOD_META,
-  tagEpisodeMood,
-  type FanBookmark,
-  type FanMood,
-} from "./fanJournal";
-import {
-  currentIndex,
-  dramaName,
-  episodes,
-  getCurrentPlaybackTime,
-  playbackPhase,
-  sourceDetail,
-  surfaceMode,
-} from "./player";
+import { signal } from "@preact/signals";
+import { THEATER_LINES } from "../config/fanContent";
+import { readRaw, writeRaw } from "../services/storage";
+import { openSheet } from "./sheets";
+import { registerSessionReset } from "./session";
+import type { ChatMode, ChatWatchContext, FanMood } from "../types";
 
-export type { CompanionDuty } from "../features/companion";
+export type CompanionDuty = "sulong" | "pangbao" | "dual";
+export type CompanionSpeaker = CompanionDuty;
 
 export interface CompanionWhisper {
-  id: string;
+  id: number;
+  speaker: CompanionSpeaker;
   text: string;
-  at: number;
+  createdAt: number;
 }
 
-export const companionDuty = signal<CompanionDuty>("dual");
-export const companionSheetOpen = signal<boolean>(false);
+const DUTY_STORAGE_KEY = "etp-companion-duty-v3";
+const DUTY_IDS: readonly CompanionDuty[] = ["sulong", "pangbao", "dual"];
+
+const DUTY_LABELS: Record<CompanionDuty, string> = {
+  sulong: "素龙",
+  pangbao: "胖宝",
+  dual: "双宝",
+};
+
+const MOOD_WHISPERS: Record<FanMood, string[]> = {
+  volt: [
+    "素龙把荧光棒举到最高：十万伏特，这一刻值得尖叫。",
+    "双宝同时探头：这段高能必须打谱记下来，灯牌已经亮起。",
+  ],
+  coffee: [
+    "胖宝续上 Miracle 咖啡：这口糖，我先替你甜到了。",
+    "素龙偷笑：咖啡杯都冒粉红泡泡了，这段请反复播放。",
+  ],
+  leaf: [
+    "素龙咔嚓咬了口嫩叶：这段真的笑到打鸣，叶子都掉了。",
+    "胖宝没忍住笑：圣所的形象管理，在这集短暂下线。",
+  ],
+  tissue: [
+    "胖宝把纸巾推过来：先擦擦，圣所的灯还亮着。",
+    "素龙安静下来：这一集的后劲，我陪你慢慢缓。",
+  ],
+};
+
+function readDuty(): CompanionDuty {
+  const stored = readRaw(DUTY_STORAGE_KEY);
+  return DUTY_IDS.includes(stored as CompanionDuty) ? (stored as CompanionDuty) : "dual";
+}
+
+function initialWhisper(duty: CompanionDuty): CompanionWhisper {
+  return {
+    id: 1,
+    speaker: duty,
+    text: duty === "dual"
+      ? "双宝在星光陪看席坐好啦，看到高能、发糖、爆笑或泪目，随时打 Call。"
+      : `${DUTY_LABELS[duty]}在星光陪看席坐好啦，看到高能、发糖、爆笑或泪目，随时打 Call。`,
+    createdAt: Date.now(),
+  };
+}
+
+export const companionDuty = signal<CompanionDuty>(readDuty());
+export const companionWhispers = signal<CompanionWhisper[]>([initialWhisper(companionDuty.value)]);
+export const companionMood = signal<FanMood | null>(null);
 export const companionGlow = signal<FanMood | null>(null);
-export const episodeCallCounts = signal<Record<string, Partial<Record<FanMood, number>>>>({});
-export const companionWhispers = signal<CompanionWhisper[]>([]);
 
-let glowTimer: ReturnType<typeof setTimeout> | null = null;
-let whisperSeq = 0;
-let whisperEpisodeKey = "";
+export interface PendingCompanionChat {
+  persona: "sulong" | "pangbao" | "dual";
+  mode: ChatMode;
+  context: ChatWatchContext;
+}
 
-export const activeCompanionMascot = computed<MascotId>(() => {
-  if (companionDuty.value === "sulong" || companionDuty.value === "pangbao") {
-    return companionDuty.value;
-  }
-  return dutyMascot.value;
-});
+/** 播放页交给 M5 AI 聊天抽屉的一次性只读上下文。 */
+export const pendingCompanionChat = signal<PendingCompanionChat | null>(null);
 
-export const companionNowPlaying = computed<string>(() => (
-  getCompanionNowPlaying(fanTheme.value, activeCompanionMascot.value, companionDuty.value)
-));
+let whisperSerial = 1;
+let glowTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+let moodLineSerial = 0;
 
-export const companionNextEpisode = computed<string>(() => (
-  getCompanionNextEpisode(fanTheme.value, activeCompanionMascot.value, companionDuty.value)
-));
+function pickTheaterLine(duty: CompanionDuty): string {
+  const lines = THEATER_LINES[duty];
+  return lines[Math.floor(Math.random() * lines.length)] || lines[0] || "";
+}
 
 export function setCompanionDuty(duty: CompanionDuty): void {
-  if (duty !== "sulong" && duty !== "pangbao" && duty !== "dual") {
+  if (!DUTY_IDS.includes(duty) || companionDuty.value === duty) {
     return;
   }
   companionDuty.value = duty;
+  writeRaw(DUTY_STORAGE_KEY, duty);
+  pushCompanionWhisper(pickTheaterLine(duty), duty);
 }
 
-export function openCompanionSheet(): void {
-  companionSheetOpen.value = true;
-}
-
-export function closeCompanionSheet(): void {
-  companionSheetOpen.value = false;
-}
-
-export function currentEpisodeKey(): string {
-  const detailUrl = sourceDetail.value?.detailUrl || dramaName.value || "";
-  return `${detailUrl}::${currentIndex.value}`;
-}
-
-export function getEpisodeMoodCount(mood: FanMood, key = currentEpisodeKey()): number {
-  return episodeCallCounts.value[key]?.[mood] || 0;
-}
-
-export function getCurrentEpisodeMoods(): Partial<Record<FanMood, number>> {
-  return { ...(episodeCallCounts.value[currentEpisodeKey()] || {}) };
-}
-
-function ensureWhisperEpisode(key: string): void {
-  if (whisperEpisodeKey === key) {
-    return;
+export function pushCompanionWhisper(
+  text: string,
+  speaker: CompanionSpeaker = companionDuty.value,
+): CompanionWhisper | null {
+  const clean = String(text || "").trim().slice(0, 160);
+  if (!clean) {
+    return null;
   }
-  whisperEpisodeKey = key;
-  companionWhispers.value = [];
+  const now = Date.now();
+  const current = companionWhispers.value;
+  const last = current[current.length - 1];
+  if (last && last.text === clean && now - last.createdAt < 1_500) {
+    return last;
+  }
+  const whisper: CompanionWhisper = {
+    id: ++whisperSerial,
+    speaker,
+    text: clean,
+    createdAt: now,
+  };
+  companionWhispers.value = [...current, whisper].slice(-24);
+  return whisper;
 }
 
 export function resetCompanionWhispers(): void {
-  whisperEpisodeKey = "";
-  companionWhispers.value = [];
+  whisperSerial = 1;
+  companionWhispers.value = [initialWhisper(companionDuty.value)];
 }
 
-export function pushCompanionWhisper(text: string): void {
-  const content = String(text || "").trim();
-  if (!content) {
-    return;
-  }
-  ensureWhisperEpisode(currentEpisodeKey());
-  const last = companionWhispers.value[companionWhispers.value.length - 1];
-  if (last?.text === content) {
-    return;
-  }
-  const entry: CompanionWhisper = {
-    id: `whisper-${Date.now()}-${++whisperSeq}`,
-    text: content,
-    at: Date.now(),
-  };
-  companionWhispers.value = [...companionWhispers.value, entry].slice(-6);
-}
-
-function flashGlow(mood: FanMood): void {
-  companionGlow.value = mood;
+export function reactToMood(mood: FanMood): void {
+  companionMood.value = mood;
   if (glowTimer !== null) {
-    clearTimeout(glowTimer);
+    globalThis.clearTimeout(glowTimer);
   }
-  glowTimer = setTimeout(() => {
+  companionGlow.value = mood;
+  glowTimer = globalThis.setTimeout(() => {
     glowTimer = null;
     companionGlow.value = null;
-  }, 1100);
+  }, 1_400);
+
+  const lines = MOOD_WHISPERS[mood];
+  const text = lines[moodLineSerial % lines.length] || lines[0] || "";
+  moodLineSerial += 1;
+  pushCompanionWhisper(text);
 }
 
-export interface CompanionCallResult {
-  mood: FanMood;
-  timeSeconds: number | null;
-  bookmarked: boolean;
-  bookmark: FanBookmark | null;
-  count: number;
+export function clearCompanionMood(): void {
+  companionMood.value = null;
 }
 
-export interface CompanionCallOptions {
-  source?: "panel" | "keyboard";
-}
-
-export function triggerCompanionCall(
-  mood: FanMood,
-  _options: CompanionCallOptions = {},
-): CompanionCallResult | null {
-  const meta = FAN_MOOD_META[mood];
-  if (!meta) {
-    return null;
-  }
-  const key = currentEpisodeKey();
-  const counts = { ...(episodeCallCounts.value[key] || {}) };
-  const count = (counts[mood] || 0) + 1;
-  counts[mood] = count;
-  episodeCallCounts.value = { ...episodeCallCounts.value, [key]: counts };
-
-  const episode = episodes.value[currentIndex.value];
-  const episodeTitle = episode?.title || "";
-  const showTitle = dramaName.value || sourceDetail.value?.dramaName || "";
-  const timeSeconds = surfaceMode.value === "video" ? getCurrentPlaybackTime() : null;
-  let bookmark: FanBookmark | null = null;
-
-  if (timeSeconds !== null) {
-    bookmark = addBookmark({
-      detailUrl: sourceDetail.value?.detailUrl || "",
-      dramaName: showTitle,
-      episodeIndex: currentIndex.value,
-      timeSeconds,
-      mood,
-      label: meta.bookmarkLabel,
-    });
-  }
-  if (showTitle && episodeTitle) {
-    // 视频与 iframe 模式都把本集绝对计数写进票根；视频额外多一条时间点书签。
-    tagEpisodeMood({
-      dramaName: showTitle,
-      episodeTitle,
-      companion: companionDuty.value,
-      mood,
-      moodCounts: counts,
-    });
-  }
-
-  pushCompanionWhisper(meta.callLine);
-  void playFanSound(meta.sound);
-
-  const isVideoPlaying = surfaceMode.value === "video" && playbackPhase.value === "playing";
-  if (isVideoPlaying) {
-    // 播中只用 CSS 柔光，不启动任何 rAF 粒子循环。
-    flashGlow(mood);
-  } else if (!quietMode.value) {
-    emitFanBurst({ palette: meta.palette, shape: mood === "leaf" ? "leaf" : "spark", count: 22 });
-  }
-
-  return {
-    mood,
-    timeSeconds,
-    bookmarked: timeSeconds !== null,
-    bookmark,
-    count,
+export function requestCompanionChat(input: PendingCompanionChat): void {
+  pendingCompanionChat.value = {
+    persona: input.persona,
+    mode: input.mode,
+    context: { ...input.context },
   };
+  openSheet("chat");
 }
+
+export function takePendingCompanionChat(): PendingCompanionChat | null {
+  const current = pendingCompanionChat.value;
+  pendingCompanionChat.value = null;
+  return current;
+}
+
+registerSessionReset(() => {
+  pendingCompanionChat.value = null;
+  companionMood.value = null;
+  companionGlow.value = null;
+  resetCompanionWhispers();
+});

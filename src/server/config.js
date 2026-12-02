@@ -88,6 +88,11 @@ function loadConfig(env = process.env) {
     aiHeartbeatMs: Number(env.AI_HEARTBEAT_MS ?? 15000),
     aiRateLimitMax: Number(env.AI_RATE_LIMIT_MAX || 20),
     aiRateLimitWindowMs: Number(env.AI_RATE_LIMIT_WINDOW_MS || 60 * 1000),
+    idolFeedIngestToken: String(env.IDOL_FEED_INGEST_TOKEN || "").trim(),
+    idolFeedMediaProxyBase: String(env.IDOL_FEED_MEDIA_PROXY_BASE || "").trim(),
+    idolFeedSyncTimeoutMs: Number(env.IDOL_FEED_SYNC_TIMEOUT_MS || 15000),
+    idolFeedSyncRateMax: Number(env.IDOL_FEED_SYNC_RATE_MAX || 6),
+    idolFeedSyncRateWindowMs: Number(env.IDOL_FEED_SYNC_RATE_WINDOW_MS || 60 * 1000),
     mysqlHost: env.MYSQL_HOST || "127.0.0.1",
     mysqlPort: Number(env.MYSQL_PORT || 3306),
     mysqlUser: env.MYSQL_USER || "episode_player",
@@ -172,6 +177,43 @@ function assertConfig(config) {
     config.aiRateLimitWindowMs > MAX_TIMER_DELAY_MS
   ) {
     throw new Error(`启动失败：AI_RATE_LIMIT_WINDOW_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
+  }
+
+  if (config.idolFeedMediaProxyBase) {
+    try {
+      const proxyUrl = new URL(config.idolFeedMediaProxyBase);
+      if (
+        !new Set(["http:", "https:"]).has(proxyUrl.protocol)
+        || !proxyUrl.hostname
+        || proxyUrl.username
+        || proxyUrl.password
+        || proxyUrl.hash
+      ) {
+        throw new Error("invalid proxy url");
+      }
+    } catch {
+      throw new Error("启动失败：IDOL_FEED_MEDIA_PROXY_BASE 必须是不含凭据和片段的 http/https 地址");
+    }
+  }
+
+  if (
+    !Number.isSafeInteger(config.idolFeedSyncTimeoutMs) ||
+    config.idolFeedSyncTimeoutMs < 1000 ||
+    config.idolFeedSyncTimeoutMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new Error(`启动失败：IDOL_FEED_SYNC_TIMEOUT_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
+  }
+
+  if (!Number.isSafeInteger(config.idolFeedSyncRateMax) || config.idolFeedSyncRateMax < 1) {
+    throw new Error("启动失败：IDOL_FEED_SYNC_RATE_MAX 必须是正整数");
+  }
+
+  if (
+    !Number.isSafeInteger(config.idolFeedSyncRateWindowMs) ||
+    config.idolFeedSyncRateWindowMs < 1000 ||
+    config.idolFeedSyncRateWindowMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new Error(`启动失败：IDOL_FEED_SYNC_RATE_WINDOW_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
   }
 
   if (!config.mysqlHost || !config.mysqlUser || !config.mysqlDatabase) {

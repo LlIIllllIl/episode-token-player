@@ -1,74 +1,59 @@
-import { authStatus, logout } from "../../stores/auth";
-import { fanPanelOpen } from "../../stores/fan";
-import { openSearchPage } from "../../stores/player";
-import { route } from "../../stores/router";
-import { isMobile } from "../../stores/viewport";
-import { BottomSheet } from "../primitives/BottomSheet";
-import { FanControlPanel } from "./FanControlPanel";
-import { FanControlPopover } from "./FanControlPopover";
+import { ChevronDown, MessageCircleHeart, SlidersHorizontal } from "lucide-preact";
+import { aiChatEnabled, authStatus } from "../../stores/auth";
+import { eraDefinition } from "../../stores/era";
+import { isSheetOpen, openSheet } from "../../stores/sheets";
+import { StarlightMark } from "../icons";
 
 export function TopBar() {
-  const auth = authStatus.value;
-  const mobile = isMobile.value;
-  const panelOpen = fanPanelOpen.value;
-  if (auth === "checking") {
+  const currentEra = eraDefinition.value;
+  const consoleOpen = isSheetOpen("era-console");
+
+  if (authStatus.value !== "authenticated") {
     return null;
   }
 
-  const closePanel = () => {
-    fanPanelOpen.value = false;
-  };
-
   return (
-    <>
-      <nav class="global-actions" aria-label="全局操作">
-        {auth === "authenticated" && route.value === "play" ? (
-          <button
-            type="button"
-            class="btn btn-ghost toolbar-button toolbar-back"
-            onClick={() => openSearchPage()}
-          >
-            ← 返回
-          </button>
-        ) : null}
+    <header class="topbar">
+      <div class="topbar-inner">
         <button
           type="button"
-          class="toolbar-brand"
+          class="brand-switch"
           aria-haspopup="dialog"
-          aria-expanded={panelOpen}
-          aria-label="打开应援灯控台"
-          onClick={() => {
-            fanPanelOpen.value = true;
-          }}
+          aria-expanded={consoleOpen ? "true" : "false"}
+          aria-label={`打开星光时代控台，当前主题：${currentEra.name}`}
+          onClick={() => openSheet("era-console")}
         >
-          <span class="toolbar-brand-text">ROMANOVA × SANCTUARY</span>
-          <span class="toolbar-brand-dot" aria-hidden="true" />
-          <span class="toolbar-brand-caret" aria-hidden="true">▾</span>
+          <StarlightMark size={20} class="brand-mark" />
+          <span class="brand-copy">
+            <span class="brand-eyebrow">{currentEra.englishName}</span>
+            <span class="brand-name">發發的放映室</span>
+          </span>
+          <ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
-        {auth === "authenticated" ? (
+
+        <div class="topbar-actions">
+          {aiChatEnabled.value ? (
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="打开 AI 应援搭子"
+              title="AI 应援搭子"
+              onClick={() => openSheet("chat")}
+            >
+              <MessageCircleHeart size={21} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          ) : null}
           <button
             type="button"
-            class="btn btn-ghost toolbar-button toolbar-logout"
-            onClick={logout}
+            class="icon-btn"
+            aria-label="打开星光时代控台"
+            title="时代与灯光控台"
+            onClick={() => openSheet("era-console")}
           >
-            退出
+            <SlidersHorizontal size={20} strokeWidth={1.5} aria-hidden="true" />
           </button>
-        ) : null}
-      </nav>
-
-      {mobile ? (
-        <BottomSheet
-          id="fanControlSheet"
-          open={panelOpen}
-          title="应援灯控台"
-          accent="purple"
-          onClose={closePanel}
-        >
-          <FanControlPanel variant="sheet" />
-        </BottomSheet>
-      ) : (
-        <FanControlPopover />
-      )}
-    </>
+        </div>
+      </div>
+    </header>
   );
 }

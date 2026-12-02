@@ -1,9 +1,9 @@
-import { signal } from "@preact/signals";
+import { computed, signal } from "@preact/signals";
+import { apiRequest, authSessionSerial, registerSessionReset, token } from "./session";
+import { closeSheet, openSheet } from "./sheets";
+import { confirmAction, showToast } from "./ui";
 import type { StatusTone, VodSource } from "../types";
-import { apiRequest, authSessionSerial } from "./api";
-import { confirmAction, showToast } from "./toast";
 
-export const vodSheetOpen = signal<boolean>(false);
 export const vodSources = signal<VodSource[]>([]);
 export const vodLoading = signal<boolean>(false);
 export const vodSaving = signal<boolean>(false);
@@ -12,31 +12,56 @@ export const vodListMessage = signal<{ text: string; tone: StatusTone }>({ text:
 export const vodFormMessage = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
 export const vodFormOpen = signal<boolean>(false);
 export const vodEditingSource = signal<VodSource | null>(null);
+export const sortedVodSources = computed(() => (
+  [...vodSources.value].sort((left, right) => (
+    Number(left.priority) - Number(right.priority)
+    || String(left.sourceId).localeCompare(String(right.sourceId))
+  ))
+));
 
 let loadSerial = 0;
 
-function compareSources(left: VodSource, right: VodSource): number {
-  return Number(left.priority) - Number(right.priority)
-    || String(left.sourceId).localeCompare(String(right.sourceId));
+function isCurrentSession(sessionToken: string, sessionSerial: number): boolean {
+  return token.value === sessionToken && authSessionSerial.value === sessionSerial;
 }
 
-export function sortedVodSources(): VodSource[] {
-  return [...vodSources.value].sort(compareSources);
+function normalizeSource(raw: unknown): VodSource | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const sourceId = String(source.sourceId || "").trim();
+  const name = String(source.name || "").trim();
+  const apiBaseUrl = String(source.apiBaseUrl || "").trim();
+  if (!sourceId || !name || !apiBaseUrl) {
+    return null;
+  }
+  return {
+    sourceId,
+    name,
+    apiBaseUrl,
+    enabled: Boolean(source.enabled),
+    priority: Number.isSafeInteger(Number(source.priority)) ? Number(source.priority) : 100,
+    publicSearchEnabled: Boolean(source.publicSearchEnabled),
+    publicSearchOrigin: String(source.publicSearchOrigin || "").trim(),
+  };
 }
 
-export function openVodSourceSheet(): void {
-  vodSheetOpen.value = true;
+export function resetVodForm(): void {
   vodFormOpen.value = false;
   vodEditingSource.value = null;
   vodFormMessage.value = { text: "", tone: "" };
+}
+
+export function openVodSourceSheet(): void {
+  resetVodForm();
+  openSheet("vod-sources");
   void loadVodSources();
 }
 
 export function closeVodSourceSheet(): void {
-  vodSheetOpen.value = false;
-  vodFormOpen.value = false;
-  vodEditingSource.value = null;
-  vodFormMessage.value = { text: "", tone: "" };
+  resetVodForm();
+  closeSheet("vod-sources");
 }
 
 export function openVodSourceEditor(source: VodSource | null = null): void {
@@ -45,30 +70,38 @@ export function openVodSourceEditor(source: VodSource | null = null): void {
   vodFormOpen.value = true;
 }
 
+export function setVodFormMessage(text: string, tone: StatusTone = "warn"): void {
+  vodFormMessage.value = { text, tone };
+}
+
 export function cancelVodSourceEditor(): void {
-  vodFormOpen.value = false;
-  vodEditingSource.value = null;
-  vodFormMessage.value = { text: "", tone: "" };
+  resetVodForm();
 }
 
 export async function loadVodSources(): Promise<void> {
-  const serial = ++loadSerial;
+  const sessionToken = token.value;
   const sessionSerial = authSessionSerial.value;
+  if (!sessionToken) {
+    return;
+  }
+  const serial = ++loadSerial;
   vodLoading.value = true;
   vodListMessage.value = { text: "正在读取片源…", tone: "" };
-
   try {
-    const data = await apiRequest<{ items?: VodSource[] }>("/api/vod-sources");
-    if (serial !== loadSerial || authSessionSerial.value !== sessionSerial) {
+    const data = await apiRequest<{ items?: unknown[] }>("/api/vod-sources");
+    if (serial !== loadSerial || !isCurrentSession(sessionToken, sessionSerial)) {
       return;
     }
-    const items = Array.isArray(data.items) ? data.items : [];
+    const items = (data.items || [])
+      .map(normalizeSource)
+      .filter((item): item is VodSource => Boolean(item));
     vodSources.value = items;
-    vodListMessage.value = items.length > 0
-      ? { text: `共 ${items.length} 个片源`, tone: "" }
-      : { text: "", tone: "" };
+    vodListMessage.value = {
+      text: items.length > 0 ? `共 ${items.length} 个片源` : "还没有配置采集片源",
+      tone: items.length > 0 ? "ok" : "",
+    };
   } catch (error) {
-    if (serial !== loadSerial || authSessionSerial.value !== sessionSerial) {
+    if (serial !== loadSerial || !isCurrentSession(sessionToken, sessionSerial)) {
       return;
     }
     vodSources.value = [];
@@ -77,7 +110,7 @@ export async function loadVodSources(): Promise<void> {
       tone: "warn",
     };
   } finally {
-    if (serial === loadSerial && authSessionSerial.value === sessionSerial) {
+    if (serial === loadSerial) {
       vodLoading.value = false;
     }
   }
@@ -87,38 +120,39 @@ export async function saveVodSource(payload: VodSource): Promise<boolean> {
   if (vodSaving.value) {
     return false;
   }
-
+  const sessionToken = token.value;
   const sessionSerial = authSessionSerial.value;
+  if (!sessionToken) {
+    return false;
+  }
   vodSaving.value = true;
   vodFormMessage.value = { text: "正在保存…", tone: "" };
-
   try {
-    const data = await apiRequest<{ item?: VodSource }>("/api/vod-sources", {
+    const data = await apiRequest<{ item?: unknown }>("/api/vod-sources", {
       method: "PUT",
       body: payload,
     });
-    if (authSessionSerial.value !== sessionSerial) {
+    if (!isCurrentSession(sessionToken, sessionSerial)) {
       return false;
     }
-    if (!data.item) {
+    const saved = normalizeSource(data.item);
+    if (!saved) {
       throw new Error("保存片源返回异常");
     }
-    const saved = data.item;
-    const index = vodSources.value.findIndex((item) => item.sourceId === saved.sourceId);
-    if (index >= 0) {
+    const existingIndex = vodSources.value.findIndex((item) => item.sourceId === saved.sourceId);
+    if (existingIndex >= 0) {
       const next = [...vodSources.value];
-      next[index] = saved;
+      next[existingIndex] = saved;
       vodSources.value = next;
     } else {
       vodSources.value = [...vodSources.value, saved];
     }
-    vodFormOpen.value = false;
-    vodEditingSource.value = null;
-    vodListMessage.value = { text: `${saved.name}已保存`, tone: "ok" };
-    showToast(`${saved.name}已保存`, "ok");
+    resetVodForm();
+    vodListMessage.value = { text: `${saved.name} 已保存`, tone: "ok" };
+    showToast(`${saved.name} 已保存`, "ok");
     return true;
   } catch (error) {
-    if (authSessionSerial.value !== sessionSerial) {
+    if (!isCurrentSession(sessionToken, sessionSerial)) {
       return false;
     }
     vodFormMessage.value = {
@@ -127,43 +161,40 @@ export async function saveVodSource(payload: VodSource): Promise<boolean> {
     };
     return false;
   } finally {
-    if (authSessionSerial.value === sessionSerial) {
+    if (isCurrentSession(sessionToken, sessionSerial)) {
       vodSaving.value = false;
     }
   }
 }
 
 export async function removeVodSource(source: VodSource): Promise<void> {
-  if (vodRemovingId.value === source.sourceId) {
+  if (vodRemovingId.value) {
     return;
   }
-
+  const sessionToken = token.value;
   const sessionSerial = authSessionSerial.value;
   const confirmed = await confirmAction({
     title: "删除片源",
-    message: `确认删除片源“${source.name}”吗？`,
-    confirmLabel: "删除",
+    message: `确认删除片源「${source.name}」吗？之后将不再从该站聚合搜索。`,
+    confirmLabel: "删除片源",
     danger: true,
   });
-  if (!confirmed || authSessionSerial.value !== sessionSerial) {
+  if (!confirmed || !isCurrentSession(sessionToken, sessionSerial)) {
     return;
   }
-
   vodRemovingId.value = source.sourceId;
-  vodListMessage.value = { text: `正在删除${source.name}…`, tone: "" };
-
   try {
     await apiRequest(`/api/vod-sources/${encodeURIComponent(source.sourceId)}`, {
       method: "DELETE",
     });
-    if (authSessionSerial.value !== sessionSerial) {
+    if (!isCurrentSession(sessionToken, sessionSerial)) {
       return;
     }
     vodSources.value = vodSources.value.filter((item) => item.sourceId !== source.sourceId);
-    vodListMessage.value = { text: `${source.name}已删除`, tone: "ok" };
-    showToast(`${source.name}已删除`, "ok");
+    vodListMessage.value = { text: `${source.name} 已删除`, tone: "ok" };
+    showToast(`${source.name} 已删除`, "ok");
   } catch (error) {
-    if (authSessionSerial.value !== sessionSerial) {
+    if (!isCurrentSession(sessionToken, sessionSerial)) {
       return;
     }
     vodListMessage.value = {
@@ -171,7 +202,7 @@ export async function removeVodSource(source: VodSource): Promise<void> {
       tone: "warn",
     };
   } finally {
-    if (authSessionSerial.value === sessionSerial) {
+    if (isCurrentSession(sessionToken, sessionSerial)) {
       vodRemovingId.value = "";
     }
   }
@@ -179,13 +210,12 @@ export async function removeVodSource(source: VodSource): Promise<void> {
 
 export function resetVodSources(): void {
   loadSerial += 1;
-  vodSheetOpen.value = false;
   vodSources.value = [];
   vodLoading.value = false;
   vodSaving.value = false;
   vodRemovingId.value = "";
-  vodFormOpen.value = false;
-  vodEditingSource.value = null;
   vodListMessage.value = { text: "", tone: "" };
-  vodFormMessage.value = { text: "", tone: "" };
+  resetVodForm();
 }
+
+registerSessionReset(resetVodSources);

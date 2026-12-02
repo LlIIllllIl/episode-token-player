@@ -1,19 +1,18 @@
-import { clearPlaybackCache, clearToken, saveToken } from "@legacy/services/storage.js";
-import {
-  createUpdateAnnouncementCookie,
-  hasSeenUpdateAnnouncement,
-  normalizeUpdateAnnouncement,
-} from "@legacy/features/update-announcement.js";
 import { signal } from "@preact/signals";
-import type { AuthStatus, StatusTone, UpdateAnnouncement } from "../types";
-import { apiRequest, authSessionSerial, bumpAuthSessionSerial, token } from "./api";
-import { resetChat } from "./chat";
-import { triggerTicketPunch } from "./fan";
-import { resetLibrary } from "./library";
-import { openSearchPage, resetPlayer, restoreSavedPlayback, routeToCurrentHash } from "./player";
+import { ApiError, errorStatusCode } from "../services/apiClient";
+import { loadIdols, resetIdols } from "./idols";
+import { loadRecentPlays, loadWatchlist, resetLibrary } from "./library";
 import { setRoute } from "./router";
-import { clearSearchResults } from "./search";
-import { resetVodSources } from "./vodSources";
+import {
+  apiRequest,
+  authSessionSerial,
+  bumpAuthSessionSerial,
+  clearSessionToken,
+  runSessionResets,
+  saveSessionToken,
+  token,
+} from "./session";
+import type { AuthStatus, StatusTone, UpdateAnnouncement, VerifyResponse } from "../types";
 
 export const authStatus = signal<AuthStatus>("checking");
 export const aiChatEnabled = signal<boolean>(false);
@@ -21,24 +20,62 @@ export const loginSubmitting = signal<boolean>(false);
 export const loginMessage = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
 export const announcement = signal<UpdateAnnouncement | null>(null);
 
-interface VerifyResponse {
-  ok: boolean;
-  aiChatEnabled?: boolean;
-  announcement?: unknown;
+const ANNOUNCEMENT_COOKIE = "etp_announcement_seen";
+
+function readCookie(name: string): string {
+  if (typeof document === "undefined") {
+    return "";
+  }
+  for (const part of String(document.cookie || "").split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) {
+      return decodeURIComponent(rest.join("="));
+    }
+  }
+  return "";
 }
 
-function maybeShowAnnouncement(raw: unknown): boolean {
-  const normalized = normalizeUpdateAnnouncement(raw);
-  if (!normalized || typeof document === "undefined") {
-    announcement.value = null;
-    return false;
+function writeCookie(name: string, value: string): void {
+  if (typeof document === "undefined") {
+    return;
   }
-  if (hasSeenUpdateAnnouncement(document.cookie || "", normalized.id)) {
+  const secure = globalThis.location?.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+}
+
+function cleanText(value: unknown, maxLength: number): string {
+  return String(value || "").trim().slice(0, maxLength);
+}
+
+export function normalizeAnnouncement(raw: unknown): UpdateAnnouncement | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const id = cleanText(source.id, 80);
+  const title = cleanText(source.title, 120);
+  if (!id || !title) {
+    return null;
+  }
+  const items = Array.isArray(source.items)
+    ? source.items.map((item) => cleanText(item, 240)).filter(Boolean).slice(0, 12)
+    : [];
+  return {
+    id,
+    label: cleanText(source.label, 40),
+    title,
+    summary: cleanText(source.summary, 500),
+    items,
+  };
+}
+
+function maybeShowAnnouncement(raw: unknown): void {
+  const normalized = normalizeAnnouncement(raw);
+  if (!normalized || readCookie(ANNOUNCEMENT_COOKIE) === normalized.id) {
     announcement.value = null;
-    return false;
+    return;
   }
   announcement.value = normalized;
-  return true;
 }
 
 export function dismissAnnouncement(): void {
@@ -46,12 +83,14 @@ export function dismissAnnouncement(): void {
   if (!current) {
     return;
   }
-  if (typeof document !== "undefined") {
-    document.cookie = createUpdateAnnouncementCookie(current.id, {
-      secure: globalThis.location?.protocol === "https:",
-    });
-  }
+  writeCookie(ANNOUNCEMENT_COOKIE, current.id);
   announcement.value = null;
+}
+
+function hydrateSiteData(): void {
+  void loadIdols();
+  void loadRecentPlays({ loading: false });
+  void loadWatchlist({ loading: false });
 }
 
 export async function boot(): Promise<void> {
@@ -70,39 +109,36 @@ export async function boot(): Promise<void> {
       return;
     }
     aiChatEnabled.value = Boolean(data.aiChatEnabled);
-    restoreSavedPlayback();
     authStatus.value = "authenticated";
-    routeToCurrentHash();
+    hydrateSiteData();
     maybeShowAnnouncement(data.announcement);
   } catch (error) {
     if (authSessionSerial.value !== sessionSerial || token.value !== sessionToken) {
       return;
     }
-    const err = error as Error & { statusCode?: number; status?: number };
-    const statusCode = Number(err?.statusCode ?? err?.status ?? 0);
+    const statusCode = errorStatusCode(error);
     if (statusCode === 401) {
-      token.value = "";
-      clearToken();
+      clearSessionToken();
       loginMessage.value = { text: "暗号已失效，请重新输入", tone: "warn" };
     } else {
-      loginMessage.value = {
-        text: statusCode === 429
-          ? (err?.message || "尝试次数过多，请稍后再试")
-          : (err?.message || "暂时无法连接服务器，请稍后重试"),
-        tone: "warn",
-      };
+      // 429 / 断网 / 超时一律保留本地 token，避免把暂时性故障误判为口令失效。
+      const message = error instanceof ApiError && error.message
+        ? error.message
+        : "暂时无法连接服务器，请稍后重试";
+      loginMessage.value = { text: message, tone: "warn" };
     }
     authStatus.value = "guest";
   }
 }
 
-export async function login(rawToken: string): Promise<void> {
-  const nextToken = rawToken.trim();
+export async function login(rawToken: string): Promise<boolean> {
+  const nextToken = String(rawToken || "").trim();
   if (!nextToken) {
     loginMessage.value = { text: "请输入暗号", tone: "warn" };
-    return;
+    return false;
   }
 
+  const previousToken = token.value;
   const sessionSerial = bumpAuthSessionSerial();
   token.value = nextToken;
   loginSubmitting.value = true;
@@ -111,43 +147,51 @@ export async function login(rawToken: string): Promise<void> {
   try {
     const data = await apiRequest<VerifyResponse>("/api/verify");
     if (authSessionSerial.value !== sessionSerial || token.value !== nextToken) {
-      return;
+      return false;
     }
+    saveSessionToken(nextToken);
     aiChatEnabled.value = Boolean(data.aiChatEnabled);
-    saveToken(nextToken);
     authStatus.value = "authenticated";
-    openSearchPage();
-    const announcementShown = maybeShowAnnouncement(data.announcement);
-    if (!announcementShown && typeof triggerTicketPunch === "function") {
-      triggerTicketPunch();
-    }
+    setRoute("stage");
+    hydrateSiteData();
+    maybeShowAnnouncement(data.announcement);
+    loginMessage.value = { text: "", tone: "" };
+    return true;
   } catch (error) {
     if (authSessionSerial.value !== sessionSerial || token.value !== nextToken) {
-      return;
+      return false;
     }
-    const err = error as Error;
-    token.value = "";
-    clearToken();
+    const statusCode = errorStatusCode(error);
+    if (statusCode === 401) {
+      token.value = "";
+      clearSessionToken();
+      loginMessage.value = { text: error instanceof Error ? error.message : "暗号错误，请重试", tone: "warn" };
+    } else {
+      token.value = previousToken;
+      loginMessage.value = {
+        text: error instanceof ApiError && error.message
+          ? error.message
+          : "暂时无法连接服务器，请稍后重试",
+        tone: "warn",
+      };
+    }
     authStatus.value = "guest";
-    loginMessage.value = { text: err.message || "暗号错误，请重试", tone: "warn" };
+    return false;
   } finally {
     loginSubmitting.value = false;
   }
 }
 
 export function logout(): void {
-  resetPlayer();
-  resetLibrary();
-  clearSearchResults();
-  resetVodSources();
-  resetChat();
+  runSessionResets();
   bumpAuthSessionSerial();
-  token.value = "";
-  clearToken();
-  clearPlaybackCache();
-  announcement.value = null;
-  aiChatEnabled.value = false;
-  loginMessage.value = { text: "", tone: "" };
+  clearSessionToken();
+  resetIdols();
+  resetLibrary();
   authStatus.value = "guest";
-  setRoute("search", { updateHash: false });
+  aiChatEnabled.value = false;
+  announcement.value = null;
+  loginSubmitting.value = false;
+  loginMessage.value = { text: "", tone: "" };
+  setRoute("stage");
 }

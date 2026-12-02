@@ -117,8 +117,7 @@ src/client/
 ├── config/                           # 静态默认配置与策划数据
 │   ├── idols.ts                      # 默认双担偶像配置（汪苏泷/林俊杰）与扩展兜底
 │   ├── eras.ts                       # 4 套 Era 时代元数据（starlight/romanova/sanctuary/editorial）
-│   ├── fanContent.ts                 # 歌词库、每日签、盲盒剧风、歌词接龙题库、双宝相声库、12 徽章定义
-│   └── mockFeed.ts                   # 高拟真多平台（Ins/X/微博）预置示例动态（降级与联调使用）
+│   └── fanContent.ts                 # 歌词库、每日签、盲盒剧风、歌词接龙题库、双宝相声库、12 徽章定义
 ├── services/                         # 纯数据与基础设施层（无 UI 依赖）
 │   ├── apiClient.ts                  # Bearer Token 请求器、超时控制、AbortSignal、错误处理
 │   ├── storage.ts                    # 安全 localStorage 封装（隐私模式/配额异常零崩溃）

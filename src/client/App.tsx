@@ -1,143 +1,143 @@
-import { AmbientCanvas } from "./components/layout/AmbientCanvas";
 import { useEffect } from "preact/hooks";
-import { UpdateAnnouncementModal } from "./components/announcement/UpdateAnnouncementModal";
-import { LoginView } from "./components/auth/LoginView";
-import { MascotChatSheet } from "./components/chat/MascotChatSheet";
-import { HeroStage } from "./components/layout/HeroStage";
-import { TicketPunchToast } from "./components/layout/TicketPunchToast";
-import { TopBar } from "./components/layout/TopBar";
-import { LibrarySheet } from "./components/library/LibrarySheet";
-import { TicketPreviewSheet } from "./components/library/TicketPreviewSheet";
-import { PlayerView } from "./components/player/PlayerView";
-import { ConfirmSheet } from "./components/primitives/ConfirmSheet";
+import { AuthGateView } from "./components/auth/AuthGateView";
+import { BootGateView } from "./components/auth/BootGateView";
+import { AppShell } from "./components/layout/AppShell";
+import { StageBackdropCanvas } from "./components/layout/StageBackdropCanvas";
+import { createAsyncSheet, createAsyncView } from "./components/primitives/AsyncView";
 import { ErrorBoundary } from "./components/primitives/ErrorBoundary";
 import { ToastHost } from "./components/primitives/ToastHost";
-import { SearchView } from "./components/search/SearchView";
-import { VodSourceSheet } from "./components/vod/VodSourceSheet";
-import { token } from "./stores/api";
-import { authStatus, boot } from "./stores/auth";
-import {
-  cancelPlaybackTasks,
-  mountPlayerDocumentTitle,
-  routeToCurrentHash,
-  savePlaybackProgress,
-} from "./stores/player";
-import { scheduleMidnightTip } from "./stores/fan";
-import { route } from "./stores/router";
-import { showToast } from "./stores/toast";
-import { bindViewportListeners } from "./stores/viewport";
+import { StageHomeView } from "./components/stage/StageHomeView";
+import { announcement, authStatus, boot } from "./stores/auth";
+import { ticketPreview } from "./stores/journal";
+import { route, syncRouteFromHash } from "./stores/router";
+import { isSheetOpen } from "./stores/sheets";
+import { confirmState, showToast } from "./stores/ui";
+import type { AppRoute } from "./types";
+
+const IdolFeedView = createAsyncView(
+  "view-feed",
+  () => import("./components/feed/IdolFeedView"),
+  "IdolFeedView",
+);
+const ConcertHallView = createAsyncView(
+  "view-concert",
+  () => import("./components/concert/ConcertHallView"),
+  "ConcertHallView",
+);
+const LibraryView = createAsyncView(
+  "view-library",
+  () => import("./components/library/LibraryView"),
+  "LibraryView",
+);
+const PlayerView = createAsyncView(
+  "view-player",
+  () => import("./components/player/PlayerView"),
+  "PlayerView",
+);
+
+const MascotChatSheet = createAsyncSheet(
+  "sheet-chat",
+  () => import("./components/chat/MascotChatSheet"),
+  "MascotChatSheet",
+);
+const TheVaultSheet = createAsyncSheet(
+  "sheet-vault",
+  () => import("./components/concert/TheVaultSheet"),
+  "TheVaultSheet",
+);
+const EraConsoleSheet = createAsyncSheet(
+  "sheet-era-console",
+  () => import("./components/layout/EraConsoleSheet"),
+  "EraConsoleSheet",
+);
+const VodSourceSheet = createAsyncSheet(
+  "sheet-vod-sources",
+  () => import("./components/stage/VodSourceSheet"),
+  "VodSourceSheet",
+);
+const TicketPreviewSheet = createAsyncSheet(
+  "sheet-ticket-preview",
+  () => import("./components/library/TicketPreviewSheet"),
+  "TicketPreviewSheet",
+);
+const UpdateAnnouncementModal = createAsyncSheet(
+  "sheet-announcement",
+  () => import("./components/announcement/UpdateAnnouncementModal"),
+  "UpdateAnnouncementModal",
+);
+const AsyncConfirmSheet = createAsyncSheet(
+  "sheet-confirm",
+  () => import("./components/primitives/ConfirmSheet"),
+  "ConfirmSheet",
+);
+
+function CurrentRoute() {
+  const current = route.value;
+
+  if (current === "feed") {
+    return <IdolFeedView />;
+  }
+  if (current === "concert") {
+    return <ConcertHallView />;
+  }
+  if (current === "library") {
+    return <LibraryView />;
+  }
+  if (current === "play") {
+    return <PlayerView />;
+  }
+  return <StageHomeView />;
+}
 
 export function App() {
-  useEffect(mountPlayerDocumentTitle, []);
-
   useEffect(() => {
-    const unbindViewport = bindViewportListeners();
-
-    const handleHashChange = () => {
-      if (!token.value) {
-        return;
-      }
-      routeToCurrentHash({ updateHash: false });
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        void savePlaybackProgress({ force: true, keepalive: true });
-      }
-    };
-
-    const handlePageHide = () => {
-      void savePlaybackProgress({ force: true, keepalive: true });
-      void cancelPlaybackTasks({ save: false });
-    };
-
-    const handleOffline = () => {
-      showToast("网络已断开，恢复后可继续观看", "warn");
-    };
-
-    const handleOnline = () => {
-      showToast("网络已恢复", "ok");
-    };
+    syncRouteFromHash();
+    const handleHashChange = () => syncRouteFromHash();
+    const handleOffline = () => showToast("网络已断开，恢复后可继续观看", "warn");
+    const handleOnline = () => showToast("网络已恢复", "ok");
 
     window.addEventListener("hashchange", handleHashChange);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
-
     void boot();
-    scheduleMidnightTip();
 
     return () => {
-      unbindViewport();
       window.removeEventListener("hashchange", handleHashChange);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
     };
   }, []);
 
   const auth = authStatus.value;
-  const activeRoute = route.value;
+  const currentRoute: AppRoute = route.value;
 
   return (
-    <div class={`shell${auth === "authenticated" && activeRoute === "play" ? " is-player-route" : ""}`}>
-      <AmbientCanvas />
-      <div class="ambient-doodles" aria-hidden="true">
-        <span class="ambient-star ambient-star-one">✦</span>
-        <span class="ambient-star ambient-star-two">✧</span>
-        <span class="ambient-heart">♥</span>
-        <span class="ambient-squiggle" />
-      </div>
-      <div class="scene-rails" aria-hidden="true">
-        <span class="scene-rail scene-rail-pink" />
-        <span class="scene-rail scene-rail-purple" />
+    <div class="app-shell">
+      <StageBackdropCanvas />
+      <div class="app-beams" aria-hidden="true">
+        <span />
+        <span />
       </div>
 
-      <ErrorBoundary>
-        <TopBar />
+      <div class={`app-frame${currentRoute === "play" ? " is-broad" : ""}`}>
+        <ErrorBoundary>
+          {auth === "checking" ? <BootGateView /> : null}
+          {auth === "guest" ? <AuthGateView /> : null}
+          {auth === "authenticated" ? (
+            <AppShell>
+              <CurrentRoute />
+            </AppShell>
+          ) : null}
+        </ErrorBoundary>
+      </div>
 
-        {auth === "checking" ? (
-          <main class="search-page">
-            <section class="card auth-card" aria-busy="true">
-              <span class="card-sticker" aria-hidden="true">SANCTUARY</span>
-              <p class="status-banner" role="status" aria-live="polite">
-                正在验证暗号…
-              </p>
-            </section>
-          </main>
-        ) : null}
-
-        {auth === "guest" ? (
-          <>
-            <HeroStage title="SANCTUARY" />
-            <LoginView />
-          </>
-        ) : null}
-
-        {auth === "authenticated" ? (
-          <>
-            {activeRoute === "search" ? (
-              <>
-                <HeroStage title="忙忙碌碌寻宝藏" />
-                <SearchView />
-              </>
-            ) : (
-              <PlayerView />
-            )}
-            <LibrarySheet />
-            {/* 票根预览必须晚于 LibrarySheet 渲染，关闭时只收起自己。 */}
-            <TicketPreviewSheet />
-            <VodSourceSheet />
-            <MascotChatSheet />
-            <UpdateAnnouncementModal />
-          </>
-        ) : null}
-      </ErrorBoundary>
-
-      <ConfirmSheet />
-      <TicketPunchToast />
+      <EraConsoleSheet active={isSheetOpen("era-console")} />
+      <VodSourceSheet active={isSheetOpen("vod-sources")} />
+      <TicketPreviewSheet active={Boolean(ticketPreview.value)} />
+      <MascotChatSheet active={isSheetOpen("chat")} />
+      <TheVaultSheet active={isSheetOpen("vault")} />
+      <UpdateAnnouncementModal active={Boolean(announcement.value)} />
+      <AsyncConfirmSheet active={confirmState.value.open} />
       <ToastHost />
     </div>
   );

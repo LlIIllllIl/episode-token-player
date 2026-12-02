@@ -1,422 +1,394 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { getCompanionNowPlaying } from "../../features/companion";
-import { mountPlayerKeyboardShortcuts } from "../../features/playerKeyboard";
 import {
-  closeCompanionSheet,
-  companionDuty,
-  companionGlow,
-  companionSheetOpen,
-  openCompanionSheet,
-} from "../../stores/companion";
-import { dutyMascot, fanTheme, quietMode } from "../../stores/fan";
-import { showToast } from "../../stores/toast";
-import { mountEpisodeSelectionReset, requestLocateCurrentEpisode } from "../../stores/episodeSelection";
-import { EpisodeControls } from "./EpisodeControls";
-import { isWatchlisted, isWatchlistToggling, toggleWatchlist, togglingWatchlistUrls, watchlist } from "../../stores/library";
+  AlertTriangle,
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  FastForward,
+  ListVideo,
+  RefreshCw,
+  Shuffle,
+  Sparkles,
+  Star,
+} from "lucide-preact";
+import { quietMode } from "../../stores/era";
 import {
-  canSeekPlayback,
+  canSeek,
+  currentEpisode,
   currentIndex,
   currentSourceId,
+  currentSourceName,
+  detailUrl,
   dramaName,
-  episodePanelTitle,
+  episodeCountText,
   episodes,
-  episodeSheetOpen,
-  getCurrentWatchlistCandidate,
-  nowTitle,
+  goBackFromPlayer,
+  hasNextEpisode,
+  hasPreviousEpisode,
+  isPlaying,
+  playbackPhase,
   playbackRate,
-  PLAYBACK_RATE_PRESETS,
-  playPreviousEpisode,
-  playNextEpisode,
+  playerError,
+  playerReady,
   playerStatus,
-  playerStatusState,
-  registeredMediaPlayer,
-  seekBySeconds,
-  setPlaybackRate,
-  surfaceMode,
+  playNextEpisode,
+  playPreviousEpisode,
   retryCurrentEpisode,
-  setSourceStatus,
+  retryPlayerLoad,
   showRecoveryActions,
+  skipIntro,
   sourceDetail,
-  sourceStatus,
-  switchingSourceId,
+  surfaceMode,
   switchSource,
   switchToAlternateSource,
+  switchingSourceId,
+  cyclePlaybackRate,
+  mountPlayer,
+  unmountPlayer,
 } from "../../stores/player";
-import { isCompactLandscape, isDesktop } from "../../stores/viewport";
-import { ChatCue } from "../layout/ChatCue";
-import { MascotButton } from "../layout/MascotButton";
-import { BottomSheet } from "../primitives/BottomSheet";
+import {
+  isWatchlisted,
+  isWatchlistToggling,
+  toggleWatchlist,
+} from "../../stores/library";
+import { companionGlow } from "../../stores/companion";
+import { setRoute } from "../../stores/router";
+import { TheaterVideoSurface } from "./TheaterVideoSurface";
+import { EpisodePanel } from "./EpisodePanel";
 import { CompanionPanel } from "./CompanionPanel";
-import { EpisodeGrid } from "./EpisodeGrid";
-import { ResumePrompt } from "./ResumePrompt";
-import { VideoSurface } from "./VideoSurface";
+
+type PlayerTab = "episodes" | "companion";
 
 export function PlayerView() {
+  const [tab, setTab] = useState<PlayerTab>("episodes");
+  const tablistRef = useRef<HTMLDivElement | null>(null);
   const title = dramaName.value;
+  const episode = currentEpisode.value;
   const episodeList = episodes.value;
-  const activeIdx = currentIndex.value;
-  const detail = sourceDetail.value;
   const activeSourceId = currentSourceId.value;
-  const switchingId = switchingSourceId.value;
-  const desktop = isDesktop.value;
-  const compactLandscape = isCompactLandscape.value;
-  const companionOpen = companionSheetOpen.value;
-  const companionEnabled = !quietMode.value;
-  const showCompanionEntry = companionEnabled && !compactLandscape;
-  const glowMood = companionGlow.value;
-  const srcStatus = sourceStatus.value;
-  const recoveryVisible = showRecoveryActions.value;
-  const drawerOpen = episodeSheetOpen.value;
-  const videoMode = surfaceMode.value === "video";
-  const rate = playbackRate.value;
-  void registeredMediaPlayer.value;
-  const seekEnabled = canSeekPlayback();
-  const validIndex = activeIdx >= 0 && activeIdx < episodeList.length;
-
-  useEffect(mountPlayerKeyboardShortcuts, []);
-  useEffect(mountEpisodeSelectionReset, []);
-
-  // Trigger subscription for watchlist state.
-  void watchlist.value;
-  void togglingWatchlistUrls.value;
-
-  const candidate = getCurrentWatchlistCandidate();
-  const watchlisted = isWatchlisted(candidate.detailUrl);
-  const watchlistBusy = isWatchlistToggling(candidate.detailUrl);
-  const activeEpisode = episodeList[activeIdx];
-  const currentEpisodeNumber = activeEpisode?.number || activeIdx + 1;
-  const locateCurrent = typeof requestLocateCurrentEpisode === "function" ? requestLocateCurrentEpisode : undefined;
-  const companionLabel = getCompanionNowPlaying(fanTheme.value, dutyMascot.value, companionDuty.value);
-
-  const sourceListRef = useRef<HTMLDivElement | null>(null);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [playlistTab, setPlaylistTab] = useState<"episodes" | "companion">("episodes");
+  const sources = sourceDetail.value?.sources || [];
+  const busySource = switchingSourceId.value;
+  const error = playerError.value;
+  const showCompanion = !quietMode.value;
+  const iframe = surfaceMode.value === "iframe";
+  const watchlisted = isWatchlisted(detailUrl.value);
+  const watchlistBusy = isWatchlistToggling(detailUrl.value);
+  const status = playerStatus.value;
+  const canSeekNow = canSeek.value && surfaceMode.value === "video";
+  const loadingEpisodes = playbackPhase.value === "importing";
+  const glow = companionGlow.value;
 
   useEffect(() => {
-    sourceListRef.current?.querySelector<HTMLElement>(".source-switch.is-active")
-      ?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [activeSourceId, detail]);
+    void mountPlayer();
+    return () => unmountPlayer();
+  }, []);
 
   useEffect(() => {
-    // 纯净模式关闭陪看入口时，已停留的陪看席自动回到选集。
-    if (!companionEnabled && playlistTab === "companion") {
-      setPlaylistTab("episodes");
+    if (!showCompanion && tab === "companion") {
+      setTab("episodes");
     }
-  }, [companionEnabled, playlistTab]);
+  }, [showCompanion, tab]);
 
-  const handleSourceWheel = (event: WheelEvent) => {
-    const list = sourceListRef.current;
-    if (!list || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) {
-      return;
-    }
-    const maxScrollLeft = list.scrollWidth - list.clientWidth;
-    if (maxScrollLeft <= 0) {
+  useEffect(() => {
+    const nextTitle = title && episode ? `${title} · ${episode.title}` : title;
+    document.title = nextTitle ? `${nextTitle} - 發發的放映室` : "發發的放映室 · SANCTUARY";
+    return () => {
+      document.title = "發發的放映室 · SANCTUARY";
+    };
+  }, [title, episode?.title]);
+
+  const handleTabKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
       return;
     }
     event.preventDefault();
-    list.scrollLeft = Math.max(0, Math.min(list.scrollLeft + event.deltaY, maxScrollLeft));
+    const buttons = Array.from(
+      tablistRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') || [],
+    );
+    if (buttons.length === 0) {
+      return;
+    }
+    const index = Math.max(0, buttons.findIndex((button) => button.getAttribute("aria-selected") === "true"));
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    const nextButton = buttons[(index + step + buttons.length) % buttons.length];
+    const nextTab = nextButton.dataset.tab as PlayerTab | undefined;
+    if (nextTab) {
+      setTab(nextTab);
+      nextButton.focus();
+    }
   };
 
-  const handleSourceKeyDown = (event: KeyboardEvent) => {
-    const list = sourceListRef.current;
-    if (!list || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) {
+  const handleWatchlistToggle = () => {
+    if (!detailUrl.value || !title) {
       return;
     }
-    event.preventDefault();
-    list.scrollBy({
-      left: event.key === "ArrowLeft" ? -180 : 180,
-      behavior: "smooth",
+    void toggleWatchlist({
+      detailUrl: detailUrl.value,
+      dramaName: title,
+      remark: episodeCountText.value,
+      meta: currentSourceName.value,
     });
   };
 
   return (
-    <>
-      <main class="player-grid">
-        <header class="player-heading">
-          <MascotButton
-            mascot="sulong"
-            figureClass="player-heading-mascot"
-            sizes="(max-width: 959px) 64px, 84px"
-          />
+    <div
+      class={`player-view${quietMode.value ? " is-quiet" : ""}`}
+      data-glow={glow || undefined}
+      aria-busy={loadingEpisodes ? "true" : undefined}
+    >
+      <header class="player-topbar">
+        <button
+          type="button"
+          class="player-back-btn"
+          aria-label="返回上一页"
+          onClick={goBackFromPlayer}
+        >
+          <ArrowLeft size={21} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+        <div class="player-top-copy">
+          <p class="player-top-eyebrow">IMMERSIVE THEATER</p>
+          <h1 class="player-top-title">{title || "沉浸观影剧场"}</h1>
+        </div>
+        <button
+          type="button"
+          class={`player-watchlist-btn${watchlisted ? " is-active" : ""}`}
+          aria-label={watchlisted ? "移出待看" : "加入待看"}
+          aria-pressed={watchlisted ? "true" : "false"}
+          disabled={watchlistBusy || !detailUrl.value}
+          onClick={handleWatchlistToggle}
+        >
+          {watchlistBusy ? (
+            <span class="spinner" aria-hidden="true" />
+          ) : (
+            <Star
+              size={20}
+              strokeWidth={1.5}
+              fill={watchlisted ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      </header>
 
-          <div class="player-heading-copy">
-            <span class="player-kicker">NOW PLAYING</span>
-            <h1 class="player-drama-title">{title || "SANCTUARY"}</h1>
-            {candidate.detailUrl ? (
+      <div class={`player-stage${iframe ? " is-iframe" : ""}`}>
+        <TheaterVideoSurface />
+      </div>
+
+      {error ? (
+        <section class="player-error-card" role="alert">
+          <span class="player-error-icon" aria-hidden="true">
+            <AlertTriangle size={20} strokeWidth={1.5} />
+          </span>
+          <div class="player-error-copy">
+            <strong>星幕暂时暗了一下</strong>
+            <p>{error}</p>
+          </div>
+          {showRecoveryActions.value ? (
+            <div class="player-error-actions">
               <button
                 type="button"
-                class={`btn btn-ghost watchlist-toggle player-watchlist-toggle${watchlisted ? " is-active" : ""}`}
-                aria-pressed={watchlisted}
-                disabled={watchlistBusy}
+                class="btn btn-primary btn-sm"
                 onClick={() => {
-                  void toggleWatchlist(candidate, (text, tone) => setSourceStatus(text, tone));
+                  if (episodeList.length > 0) {
+                    retryCurrentEpisode();
+                  } else {
+                    retryPlayerLoad();
+                  }
                 }}
               >
-                {watchlisted ? "★ 已加入待看" : "☆ 加入待看"}
+                <RefreshCw size={15} strokeWidth={1.5} aria-hidden="true" />
+                重试
+              </button>
+              {sources.length > 1 ? (
+                <button type="button" class="btn btn-ghost btn-sm" onClick={switchToAlternateSource}>
+                  <Shuffle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  切换播放源
+                </button>
+              ) : null}
+              <button type="button" class="btn btn-quiet btn-sm" onClick={() => setRoute("stage")}>
+                回星光大厅
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {episode ? (
+        <>
+          <section class="player-now" aria-label="当前播放信息">
+            <div class="player-now-head">
+              <div class="player-now-copy">
+                <p class={`player-status${status.tone ? ` is-${status.tone}` : ""}`} role="status" aria-live="polite">
+                  <span class="player-status-dot" aria-hidden="true" />
+                  {status.text || (isPlaying.value ? "正在播放" : "已就绪")}
+                </p>
+                <h2 class="player-now-title">
+                  {episode.title || `第 ${episode.number} 集`}
+                </h2>
+                <p class="player-now-sub">
+                  {episodeCountText.value}
+                  <span aria-hidden="true"> · </span>
+                  {currentSourceName.value || "默认线路"}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="player-rate-btn"
+                aria-label={`当前 ${playbackRate.value} 倍速，点击切换`}
+                disabled={iframe}
+                onClick={cyclePlaybackRate}
+              >
+                {playbackRate.value}×
+              </button>
+            </div>
+
+            <div class="player-action-row" role="group" aria-label="播放快捷操作">
+              <button
+                type="button"
+                class="player-action-btn"
+                disabled={!hasPreviousEpisode.value || Boolean(busySource)}
+                onClick={playPreviousEpisode}
+              >
+                <ChevronLeft size={17} strokeWidth={1.5} aria-hidden="true" />
+                上一集
+              </button>
+              <button
+                type="button"
+                class="player-action-btn is-accent"
+                disabled={!hasNextEpisode.value || Boolean(busySource)}
+                onClick={playNextEpisode}
+              >
+                下一集
+                <ChevronRight size={17} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="player-action-btn"
+                disabled={!canSeekNow || iframe}
+                onClick={skipIntro}
+              >
+                <FastForward size={16} strokeWidth={1.5} aria-hidden="true" />
+                跳片头 +90s
+              </button>
+              <button
+                type="button"
+                class="player-action-btn"
+                disabled={sources.length <= 1 || Boolean(busySource)}
+                onClick={switchToAlternateSource}
+              >
+                <Shuffle size={16} strokeWidth={1.5} aria-hidden="true" />
+                {busySource ? "换源中…" : "换源"}
+              </button>
+            </div>
+          </section>
+
+          {sources.length > 0 ? (
+            <section class="player-source-section" aria-label="播放线路">
+              <div class="player-source-head">
+                <span class="eyebrow">PLAYBACK LINES</span>
+                <span>{sources.length} 条线路</span>
+              </div>
+              <div class="player-source-rail">
+                {sources.map((source) => {
+                  const active = source.sourceId === activeSourceId;
+                  const busy = busySource === source.sourceId;
+                  return (
+                    <button
+                      key={source.sourceId}
+                      type="button"
+                      class={`player-source-pill${active ? " is-active" : ""}`}
+                      aria-pressed={active ? "true" : "false"}
+                      disabled={active || Boolean(busySource)}
+                      onClick={() => void switchSource(source.sourceId)}
+                    >
+                      {busy ? <span class="spinner" aria-hidden="true" /> : null}
+                      <span>{source.sourceName}</span>
+                      <small>{source.count} 集</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          <div
+            ref={tablistRef}
+            class="player-tabs"
+            role="tablist"
+            aria-label="播放器面板"
+            onKeyDown={handleTabKeyDown}
+          >
+            <button
+              type="button"
+              role="tab"
+              id="player-tab-episodes"
+              data-tab="episodes"
+              aria-selected={tab === "episodes" ? "true" : "false"}
+              aria-controls="player-panel-episodes"
+              tabIndex={tab === "episodes" ? 0 : -1}
+              class={`player-tab${tab === "episodes" ? " is-active" : ""}`}
+              onClick={() => setTab("episodes")}
+            >
+              <ListVideo size={17} strokeWidth={1.5} aria-hidden="true" />
+              选集剧场
+              <span class="player-tab-count">{episodeList.length}</span>
+            </button>
+            {showCompanion ? (
+              <button
+                type="button"
+                role="tab"
+                id="player-tab-companion"
+                data-tab="companion"
+                aria-selected={tab === "companion" ? "true" : "false"}
+                aria-controls="player-panel-companion"
+                tabIndex={tab === "companion" ? 0 : -1}
+                class={`player-tab${tab === "companion" ? " is-active" : ""}`}
+                onClick={() => setTab("companion")}
+              >
+                <Sparkles size={17} strokeWidth={1.5} aria-hidden="true" />
+                星光陪看席
               </button>
             ) : null}
           </div>
 
-          <MascotButton
-            mascot="pangbao"
-            figureClass="player-heading-mascot"
-            sizes="(max-width: 959px) 64px, 84px"
-          />
-        </header>
-
-        <ChatCue />
-
-        <section
-          class={`card player-card${glowMood ? " is-fan-glow" : ""}`}
-          data-fan-glow={glowMood || undefined}
-        >
-          <span class="player-tape" aria-hidden="true" />
-          <VideoSurface />
-
-          <div class="now-row">
-            <div class="now-meta">
-              <div class="now-meta-top">
-                <p class="muted">{companionLabel}</p>
-                {!desktop && showCompanionEntry ? (
-                  <button
-                    type="button"
-                    class="btn companion-entry"
-                    aria-haspopup="dialog"
-                    aria-expanded={companionOpen}
-                    onClick={openCompanionSheet}
-                  >
-                    🎭 陪看 · 应援
-                  </button>
-                ) : null}
-                <p
-                  class="player-status"
-                  data-state={playerStatusState.value || undefined}
-                  role="status"
-                  aria-live="polite"
-                >
-                  {playerStatus.value || "等待播放"}
-                </p>
-              </div>
-              <h2>{nowTitle.value || activeEpisode?.title || "未选择"}</h2>
-            </div>
-
-            {recoveryVisible ? (
-              <div class="playback-recovery-actions">
-                <button
-                  type="button"
-                  class="btn btn-primary btn-compact"
-                  onClick={retryCurrentEpisode}
-                >
-                  重试本集
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-compact"
-                  onClick={switchToAlternateSource}
-                >
-                  切换播放源
-                </button>
-              </div>
-            ) : null}
-
-            <div class="now-controls-bar">
-              <div class="episode-navigation" role="group" aria-label="切换集数">
-                <button type="button" class="btn btn-tool btn-compact"
-                  disabled={!validIndex || activeIdx === 0 || Boolean(switchingId)}
-                  onClick={playPreviousEpisode} aria-keyshortcuts="Shift+P">
-                  上一集
-                </button>
-                <button type="button" class="btn btn-tool btn-tool-accent btn-compact"
-                  disabled={!validIndex || activeIdx >= episodeList.length - 1 || Boolean(switchingId)}
-                  onClick={playNextEpisode} aria-keyshortcuts="Shift+N">
-                  下一集
-                </button>
-                {!desktop ? (
-                  <button
-                    type="button"
-                    class="btn episode-drawer-trigger"
-                    aria-expanded={drawerOpen}
-                    aria-label={`选集，共 ${episodeList.length} 集，当前第 ${currentEpisodeNumber} 集`}
-                    onClick={() => { episodeSheetOpen.value = true; }}
-                  >
-                    {`选集 · ${currentEpisodeNumber}/${episodeList.length}`}
-                  </button>
-                ) : null}
-              </div>
-              <div class="playback-tools" role="group" aria-label="播放设置">
-                <button type="button" class="btn btn-tool btn-compact"
-                  disabled={!videoMode}
-                  aria-label={`播放倍速 ${rate} 倍，点击切换`}
-                  onClick={() => {
-                    const next = PLAYBACK_RATE_PRESETS.find((preset) => preset > rate) ?? PLAYBACK_RATE_PRESETS[0];
-                    setPlaybackRate(next);
-                  }}>
-                  {`倍速 ${rate}×`}
-                </button>
-                <button type="button" class="btn btn-tool btn-compact"
-                  disabled={!seekEnabled}
-                  onClick={() => {
-                    if (seekBySeconds(90)) showToast("已快进 90 秒", "ok");
-                  }}>
-                  跳片头 +90s
-                </button>
-                {desktop && companionEnabled ? (
-                  <button
-                    type="button"
-                    class="btn btn-tool btn-tool-accent btn-compact companion-desktop-trigger"
-                    onClick={() => setPlaylistTab("companion")}
-                  >
-                    ✨ 应援 / 记高能
-                  </button>
-                ) : null}
-                {desktop ? (
-                  <button
-                    type="button"
-                    class="btn btn-tool btn-compact keyboard-hints-toggle"
-                    aria-expanded={shortcutsOpen}
-                    onClick={() => setShortcutsOpen((open) => !open)}
-                  >
-                    快捷键
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            {desktop && shortcutsOpen ? (
-              <p class="keyboard-hints-panel" role="note">
-                空格 / K 播放暂停 · ← / → 10 秒 · Shift+N / P 切集 · C 打 Call · L 深夜模式 · M 静音 · F 全屏
-              </p>
-            ) : null}
-          </div>
-        </section>
-
-        <aside class="card playlist-card" aria-label="播放源与选集">
-          <div class="source-header">
-            {srcStatus.text ? (
-              <p
-                class="source-status"
-                data-type={srcStatus.tone || undefined}
-                role="status"
-                aria-live="polite"
-              >
-                {srcStatus.text}
-              </p>
-            ) : null}
-
-            <div
-              ref={sourceListRef}
-              class="player-source-list"
-              role="tablist"
-              aria-label="播放源"
-              onWheel={handleSourceWheel}
-              onKeyDown={handleSourceKeyDown}
-            >
-              {(detail?.sources || []).map((source) => {
-                const isActive = String(source.sourceId) === String(activeSourceId);
-                const isLoading = switchingId === String(source.sourceId);
-                const label = source.sourceName || `播放${source.sourceId}`;
-
-                return (
-                  <button
-                    key={source.sourceId}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    class={`source-switch${isActive ? " is-active" : ""}${isLoading ? " is-loading" : ""}`}
-                    title={isActive ? "当前播放源" : `切换到${label}`}
-                    disabled={Boolean(switchingId)}
-                    onClick={() => void switchSource(source.sourceId)}
-                  >
-                    {`${label} · ${source.count} 集`}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {desktop ? (
+          <section
+            id={`player-panel-${tab}`}
+            class="player-panel"
+            role="tabpanel"
+            aria-labelledby={`player-tab-${tab}`}
+          >
+            {tab === "episodes" || !showCompanion ? <EpisodePanel /> : <CompanionPanel />}
+          </section>
+        </>
+      ) : !error ? (
+        <section class="player-loading-card" aria-live="polite">
+          {loadingEpisodes ? (
             <>
-              <div
-                class={`playlist-tabs${companionEnabled ? "" : " is-single"}`}
-                role="tablist"
-                aria-label={companionEnabled ? "选集与陪看席" : "选集"}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!companionEnabled || playlistTab === "episodes"}
-                  class={`playlist-tab${!companionEnabled || playlistTab === "episodes" ? " is-active" : ""}`}
-                  tabIndex={!companionEnabled || playlistTab === "episodes" ? 0 : -1}
-                  onClick={() => setPlaylistTab("episodes")}
-                >
-                  {`选集 (${episodeList.length})`}
-                </button>
-                {companionEnabled ? (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={playlistTab === "companion"}
-                    class={`playlist-tab${playlistTab === "companion" ? " is-active" : ""}`}
-                    tabIndex={playlistTab === "companion" ? 0 : -1}
-                    onClick={() => setPlaylistTab("companion")}
-                  >
-                    🎭 陪看席
-                  </button>
-                ) : null}
-              </div>
-              {!companionEnabled || playlistTab === "episodes" ? (
-                <div class="episode-body">
-                  <div class="episode-head">
-                    <h3>选集</h3>
-                    <span class="episode-count-pill">{`共 ${episodeList.length} 集`}</span>
-                  </div>
-                  <EpisodeControls onLocateCurrent={locateCurrent} />
-                  <EpisodeGrid visible />
-                </div>
-              ) : (
-                <div class="playlist-companion">
-                  <CompanionPanel variant="desktop" />
-                </div>
-              )}
+              <span class="spinner" aria-hidden="true" />
+              <strong>正在导入播放列表</strong>
+              <span>星幕、线路与选集都在这条星轨上赶来。</span>
             </>
-          ) : null}
-        </aside>
-      </main>
-
-      {!desktop ? (
-        <BottomSheet
-          id="episodeSheet"
-          open={drawerOpen}
-          title={`选集 · 共 ${episodeList.length} 集`}
-          accent="purple"
-          onClose={() => {
-            episodeSheetOpen.value = false;
-          }}
-        >
-          <div class="episode-body" style={{ maxHeight: "min(68dvh, calc(88dvh - 120px))", padding: 0, background: "transparent" }}>
-            <EpisodeControls onLocateCurrent={locateCurrent} />
-            <EpisodeGrid
-              visible={drawerOpen}
-              onSelect={() => {
-                episodeSheetOpen.value = false;
-              }}
-            />
-          </div>
-        </BottomSheet>
+          ) : (
+            <>
+              <strong>还没有选中剧集</strong>
+              <span>回星光大厅搜一部剧，或者从待看片单重新打开。</span>
+              <button type="button" class="btn btn-primary" onClick={() => setRoute("stage")}>
+                去星光大厅
+              </button>
+            </>
+          )}
+        </section>
       ) : null}
 
-      {!desktop ? (
-        <BottomSheet
-          id="companionSheet"
-          open={companionOpen}
-          title="陪看席"
-          accent="pink"
-          onClose={closeCompanionSheet}
-        >
-          <CompanionPanel variant="sheet" />
-        </BottomSheet>
+      {!playerReady.value && episode && surfaceMode.value === "video" && !error ? (
+        <span class="visually-hidden" role="status">正在准备播放器</span>
       ) : null}
 
-      <ResumePrompt />
-    </>
+      {currentIndex.value >= 0 && episodeList.length > 0 ? (
+        <span class="visually-hidden" aria-live="polite">
+          第 {currentIndex.value + 1} 集，共 {episodeList.length} 集
+        </span>
+      ) : null}
+    </div>
   );
 }

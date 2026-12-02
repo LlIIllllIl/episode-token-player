@@ -24,6 +24,8 @@
   "dependencies": {
     "@preact/signals": "^2.11.4",
     "dotenv": "^17.4.2",
+    "hls.js": "1.6.16",
+    "lucide-preact": "^1.85.0",
     "mysql2": "^3.23.2",
     "preact": "^11.2.0"
   },

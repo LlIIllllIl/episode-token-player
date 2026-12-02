@@ -1,120 +1,106 @@
+import { createPortal } from "preact";
 import type { ComponentChildren } from "preact";
 import { signal } from "@preact/signals";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
-
-let openSheetCount = 0;
-let savedBodyOverflow = "";
-// 模块级浮层栈：Escape 只关闭栈顶，避免票根预览关闭时穿透到底层片单抽屉。
-const openSheetStack: symbol[] = [];
+import { X } from "lucide-preact";
+import { acquireScrollLock } from "../../services/scrollLock";
 
 export const hasOpenSheet = signal(false);
+const openSheetStack: symbol[] = [];
 
-function lockBodyScroll(): () => void {
-  if (typeof document === "undefined") {
-    return () => {};
-  }
-  if (openSheetCount === 0) {
-    savedBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.body?.classList?.add?.("has-modal-open");
-    hasOpenSheet.value = true;
-  }
-  openSheetCount += 1;
-  let released = false;
-  return () => {
-    if (released) {
-      return;
-    }
-    released = true;
-    openSheetCount = Math.max(0, openSheetCount - 1);
-    if (openSheetCount === 0) {
-      document.body.style.overflow = savedBodyOverflow;
-      document.body?.classList?.remove?.("has-modal-open");
-      hasOpenSheet.value = false;
-    }
-  };
-}
+export type SheetTier = "sheet" | "modal" | "nested";
 
 export interface BottomSheetProps {
   open: boolean;
   title: string;
+  subtitle?: string;
   onClose: () => void;
-  accent?: "pink" | "green" | "purple";
-  size?: "md" | "lg";
+  tier?: SheetTier;
+  tall?: boolean;
   id?: string;
+  class?: string;
   children: ComponentChildren;
+  footer?: ComponentChildren;
+  closeLabel?: string;
 }
 
 export function BottomSheet({
   open,
   title,
+  subtitle,
   onClose,
-  accent = "pink",
-  size = "md",
+  tier = "sheet",
+  tall = false,
   id,
+  class: className,
   children,
+  footer,
+  closeLabel,
 }: BottomSheetProps) {
-  const headingId = useId();
-  const sheetIdRef = useRef<symbol>(Symbol("sheet"));
+  const titleId = useId();
+  const subtitleId = useId();
+  const panelRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
-  const dragStartYRef = useRef<number | null>(null);
-  const dragStartTimeRef = useRef<number>(0);
-  const dragDeltaRef = useRef<number>(0);
-  const panelRef = useRef<HTMLElement | null>(null);
+  const sheetKeyRef = useRef<symbol>(Symbol("bottom-sheet"));
+  const onCloseRef = useRef(onClose);
+  const dragStartRef = useRef<{ y: number; at: number } | null>(null);
+  const dragDeltaRef = useRef(0);
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [snapping, setSnapping] = useState(false);
+
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) {
-      dragStartYRef.current = null;
+      dragStartRef.current = null;
       dragDeltaRef.current = 0;
       setDragY(0);
       setDragging(false);
-      setSnapping(false);
       return undefined;
     }
 
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const unlock = lockBodyScroll();
-    const sheetId = sheetIdRef.current;
-    openSheetStack.push(sheetId);
+    previousFocusRef.current = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const unlock = acquireScrollLock();
+    const sheetKey = sheetKeyRef.current;
+    openSheetStack.push(sheetKey);
+    hasOpenSheet.value = true;
 
     const frame = window.requestAnimationFrame(() => {
       closeButtonRef.current?.focus({ preventScroll: true });
     });
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (openSheetStack[openSheetStack.length - 1] !== sheetId) {
+      if (openSheetStack[openSheetStack.length - 1] !== sheetKey) {
         return;
       }
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopImmediatePropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab") {
         return;
       }
       const panel = panelRef.current;
-      if (!panel || typeof panel.querySelectorAll !== "function") {
+      if (!panel) {
         return;
       }
       const focusables = Array.from(
         panel.querySelectorAll<HTMLElement>(
           'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
         ),
-      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      ).filter((element) => element.offsetParent !== null || element === document.activeElement);
       if (focusables.length === 0) {
         return;
       }
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       const active = document.activeElement as HTMLElement | null;
-      const inside = typeof panel.contains === "function"
-        ? panel.contains(active)
-        : Boolean(active && focusables.includes(active));
+      const inside = Boolean(active && panel.contains(active));
       if (event.shiftKey) {
         if (active === first || !inside) {
           event.preventDefault();
@@ -125,100 +111,102 @@ export function BottomSheet({
         first.focus({ preventScroll: true });
       }
     };
+
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("keydown", handleKeyDown);
-      const stackIndex = openSheetStack.lastIndexOf(sheetId);
+      const stackIndex = openSheetStack.lastIndexOf(sheetKey);
       if (stackIndex >= 0) {
         openSheetStack.splice(stackIndex, 1);
       }
+      hasOpenSheet.value = openSheetStack.length > 0;
       unlock();
-      const prev = previousFocusRef.current;
+      const previous = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus({ preventScroll: true });
+      if (previous?.isConnected) {
+        previous.focus({ preventScroll: true });
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) {
     return null;
   }
 
   const handlePointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 && event.pointerType === "mouse") {
+    if (event.pointerType === "mouse" && event.button !== 0) {
       return;
     }
-    dragStartYRef.current = event.clientY;
-    dragStartTimeRef.current = Date.now();
+    dragStartRef.current = { y: event.clientY, at: Date.now() };
     dragDeltaRef.current = 0;
     setDragging(true);
-    setSnapping(false);
     setDragY(0);
     try {
       (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     } catch {
-      // Ignore synthetic pointer events without active pointer id.
+      // 合成事件可能没有活动 pointerId。
     }
   };
 
   const handlePointerMove = (event: PointerEvent) => {
-    if (dragStartYRef.current === null) {
+    if (!dragStartRef.current) {
       return;
     }
-    const delta = Math.max(0, event.clientY - dragStartYRef.current);
+    const delta = Math.max(0, event.clientY - dragStartRef.current.y);
     dragDeltaRef.current = delta;
     setDragY(delta);
   };
 
   const finishDrag = () => {
-    if (dragStartYRef.current === null && !dragging) {
+    if (!dragStartRef.current) {
       return;
     }
-    const finalDelta = Math.max(dragDeltaRef.current, dragY);
-    const elapsedMs = Math.max(1, Date.now() - dragStartTimeRef.current);
-    const velocity = finalDelta / elapsedMs;
-    dragStartYRef.current = null;
+    const delta = Math.max(dragDeltaRef.current, dragY);
+    const elapsed = Math.max(1, Date.now() - dragStartRef.current.at);
+    const velocity = delta / elapsed;
+    dragStartRef.current = null;
     dragDeltaRef.current = 0;
     setDragging(false);
-    if (finalDelta > 80 || (finalDelta > 32 && velocity > 0.45)) {
+    if (delta > 92 || (delta > 36 && velocity > 0.5)) {
       setDragY(0);
-      onClose();
+      onCloseRef.current();
       return;
     }
-    setSnapping(true);
     setDragY(0);
   };
 
+  const layerClass = [
+    "sheet-layer",
+    tier === "modal" ? "is-modal" : "",
+    tier === "nested" ? "is-nested" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const panelClass = [
-    "sheet-panel",
+    "bottom-sheet",
+    tall ? "is-tall" : "",
     dragging ? "is-dragging" : "",
-    snapping ? "is-snapping" : "",
+    className || "",
   ]
     .filter(Boolean)
     .join(" ");
 
-  return (
-    <div
-      id={id}
-      class="sheet-backdrop"
-      style={dragY > 0 ? { backgroundColor: `rgba(41, 31, 41, ${Math.max(0.18, 0.52 - dragY / 500)})` } : undefined}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
+  const layer = (
+    <div id={id} class={layerClass}>
+      <div
+        class="sheet-scrim"
+        onClick={() => onCloseRef.current()}
+        aria-hidden="true"
+      />
       <section
         ref={panelRef}
         class={panelClass}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={headingId}
-        data-accent={accent}
-        data-size={size}
+        aria-labelledby={titleId}
+        aria-describedby={subtitle ? subtitleId : undefined}
         style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
       >
         <div
@@ -232,19 +220,27 @@ export function BottomSheet({
           <span class="sheet-handle" />
         </div>
         <header class="sheet-head">
-          <h2 id={headingId}>{title}</h2>
+          <div class="sheet-head-copy">
+            <h2 id={titleId} class="sheet-title">{title}</h2>
+            {subtitle ? <p id={subtitleId} class="sheet-subtitle">{subtitle}</p> : null}
+          </div>
           <button
             ref={closeButtonRef}
             type="button"
-            class="btn sheet-close"
-            aria-label={`关闭${title}`}
-            onClick={onClose}
+            class="icon-btn is-bordered"
+            aria-label={closeLabel || `关闭${title}`}
+            onClick={() => onCloseRef.current()}
           >
-            ×
+            <X size={18} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </header>
         <div class="sheet-body">{children}</div>
+        {footer ? <footer class="sheet-footer">{footer}</footer> : null}
       </section>
     </div>
   );
+
+  // 浮层必须脱离可能带 transform 的视图容器，否则 fixed 会以该祖先为包含块，
+  // 在列表内触发长按菜单时会被裁进滚动区域。
+  return typeof document === "undefined" ? layer : createPortal(layer, document.body);
 }

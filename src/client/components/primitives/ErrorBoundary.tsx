@@ -1,4 +1,6 @@
 import { Component, type ComponentChildren } from "preact";
+import { CircleAlert } from "lucide-preact";
+import { Button } from "./Button";
 
 interface ErrorBoundaryProps {
   children: ComponentChildren;
@@ -8,9 +10,6 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
-/**
- * 兜底捕获渲染异常，避免单组件崩溃导致整页白屏。
- */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
 
@@ -22,7 +21,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     console.error("放映室界面异常：", error);
   }
 
-  handleReset = (): void => {
+  private handleReset = (): void => {
     this.setState({ error: null });
   };
 
@@ -32,30 +31,27 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     return (
-      <main class="search-page">
-        <section class="card error-boundary-card" role="alert">
-          <span class="card-sticker" aria-hidden="true">SANCTUARY</span>
-          <h2>放映室出了点小状况</h2>
-          <p class="error-boundary-detail">
-            {this.state.error.message || "页面渲染遇到意外错误，可以尝试恢复或刷新页面。"}
-          </p>
-          <div class="error-boundary-actions">
-            <button
-              type="button"
-              class="btn btn-primary"
-              onClick={this.handleReset}
-            >
-              重试恢复
-            </button>
-            <button
-              type="button"
-              class="btn btn-ghost"
-              onClick={() => window.location?.reload?.()}
-            >
-              刷新页面
-            </button>
-          </div>
-        </section>
+      <main class="app-main">
+        <div class="view-container">
+          <section class="empty-state" role="alert">
+            <span class="empty-icon" aria-hidden="true">
+              <CircleAlert size={26} strokeWidth={1.5} />
+            </span>
+            <div class="type-title-md">放映室出了点小状况</div>
+            <p class="type-caption">
+              {this.state.error.message || "页面渲染遇到意外错误，可以尝试恢复或刷新页面。"}
+            </p>
+            <div class="chip-row">
+              <Button variant="primary" onClick={this.handleReset}>重试恢复</Button>
+              <Button
+                variant="ghost"
+                onClick={() => globalThis.location?.reload?.()}
+              >
+                刷新页面
+              </Button>
+            </div>
+          </section>
+        </div>
       </main>
     );
   }

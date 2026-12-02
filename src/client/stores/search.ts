@@ -1,108 +1,44 @@
-import { signal } from "@preact/signals";
-import type { PaginationData, SearchResultItem, StatusTone } from "../types";
-import { apiRequest } from "./api";
-import { triggerSearchEasterEgg } from "./fan";
+import { computed, signal } from "@preact/signals";
+import { effectsEnabled, quietMode } from "./era";
+import { noteSearchEasterEgg } from "./journal";
+import { apiRequest, authSessionSerial, registerSessionReset, token } from "./session";
+import { dispatchBurst, showToast } from "./ui";
+import { readJson, STORAGE_KEYS, writeJson } from "../services/storage";
+import type { PaginationData, PaginationTarget, SearchResultItem, StatusTone } from "../types";
 
-export const SEARCH_HISTORY_KEY = "etp-search-history-v1";
 export const MAX_SEARCH_HISTORY = 8;
 
-type SearchHistoryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-function getSearchHistoryStorage(): SearchHistoryStorage | null {
-  try {
-    return globalThis.localStorage || null;
-  } catch {
-    return null;
-  }
+function normalizeKeyword(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(/\s+/g, " ").trim().slice(0, 100)
+    : "";
 }
 
-function normalizeSearchHistory(input: unknown): string[] {
+function normalizeHistory(input: unknown): string[] {
   if (!Array.isArray(input)) {
     return [];
   }
   const seen = new Set<string>();
-  const normalized: string[] = [];
-
-  for (const rawItem of input) {
-    if (typeof rawItem !== "string") {
+  const history: string[] = [];
+  for (const entry of input) {
+    const keyword = normalizeKeyword(entry);
+    if (!keyword || seen.has(keyword)) {
       continue;
     }
-    const item = rawItem.trim();
-    if (!item || seen.has(item)) {
-      continue;
-    }
-    seen.add(item);
-    normalized.push(item);
-    if (normalized.length >= MAX_SEARCH_HISTORY) {
+    seen.add(keyword);
+    history.push(keyword);
+    if (history.length >= MAX_SEARCH_HISTORY) {
       break;
     }
   }
-
-  return normalized;
-}
-
-export function readSearchHistory(): string[] {
-  try {
-    const raw = getSearchHistoryStorage()?.getItem(SEARCH_HISTORY_KEY);
-    if (!raw) {
-      return [];
-    }
-    return normalizeSearchHistory(JSON.parse(raw));
-  } catch {
-    return [];
-  }
-}
-
-function persistSearchHistory(history: string[]): void {
-  try {
-    getSearchHistoryStorage()?.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history));
-  } catch {
-    // 存储不可用时仍保留本次会话历史，不影响搜索。
-  }
-}
-
-export const searchHistory = signal<string[]>(readSearchHistory());
-
-export function writeSearchHistory(input: unknown): string[] {
-  const history = normalizeSearchHistory(input);
-  searchHistory.value = history;
-  persistSearchHistory(history);
   return history;
 }
 
-export function addSearchHistory(rawKeyword: unknown): void {
-  if (typeof rawKeyword !== "string") {
-    return;
-  }
-  const keyword = rawKeyword.trim();
-  if (!keyword) {
-    return;
-  }
-  writeSearchHistory([keyword, ...searchHistory.value]);
-}
-
-export function removeSearchHistory(rawKeyword: unknown): void {
-  if (typeof rawKeyword !== "string") {
-    return;
-  }
-  const keyword = rawKeyword.trim();
-  if (!keyword) {
-    return;
-  }
-  writeSearchHistory(searchHistory.value.filter((item) => item !== keyword));
-}
-
-export function clearSearchHistory(): void {
-  searchHistory.value = [];
-  try {
-    getSearchHistoryStorage()?.removeItem(SEARCH_HISTORY_KEY);
-  } catch {
-    // 删除被拒绝时尝试写空数组；写入失败也静默降级。
-    persistSearchHistory([]);
-  }
-}
-
+export const searchHistory = signal<string[]>(
+  normalizeHistory(readJson<unknown>(STORAGE_KEYS.searchHistory, [])),
+);
 export const searchKeyword = signal<string>("");
+export const activeSearchQuery = signal<string>("");
 export const searchResults = signal<SearchResultItem[]>([]);
 export const searchPagination = signal<PaginationData>({});
 export const searchHasSearched = signal<boolean>(false);
@@ -111,108 +47,256 @@ export const searchPagingBusy = signal<boolean>(false);
 export const searchMessage = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
 export const selectedResultDetailUrl = signal<string>("");
 
+export const searchBusy = computed(() => searchLoading.value || searchPagingBusy.value);
+export const searchViewActive = computed(() => (
+  searchHasSearched.value || searchLoading.value || searchPagingBusy.value
+));
+export const searchCurrentPage = computed(() => (
+  Math.max(1, Number(searchPagination.value.currentPage) || 1)
+));
+export const searchTotalPages = computed(() => (
+  Math.max(searchCurrentPage.value, Number(searchPagination.value.totalPages) || 1)
+));
+
 let searchController: AbortController | null = null;
-let activeSearchKey = "";
+let searchSerial = 0;
+
+function persistHistory(history: string[]): void {
+  searchHistory.value = history;
+  writeJson(STORAGE_KEYS.searchHistory, history);
+}
+
+export function addSearchHistory(keyword: string): string[] {
+  const value = normalizeKeyword(keyword);
+  if (!value) {
+    return searchHistory.value;
+  }
+  const next = [value, ...searchHistory.value.filter((item) => item !== value)]
+    .slice(0, MAX_SEARCH_HISTORY);
+  persistHistory(next);
+  return next;
+}
+
+export function removeSearchHistory(keyword: string): void {
+  const value = normalizeKeyword(keyword);
+  if (!value) {
+    return;
+  }
+  persistHistory(searchHistory.value.filter((item) => item !== value));
+}
+
+export function clearSearchHistory(): void {
+  persistHistory([]);
+}
 
 export function setSearchStatus(text: string, tone: StatusTone = ""): void {
-  searchMessage.value = { text, tone };
+  searchMessage.value = { text: String(text || ""), tone };
 }
 
 export function clearSearchResults(): void {
   searchController?.abort();
   searchController = null;
-  activeSearchKey = "";
+  searchSerial += 1;
   searchKeyword.value = "";
+  activeSearchQuery.value = "";
   searchResults.value = [];
   searchPagination.value = {};
   searchHasSearched.value = false;
   searchLoading.value = false;
   searchPagingBusy.value = false;
-  selectedResultDetailUrl.value = "";
   searchMessage.value = { text: "", tone: "" };
+  selectedResultDetailUrl.value = "";
 }
 
-export async function searchDrama(options: { keyword?: string; page?: number; url?: string } = {}): Promise<void> {
-  const keyword = String(options.keyword ?? searchKeyword.value).trim();
-  const page = Number.isSafeInteger(options.page) && Number(options.page) > 0 ? Number(options.page) : 1;
-  const pageUrl = String(options.url || "");
-  const requestKey = `${keyword}\n${pageUrl}`;
-  const isPageChange = Boolean(pageUrl);
+function normalizeResult(raw: unknown): SearchResultItem | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const title = String(source.title || source.name || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const detailUrl = String(source.detailUrl || "").trim().slice(0, 1000);
+  if (!title || !detailUrl) {
+    return null;
+  }
+  const optionalText = (value: unknown, max = 240): string | undefined => {
+    const text = String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+    return text || undefined;
+  };
+  return {
+    title,
+    detailUrl,
+    cover: optionalText(source.cover, 2048),
+    remark: optionalText(source.remark, 160),
+    meta: optionalText(source.meta, 160),
+    actors: optionalText(source.actors, 240),
+    desc: optionalText(source.desc, 400),
+    channelId: optionalText(source.channelId, 80),
+    channelName: optionalText(source.channelName, 80),
+    sourceName: optionalText(source.sourceName, 80),
+  };
+}
+
+function normalizeTarget(raw: unknown): PaginationTarget | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const page = Number(source.page);
+  if (!Number.isSafeInteger(page) || page < 1) {
+    return null;
+  }
+  return {
+    page,
+    url: String(source.url || "").slice(0, 2048),
+    current: Boolean(source.current),
+  };
+}
+
+function normalizePagination(raw: unknown): PaginationData {
+  if (!raw || typeof raw !== "object") {
+    return {};
+  }
+  const source = raw as Record<string, unknown>;
+  const currentPage = Number(source.currentPage);
+  const totalPages = Number(source.totalPages);
+  const pages = Array.isArray(source.pages)
+    ? source.pages.map(normalizeTarget).filter((item): item is PaginationTarget => Boolean(item))
+    : [];
+  return {
+    currentPage: Number.isSafeInteger(currentPage) && currentPage > 0 ? currentPage : undefined,
+    totalPages: Number.isSafeInteger(totalPages) && totalPages > 0 ? totalPages : undefined,
+    previous: normalizeTarget(source.previous),
+    next: normalizeTarget(source.next),
+    pages,
+  };
+}
+
+export interface SearchDramaOptions {
+  keyword?: string;
+  page?: number;
+  pageUrl?: string;
+}
+
+export async function searchDrama(options: SearchDramaOptions = {}): Promise<void> {
+  const keyword = normalizeKeyword(options.keyword ?? searchKeyword.value);
+  const requestedPage = Number(options.page);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const pageUrl = String(options.pageUrl || "").trim();
+  const isPageChange = page > 1 || Boolean(pageUrl);
 
   if (!keyword) {
     setSearchStatus("请输入片名或演员", "warn");
+    showToast("先输入想找的剧名、演员或暗号", "warn");
+    return;
+  }
+  if (!token.value) {
     return;
   }
 
-  if (searchController && activeSearchKey === requestKey) {
-    return;
-  }
+  searchKeyword.value = keyword;
+  activeSearchQuery.value = keyword;
+  searchHasSearched.value = true;
 
   if (!isPageChange) {
-    triggerSearchEasterEgg(keyword);
-  }
-  addSearchHistory(keyword);
-  searchKeyword.value = keyword;
-
-  searchMessage.value = {
-    text: isPageChange ? `正在加载第 ${page} 页…` : "正在搜索…",
-    tone: "",
-  };
-  if (isPageChange) {
-    searchPagingBusy.value = true;
-  } else {
-    searchLoading.value = true;
-    searchHasSearched.value = true;
+    addSearchHistory(keyword);
+    const easterEgg = noteSearchEasterEgg(keyword);
+    if (easterEgg && effectsEnabled.value && !quietMode.value) {
+      dispatchBurst("sparkle");
+    }
   }
 
   searchController?.abort();
   const controller = new AbortController();
   searchController = controller;
-  activeSearchKey = requestKey;
+  const serial = ++searchSerial;
+  const sessionToken = token.value;
+  const sessionSerial = authSessionSerial.value;
+
+  if (isPageChange) {
+    searchPagingBusy.value = true;
+    setSearchStatus(`正在加载第 ${page} 页…`);
+  } else {
+    searchLoading.value = true;
+    searchResults.value = [];
+    searchPagination.value = {};
+    selectedResultDetailUrl.value = "";
+    setSearchStatus("正在搜索…");
+  }
 
   try {
-    const params = new URLSearchParams({ wd: keyword });
+    const params = new URLSearchParams({ wd: keyword, page: String(page) });
     if (pageUrl) {
-      params.set("page", String(page));
       params.set("pageUrl", pageUrl);
     }
-    const data = await apiRequest<{ results?: SearchResultItem[]; pagination?: PaginationData }>(
+    const data = await apiRequest<{ results?: unknown[]; items?: unknown[]; pagination?: unknown }>(
       `/api/search?${params.toString()}`,
       { signal: controller.signal },
     );
-
-    const results = Array.isArray(data.results) ? data.results : [];
-    const pagination = data.pagination || {};
-    searchResults.value = results;
-    searchPagination.value = pagination;
-    searchHasSearched.value = true;
-
-    if (!results.length) {
-      setSearchStatus("未找到相关影片，换个关键词试试", "warn");
+    if (serial !== searchSerial
+      || token.value !== sessionToken
+      || authSessionSerial.value !== sessionSerial) {
       return;
     }
+    const rawResults = Array.isArray(data.results)
+      ? data.results
+      : Array.isArray(data.items) ? data.items : [];
+    const results = rawResults
+      .map(normalizeResult)
+      .filter((item): item is SearchResultItem => Boolean(item))
+      .slice(0, 100);
+    const pagination = normalizePagination(data.pagination);
 
-    const currentPage = Number(pagination.currentPage || 1);
-    const totalPages = Number(pagination.totalPages || currentPage);
-    const pageText = totalPages > 1 ? ` · 第 ${currentPage}/${totalPages} 页` : "";
-    setSearchStatus(`本页找到 ${results.length} 个结果${pageText}`, "ok");
+    searchResults.value = results;
+    searchPagination.value = pagination;
+    searchMessage.value = results.length > 0
+      ? {
+        text: `本页找到 ${results.length} 个结果${(pagination.totalPages || 1) > 1 ? ` · 第 ${pagination.currentPage || page}/${pagination.totalPages} 页` : ""}`,
+        tone: "ok",
+      }
+      : { text: "未找到相关影片，换个关键词试试", tone: "warn" };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       return;
     }
-    const msg = error instanceof Error ? error.message : "搜索失败";
+    if (serial !== searchSerial
+      || token.value !== sessionToken
+      || authSessionSerial.value !== sessionSerial) {
+      return;
+    }
+    const message = error instanceof Error ? error.message : "搜索失败";
     if (!isPageChange) {
       searchResults.value = [];
       searchPagination.value = {};
-      searchHasSearched.value = false;
     }
-    setSearchStatus(msg, "warn");
+    setSearchStatus(message, "warn");
   } finally {
     if (searchController === controller) {
       searchController = null;
-      activeSearchKey = "";
+    }
+    if (serial === searchSerial) {
       searchLoading.value = false;
       searchPagingBusy.value = false;
     }
   }
 }
+
+export async function goToSearchPage(page: number, pageUrl = ""): Promise<void> {
+  if (searchBusy.value) {
+    return;
+  }
+  await searchDrama({
+    keyword: activeSearchQuery.value,
+    page,
+    pageUrl,
+  });
+}
+
+export function pageTargetFor(page: number): PaginationTarget | null {
+  return searchPagination.value.pages?.find((target) => target.page === page) || null;
+}
+
+export function resetSearch(): void {
+  clearSearchResults();
+}
+
+registerSessionReset(resetSearch);

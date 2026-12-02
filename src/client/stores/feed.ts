@@ -1,0 +1,386 @@
+import { computed, signal } from "@preact/signals";
+import { readJson, STORAGE_KEYS, writeJson } from "../services/storage";
+import { openChatSheet } from "./chat";
+import { activeIdolId, findIdol } from "./idols";
+import { toggleSavedFeedPost, unlockBadge } from "./journal";
+import { apiRequest, registerSessionReset } from "./session";
+import { showToast } from "./ui";
+import type {
+  ChatMode,
+  FeedPage,
+  FeedPlatform,
+  FeedPostInput,
+  FeedSourceFormat,
+  FeedViewMode,
+  IdolFeedPost,
+  IdolFeedSource,
+  StatusTone,
+} from "../types";
+
+export const MAX_FEED_LIKES = 500;
+
+function readViewMode(): FeedViewMode {
+  const raw = readJson<string>(STORAGE_KEYS.feedView, "timeline");
+  return raw === "lookbook" ? "lookbook" : "timeline";
+}
+
+function readLikedIds(): Set<string> {
+  const raw = readJson<unknown>(STORAGE_KEYS.likedFeed, []);
+  if (!Array.isArray(raw)) {
+    return new Set();
+  }
+  return new Set(
+    raw
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .slice(0, MAX_FEED_LIKES),
+  );
+}
+
+export const feedViewMode = signal<FeedViewMode>(readViewMode());
+export const feedPlatform = signal<FeedPlatform | "all">("all");
+export const feedKeywordQuery = signal("");
+export const feedPosts = signal<IdolFeedPost[]>([]);
+export const feedLoading = signal(false);
+export const feedLoadingMore = signal(false);
+export const feedLoaded = signal(false);
+export const feedNextCursor = signal<string | null>(null);
+export const feedTotalStored = signal(0);
+export const feedMessage = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
+export const feedSources = signal<IdolFeedSource[]>([]);
+export const feedSourcesLoading = signal(false);
+export const likedFeedIds = signal<Set<string>>(readLikedIds());
+
+let feedRequestSerial = 0;
+let sourceRequestSerial = 0;
+
+export const feedDisplayPosts = computed<IdolFeedPost[]>(() => {
+  const idol = activeIdolId.value;
+  const platform = feedPlatform.value;
+  const keyword = feedKeywordQuery.value.trim().toLowerCase();
+  return feedPosts.value.filter((post) => {
+    if (idol !== "all" && post.idolId !== idol) {
+      return false;
+    }
+    if (platform !== "all" && post.platform !== platform) {
+      return false;
+    }
+    if (keyword) {
+      const haystack = `${post.textContent} ${post.hashtags.join(" ")} ${post.authorName} ${post.authorHandle} ${post.locationLabel}`.toLowerCase();
+      if (!haystack.includes(keyword)) {
+        return false;
+      }
+    }
+    return true;
+  });
+});
+
+export const feedHasMore = computed(() => Boolean(feedNextCursor.value));
+
+export function isFeedLiked(id: string): boolean {
+  return likedFeedIds.value.has(id);
+}
+
+export function feedLikeCount(post: IdolFeedPost): number | null {
+  if (post.likeCount === null || post.likeCount === undefined) {
+    return null;
+  }
+  return post.likeCount + (isFeedLiked(post.id) ? 1 : 0);
+}
+
+export function formatFeedCount(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "";
+  }
+  if (value >= 10000) {
+    return `${(value / 10000).toFixed(value >= 100000 ? 0 : 1)}w`;
+  }
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1)}k`;
+  }
+  return String(value);
+}
+
+export function setFeedViewMode(mode: FeedViewMode): void {
+  if (mode !== "timeline" && mode !== "lookbook") {
+    return;
+  }
+  feedViewMode.value = mode;
+  writeJson(STORAGE_KEYS.feedView, mode);
+}
+
+export function setFeedIdolFilter(id: string): void {
+  const next = String(id || "all");
+  if (activeIdolId.value === next) {
+    return;
+  }
+  activeIdolId.value = next;
+  void loadFeed();
+}
+
+export function setFeedPlatformFilter(platform: FeedPlatform | "all"): void {
+  if (feedPlatform.value === platform) {
+    return;
+  }
+  feedPlatform.value = platform;
+  void loadFeed();
+}
+
+export function setFeedQuery(keyword: string): void {
+  const next = String(keyword || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (feedKeywordQuery.value === next) {
+    return;
+  }
+  feedKeywordQuery.value = next;
+  void loadFeed();
+}
+
+export function toggleFeedLike(post: IdolFeedPost): boolean {
+  const next = new Set(likedFeedIds.value);
+  let liked = false;
+  if (next.has(post.id)) {
+    next.delete(post.id);
+  } else {
+    next.add(post.id);
+    liked = true;
+    while (next.size > MAX_FEED_LIKES) {
+      const oldest = next.values().next().value;
+      if (typeof oldest !== "string") {
+        break;
+      }
+      next.delete(oldest);
+    }
+  }
+  likedFeedIds.value = next;
+  writeJson(STORAGE_KEYS.likedFeed, [...next]);
+  return liked;
+}
+
+export function toggleFeedSaved(post: IdolFeedPost): boolean {
+  return toggleSavedFeedPost(post);
+}
+
+export function openFeedChat(post: IdolFeedPost): void {
+  const idol = findIdol(post.idolId);
+  const personaId = idol?.aiPersonaId || "";
+  const knownPersona = personaId === "sulong" || personaId === "pangbao";
+  const persona = knownPersona ? personaId : "sulong";
+  const mode: ChatMode = knownPersona ? "single" : "dual_theater";
+  openChatSheet({
+    persona,
+    mode,
+    feedContext: {
+      idolName: idol?.name || post.authorName || post.authorHandle || "偶像",
+      platform: post.platform,
+      publishedAtText: new Date(post.publishedAt).toLocaleDateString("zh-CN"),
+      excerpt: String(post.textContent || "").replace(/\s+/g, " ").trim().slice(0, 240),
+    },
+  });
+  // 03 篇定义：收藏 ≥ 3 条或发给 AI 热聊即可解锁「追星手账家」。
+  unlockBadge("feed-collector");
+}
+
+function buildFeedPath(cursor: string | null): string {
+  const params = new URLSearchParams();
+  params.set("idolId", activeIdolId.value || "all");
+  params.set("platform", feedPlatform.value);
+  params.set("limit", "20");
+  if (feedKeywordQuery.value) {
+    params.set("q", feedKeywordQuery.value);
+  }
+  if (cursor) {
+    params.set("cursor", cursor);
+  }
+  return `/api/idol-feed?${params.toString()}`;
+}
+
+export async function loadFeed({ reset = true } = {}): Promise<void> {
+  const serial = ++feedRequestSerial;
+  if (reset) {
+    feedLoading.value = true;
+    feedLoaded.value = false;
+    feedPosts.value = [];
+    feedNextCursor.value = null;
+  } else {
+    feedLoadingMore.value = true;
+  }
+
+  try {
+    const page = await apiRequest<FeedPage>(buildFeedPath(reset ? null : feedNextCursor.value));
+    if (serial !== feedRequestSerial) {
+      return;
+    }
+    const items = Array.isArray(page.items) ? page.items : [];
+    if (reset) {
+      feedPosts.value = items;
+    } else {
+      const seen = new Set(feedPosts.value.map((post) => post.id));
+      feedPosts.value = [...feedPosts.value, ...items.filter((post) => !seen.has(post.id))];
+    }
+    feedNextCursor.value = page.nextCursor || null;
+    feedTotalStored.value = Number(page.totalStored) || 0;
+    feedLoaded.value = true;
+    feedMessage.value = { text: "", tone: "" };
+  } catch (error) {
+    if (serial !== feedRequestSerial) {
+      return;
+    }
+    feedLoaded.value = true;
+    feedNextCursor.value = null;
+    feedMessage.value = {
+      text: error instanceof Error && error.message
+        ? `${error.message}，请稍后重试`
+        : "动态源暂时离线，请稍后重试",
+      tone: "warn",
+    };
+    if (!reset) {
+      showToast("加载更多动态失败，请稍后重试", "warn");
+    }
+  } finally {
+    if (serial === feedRequestSerial) {
+      feedLoading.value = false;
+      feedLoadingMore.value = false;
+    }
+  }
+}
+
+export function refreshFeed(): void {
+  void loadFeed();
+}
+
+export function loadMoreFeed(): void {
+  if (!feedNextCursor.value || feedLoadingMore.value || feedLoading.value) {
+    return;
+  }
+  void loadFeed({ reset: false });
+}
+
+export async function publishFeedPost(input: FeedPostInput): Promise<boolean> {
+  try {
+    const data = await apiRequest<{ item: IdolFeedPost }>("/api/idol-feed/items", {
+      method: "POST",
+      body: input,
+    });
+    await loadFeed();
+    showToast(`已上墙：${data.item?.authorName || "新动态"}`, "ok");
+    return true;
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "发布动态失败", "warn");
+    return false;
+  }
+}
+
+export async function deleteFeedPost(id: string): Promise<boolean> {
+  try {
+    await apiRequest(`/api/idol-feed/items/${encodeURIComponent(id)}`, { method: "DELETE" });
+    feedPosts.value = feedPosts.value.filter((post) => post.id !== id);
+    showToast("已删除这条动态", "ok");
+    return true;
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "删除动态失败", "warn");
+    return false;
+  }
+}
+
+export async function loadFeedSources({ force = false } = {}): Promise<void> {
+  if (feedSourcesLoading.value && !force) {
+    return;
+  }
+  const serial = ++sourceRequestSerial;
+  feedSourcesLoading.value = true;
+  try {
+    const data = await apiRequest<{ items: IdolFeedSource[] }>("/api/idol-feed/sources");
+    if (serial === sourceRequestSerial) {
+      feedSources.value = Array.isArray(data.items) ? data.items : [];
+    }
+  } catch (error) {
+    if (serial === sourceRequestSerial) {
+      feedSources.value = [];
+      showToast(error instanceof Error ? error.message : "订阅源加载失败", "warn");
+    }
+  } finally {
+    if (serial === sourceRequestSerial) {
+      feedSourcesLoading.value = false;
+    }
+  }
+}
+
+export interface FeedSourceInput {
+  id?: string;
+  idolId: string;
+  platform: FeedPlatform;
+  name: string;
+  feedUrl: string;
+  format: FeedSourceFormat;
+  enabled: boolean;
+}
+
+export async function saveFeedSource(input: FeedSourceInput): Promise<boolean> {
+  try {
+    const data = await apiRequest<{ item: IdolFeedSource }>("/api/idol-feed/sources", {
+      method: "PUT",
+      body: input,
+    });
+    feedSources.value = [
+      ...feedSources.value.filter((source) => source.id !== data.item.id),
+      data.item,
+    ];
+    showToast(input.id ? "订阅源已更新" : "订阅源已添加", "ok");
+    return true;
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "保存订阅源失败", "warn");
+    return false;
+  }
+}
+
+export async function removeFeedSource(id: string): Promise<boolean> {
+  try {
+    await apiRequest(`/api/idol-feed/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+    feedSources.value = feedSources.value.filter((source) => source.id !== id);
+    showToast("订阅源已删除", "ok");
+    return true;
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "删除订阅源失败", "warn");
+    return false;
+  }
+}
+
+export async function syncFeedSources(): Promise<void> {
+  try {
+    const data = await apiRequest<{
+      results?: Array<{ sourceId: string; status: string; fetched: number; upserted: number; error?: string }>;
+    }>("/api/idol-feed/sync", { method: "POST", body: {} });
+    const results = Array.isArray(data.results) ? data.results : [];
+    const fetched = results.reduce((sum, item) => sum + (Number(item.fetched) || 0), 0);
+    const upserted = results.reduce((sum, item) => sum + (Number(item.upserted) || 0), 0);
+    showToast(
+      results.length > 0 ? `同步完成：拉取 ${fetched} 条，写入 ${upserted} 条` : "没有启用的订阅源",
+      upserted > 0 ? "ok" : "warn",
+    );
+    await loadFeedSources({ force: true });
+    await loadFeed();
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "同步订阅源失败", "warn");
+  }
+}
+
+export function resetFeed(): void {
+  feedRequestSerial += 1;
+  sourceRequestSerial += 1;
+  feedPosts.value = [];
+  feedLoaded.value = false;
+  feedLoading.value = false;
+  feedLoadingMore.value = false;
+  feedNextCursor.value = null;
+  feedTotalStored.value = 0;
+  feedMessage.value = { text: "", tone: "" };
+  feedSources.value = [];
+  feedSourcesLoading.value = false;
+  activeIdolId.value = "all";
+  feedPlatform.value = "all";
+  feedKeywordQuery.value = "";
+  likedFeedIds.value = readLikedIds();
+}
+
+registerSessionReset(resetFeed);

@@ -1,11 +1,12 @@
 {
-  "name": "發發的放映室 · SANCTUARY",
+  "name": "發發的放映室 · STARLIGHT SANCTUARY",
   "short_name": "SANCTUARY",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#fff7f9",
-  "background_color": "#fff7f5",
+  "orientation": "portrait",
+  "theme_color": "#FAF6F0",
+  "background_color": "#FAF6F0",
   "icons": [
     {
       "src": "/favicon.svg",

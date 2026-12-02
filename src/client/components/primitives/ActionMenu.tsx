@@ -1,121 +1,64 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { isMobile } from "../../stores/viewport";
+import type { ComponentType } from "preact";
 import { BottomSheet } from "./BottomSheet";
 
 export interface ActionMenuItem {
+  id: string;
   label: string;
+  description?: string;
+  Icon?: ComponentType<{ size?: number; strokeWidth?: number }>;
+  danger?: boolean;
   disabled?: boolean;
-  onSelect: () => void | Promise<void>;
+  onSelect: () => void;
 }
 
 export interface ActionMenuProps {
   open: boolean;
   title: string;
-  x: number;
-  y: number;
+  subtitle?: string;
   items: ActionMenuItem[];
   onClose: () => void;
 }
 
-export function ActionMenu({ open, title, x, y, items, onClose }: ActionMenuProps) {
-  const mobile = isMobile.value;
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const [position, setPosition] = useState({ left: x, top: y });
-
-  useEffect(() => {
-    if (!open || mobile) {
-      return undefined;
-    }
-
-    const place = () => {
-      const el = menuRef.current;
-      const width = el?.offsetWidth || 196;
-      const height = el?.offsetHeight || 110;
-      const clampedLeft = Math.max(8, Math.min(x, window.innerWidth - width - 8));
-      const clampedTop = Math.max(8, Math.min(y, window.innerHeight - height - 8));
-      setPosition({ left: clampedLeft, top: clampedTop });
-    };
-
-    const frame = window.requestAnimationFrame(place);
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (menuRef.current && event.target instanceof Node && !menuRef.current.contains(event.target)) {
-        onClose();
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    const handleDismiss = () => onClose();
-
-    window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("scroll", handleDismiss, true);
-    window.addEventListener("resize", handleDismiss);
-
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleDismiss, true);
-      window.removeEventListener("resize", handleDismiss);
-    };
-  }, [open, mobile, x, y, onClose]);
-
-  if (!open) {
-    return null;
-  }
-
-  const triggerItem = async (item: ActionMenuItem) => {
-    if (item.disabled) {
-      return;
-    }
-    onClose();
-    await item.onSelect();
-  };
-
-  if (mobile) {
-    return (
-      <BottomSheet open={open} title={title} onClose={onClose} accent="purple">
-        <div class="sheet-action-list">
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              class="btn btn-ghost sheet-action-button"
-              disabled={item.disabled}
-              onClick={() => void triggerItem(item)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </BottomSheet>
-    );
-  }
-
+export function ActionMenu({ open, title, subtitle, items, onClose }: ActionMenuProps) {
   return (
-    <div
-      ref={menuRef}
-      class="context-menu-floating"
-      role="menu"
-      aria-label={title}
-      style={{ left: `${position.left}px`, top: `${position.top}px` }}
+    <BottomSheet
+      open={open}
+      title={title}
+      subtitle={subtitle}
+      onClose={onClose}
+      tier="nested"
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          class="context-menu-action"
-          role="menuitem"
-          disabled={item.disabled}
-          onClick={() => void triggerItem(item)}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>
+      <div class="action-menu" role="menu" aria-label={title}>
+        {items.map((item) => {
+          const Icon = item.Icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              class={`action-menu-item${item.danger ? " is-danger" : ""}`}
+              disabled={item.disabled}
+              onClick={() => {
+                if (item.disabled) {
+                  return;
+                }
+                onClose();
+                item.onSelect();
+              }}
+            >
+              {Icon ? (
+                <span class="action-menu-icon" aria-hidden="true">
+                  <Icon size={19} strokeWidth={1.5} />
+                </span>
+              ) : null}
+              <span class="action-menu-copy">
+                <strong>{item.label}</strong>
+                {item.description ? <small>{item.description}</small> : null}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </BottomSheet>
   );
 }

@@ -122,6 +122,53 @@ function sendVodSourceError(res, error) {
   });
 }
 
+function sendIdolError(res, error, label = "偶像配置") {
+  const statusCode = Number(error?.statusCode || 503);
+  if (statusCode >= 500) {
+    console.error(`${label}操作失败：${error?.message || "unknown error"}`);
+  }
+  sendJson(res, statusCode, {
+    ok: false,
+    message: statusCode >= 500 ? `${label}服务暂时不可用` : error.message,
+  });
+}
+
+function sendFeedError(res, error, label = "动态流") {
+  const statusCode = Number(error?.statusCode || 503);
+  if (statusCode >= 500) {
+    console.error(`${label}操作失败：${error?.message || "unknown error"}`);
+  }
+  sendJson(res, statusCode, {
+    ok: false,
+    message: statusCode >= 500 ? `${label}服务暂时不可用` : error.message,
+  });
+}
+
+function createSyncRateLimiter({ windowMs = 60_000, max = 6, now = Date.now } = {}) {
+  const clients = new Map();
+  return function allow(clientKey) {
+    const currentTime = now();
+    const cutoff = currentTime - windowMs;
+    const attempts = (clients.get(clientKey) || []).filter((time) => time > cutoff);
+    if (attempts.length >= max) {
+      clients.set(clientKey, attempts);
+      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((attempts[0] + windowMs - currentTime) / 1000)) };
+    }
+    attempts.push(currentTime);
+    clients.set(clientKey, attempts);
+    return { allowed: true, retryAfterSeconds: 0 };
+  };
+}
+
+async function readOptionalJsonBody(req, options) {
+  const declaredLength = Number(req.headers["content-length"] || 0);
+  const hasBody = declaredLength > 0 || Boolean(req.headers["transfer-encoding"]);
+  if (!hasBody) {
+    return {};
+  }
+  return readJsonBody(req, options);
+}
+
 function waitForDrain(res, signal) {
   if (res.destroyed || res.writableEnded || signal?.aborted) {
     return Promise.resolve(false);
@@ -319,10 +366,18 @@ function createApiHandler({
   catalogService,
   vodSourceManager,
   sourceQualityTracker,
+  idolStore,
+  idolFeedStore,
+  idolFeedSyncService,
   authFailureLimit = {},
   now = Date.now,
 }) {
   const authFailures = createAuthFailureTracker({ ...authFailureLimit, now });
+  const syncRateLimit = createSyncRateLimiter({
+    windowMs: Number(config.idolFeedSyncRateWindowMs || 60_000),
+    max: Number(config.idolFeedSyncRateMax || 6),
+    now,
+  });
   const aiChatEnabled = typeof aiChatService?.isConfigured === "function"
     ? Boolean(aiChatService.isConfigured())
     : Boolean(aiChatService);
@@ -343,6 +398,8 @@ function createApiHandler({
     const clientIp = getClientIp(req, {
       trustedProxyHops: config.accessLogTrustedProxyHops,
     });
+
+    // 所有鉴权分支（含 X-Ingest-Token）先统一检查 IP 锁定，避免绕过防爆破限流。
     const retryAfterSeconds = authFailures.getRetryAfterSeconds(clientIp);
     if (retryAfterSeconds > 0) {
       res.setHeader("retry-after", String(retryAfterSeconds));
@@ -350,11 +407,33 @@ function createApiHandler({
       return;
     }
 
-    const token = getBearerToken(req);
-    if (!safeCompare(token, config.playerToken)) {
-      const retryAfterSeconds = authFailures.recordFailure(clientIp);
-      if (retryAfterSeconds > 0) {
-        res.setHeader("retry-after", String(retryAfterSeconds));
+    // 外部爬虫可用独立 X-Ingest-Token 或 Bearer 推送；未设置独立密钥时回退复用主站口令。
+    // 主站 PLAYER_TOKEN 始终保留访问权，兼容既有部署。
+    const isIngestRequest = parsed.pathname === "/api/idol-feed/ingest" && req.method === "POST";
+    const ingestHeader = String(req.headers["x-ingest-token"] || "").trim();
+    const bearerToken = getBearerToken(req);
+    const ingestSecret = config.idolFeedIngestToken || config.playerToken;
+    let authorized = false;
+
+    if (isIngestRequest) {
+      const candidates = [ingestHeader, bearerToken].filter(Boolean);
+      authorized = candidates.some((candidate) => (
+        safeCompare(candidate, ingestSecret) || safeCompare(candidate, config.playerToken)
+      ));
+      if (!authorized) {
+        const recordRetryAfter = authFailures.recordFailure(clientIp);
+        if (recordRetryAfter > 0) {
+          res.setHeader("retry-after", String(recordRetryAfter));
+          sendJson(res, 429, { ok: false, message: "尝试次数过多，请稍后再试" });
+          return;
+        }
+        sendJson(res, 401, { ok: false, message: "动态推送密钥错误" });
+        return;
+      }
+    } else if (!safeCompare(bearerToken, config.playerToken)) {
+      const recordRetryAfter = authFailures.recordFailure(clientIp);
+      if (recordRetryAfter > 0) {
+        res.setHeader("retry-after", String(recordRetryAfter));
         sendJson(res, 429, { ok: false, message: "尝试次数过多，请稍后再试" });
         return;
       }
@@ -393,10 +472,283 @@ function createApiHandler({
       return;
     }
 
+    if (parsed.pathname === "/api/idols") {
+      if (!idolStore) {
+        sendJson(res, 503, { ok: false, message: "偶像配置服务暂时不可用" });
+        return;
+      }
+      try {
+        if (readMethod) {
+          const items = await idolStore.list({
+            includeDisabled: parsed.searchParams.get("includeDisabled") === "1",
+          });
+          sendJson(res, 200, { ok: true, items });
+          return;
+        }
+        if (req.method === "PUT") {
+          const input = await readJsonBody(req, { maxBytes: 64 * 1024 });
+          const item = await idolStore.upsert(input);
+          sendJson(res, 200, { ok: true, item });
+          return;
+        }
+        sendMethodNotAllowed(res, ["GET", "HEAD", "PUT"]);
+      } catch (error) {
+        sendIdolError(res, error);
+      }
+      return;
+    }
+
+    if (parsed.pathname.startsWith("/api/idols/")) {
+      if (!idolStore) {
+        sendJson(res, 503, { ok: false, message: "偶像配置服务暂时不可用" });
+        return;
+      }
+      if (req.method !== "DELETE") {
+        sendMethodNotAllowed(res, ["DELETE"]);
+        return;
+      }
+      const id = decodePathSegment(parsed.pathname.slice("/api/idols/".length));
+      if (!id) {
+        sendJson(res, 400, { ok: false, message: "偶像标识无效" });
+        return;
+      }
+      try {
+        const removed = await idolStore.remove(id);
+        if (!removed) {
+          sendJson(res, 404, { ok: false, message: "偶像不存在" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, removed: true });
+      } catch (error) {
+        sendIdolError(res, error);
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/idol-feed") {
+      if (!idolFeedStore) {
+        sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });
+        return;
+      }
+      if (!readMethod) {
+        sendMethodNotAllowed(res, ["GET", "HEAD"]);
+        return;
+      }
+      try {
+        const rawLimit = Number(parsed.searchParams.get("limit") || 20);
+        const result = await idolFeedStore.list({
+          idolId: parsed.searchParams.get("idolId") || "all",
+          platform: parsed.searchParams.get("platform") || "all",
+          q: parsed.searchParams.get("q") || "",
+          cursor: parsed.searchParams.get("cursor") || null,
+          limit: Number.isSafeInteger(rawLimit) ? rawLimit : 20,
+        });
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (error) {
+        sendFeedError(res, error, "动态流");
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/idol-feed/items") {
+      if (!idolFeedStore) {
+        sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });
+        return;
+      }
+      if (req.method !== "POST") {
+        sendMethodNotAllowed(res, ["POST"]);
+        return;
+      }
+      try {
+        const input = await readJsonBody(req, { maxBytes: 256 * 1024 });
+        const item = await idolFeedStore.upsertPost(input);
+        sendJson(res, 200, { ok: true, item });
+      } catch (error) {
+        sendFeedError(res, error, "动态流");
+      }
+      return;
+    }
+
+    if (parsed.pathname.startsWith("/api/idol-feed/items/")) {
+      if (!idolFeedStore) {
+        sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });
+        return;
+      }
+      if (req.method !== "DELETE") {
+        sendMethodNotAllowed(res, ["DELETE"]);
+        return;
+      }
+      const id = decodePathSegment(parsed.pathname.slice("/api/idol-feed/items/".length));
+      if (!id) {
+        sendJson(res, 400, { ok: false, message: "动态编号无效" });
+        return;
+      }
+      try {
+        const removed = await idolFeedStore.removePost(id);
+        if (!removed) {
+          sendJson(res, 404, { ok: false, message: "动态不存在" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, removed: true });
+      } catch (error) {
+        sendFeedError(res, error, "动态流");
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/idol-feed/ingest") {
+      if (!idolFeedStore) {
+        sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });
+        return;
+      }
+      if (req.method !== "POST") {
+        sendMethodNotAllowed(res, ["POST"]);
+        return;
+      }
+      try {
+        const input = await readJsonBody(req, { maxBytes: 1024 * 1024 });
+        if (!Array.isArray(input.items)) {
+          sendJson(res, 400, { ok: false, message: "items 必须是动态数组" });
+          return;
+        }
+        if (input.items.length > 50) {
+          sendJson(res, 400, { ok: false, message: "单次最多推送 50 条动态" });
+          return;
+        }
+        const result = await idolFeedStore.ingest(input.items, { sourceKind: "webhook" });
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (error) {
+        sendFeedError(res, error, "动态流");
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/idol-feed/sources") {
+      if (!idolFeedStore) {
+        sendJson(res, 503, { ok: false, message: "动态订阅服务暂时不可用" });
+        return;
+      }
+      try {
+        if (readMethod) {
+          const items = await idolFeedStore.listSources();
+          sendJson(res, 200, { ok: true, items });
+          return;
+        }
+        if (req.method === "PUT") {
+          const input = await readJsonBody(req, { maxBytes: 64 * 1024 });
+          const item = await idolFeedStore.upsertSource(input);
+          sendJson(res, 200, { ok: true, item });
+          return;
+        }
+        sendMethodNotAllowed(res, ["GET", "HEAD", "PUT"]);
+      } catch (error) {
+        sendFeedError(res, error, "动态订阅");
+      }
+      return;
+    }
+
+    if (parsed.pathname.startsWith("/api/idol-feed/sources/")) {
+      if (!idolFeedStore) {
+        sendJson(res, 503, { ok: false, message: "动态订阅服务暂时不可用" });
+        return;
+      }
+      if (req.method !== "DELETE") {
+        sendMethodNotAllowed(res, ["DELETE"]);
+        return;
+      }
+      const id = decodePathSegment(parsed.pathname.slice("/api/idol-feed/sources/".length));
+      if (!id) {
+        sendJson(res, 400, { ok: false, message: "订阅源标识无效" });
+        return;
+      }
+      try {
+        const removed = await idolFeedStore.removeSource(id);
+        if (!removed) {
+          sendJson(res, 404, { ok: false, message: "订阅源不存在" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, removed: true });
+      } catch (error) {
+        sendFeedError(res, error, "动态订阅");
+      }
+      return;
+    }
+
+    if (parsed.pathname === "/api/idol-feed/sync") {
+      if (!idolFeedSyncService) {
+        sendJson(res, 503, { ok: false, message: "动态同步服务暂时不可用" });
+        return;
+      }
+      if (req.method !== "POST") {
+        sendMethodNotAllowed(res, ["POST"]);
+        return;
+      }
+      const rate = syncRateLimit(clientIp);
+      if (!rate.allowed) {
+        res.setHeader("retry-after", String(rate.retryAfterSeconds));
+        sendJson(res, 429, { ok: false, message: "同步过于频繁，请稍后再试" });
+        return;
+      }
+      try {
+        const input = await readOptionalJsonBody(req, { maxBytes: 8 * 1024 });
+        const sourceId = typeof input.sourceId === "string" ? input.sourceId.trim() : "";
+        const results = await idolFeedSyncService.sync(sourceId ? { sourceId } : {});
+        sendJson(res, 200, { ok: true, results });
+      } catch (error) {
+        sendFeedError(res, error, "动态同步");
+      }
+      return;
+    }
+
     if (parsed.pathname === "/api/recent-plays") {
       try {
         if (readMethod) {
           const items = await recentPlayStore.list();
+          const missingCovers = items.filter((item) => !item.cover);
+          if (missingCovers.length > 0) {
+            // 先用待看片单的本地封面补齐，避免为老记录额外发起远程请求。
+            try {
+              const watchItems = await watchlistStore.list();
+              const coverByDetailUrl = new Map();
+              const coverByDramaName = new Map();
+              for (const entry of Array.isArray(watchItems) ? watchItems : []) {
+                if (!entry?.cover) {
+                  continue;
+                }
+                if (entry.detailUrl) {
+                  coverByDetailUrl.set(String(entry.detailUrl), entry.cover);
+                }
+                if (entry.dramaName) {
+                  coverByDramaName.set(String(entry.dramaName), entry.cover);
+                }
+              }
+              for (const item of missingCovers) {
+                const cover = coverByDetailUrl.get(item.detailUrl) || coverByDramaName.get(item.dramaName);
+                if (cover) {
+                  item.cover = cover;
+                }
+              }
+            } catch {
+              // 待看片单不可用时继续尝试片源详情，不影响最近播放列表。
+            }
+
+            // 单次最多补 6 条详情封面；任一失败静默忽略，绝不阻断列表响应。
+            const stillMissing = items.filter((item) => !item.cover).slice(0, 6);
+            if (stillMissing.length > 0 && typeof catalogService?.getDetail === "function") {
+              await Promise.all(stillMissing.map(async (item) => {
+                try {
+                  const detail = await catalogService.getDetail(item.detailUrl);
+                  const cover = typeof detail?.cover === "string" ? detail.cover : "";
+                  if (cover) {
+                    item.cover = cover;
+                    Promise.resolve(recentPlayStore.updateCover(item.id, cover)).catch(() => {});
+                  }
+                } catch {
+                  // 详情页暂时不可达时保留空封面。
+                }
+              }));
+            }
+          }
           sendJson(res, 200, { ok: true, items });
           return;
         }

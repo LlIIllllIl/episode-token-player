@@ -251,7 +251,7 @@ GET /api/health
 POST /api/chat
 GET /api/search?wd=剧名
 GET /api/search?wd=剧名&page=2&pageUrl=上一次响应中的分页链接
-GET /api/import?detailUrl=详情页URL&sourceId=播放源ID
+GET /api/import?detailUrl=详情页URL&sourceId=播放源ID[&dramaName=剧名]
 GET /api/recent-plays
 PUT /api/recent-plays
 DELETE /api/recent-plays/:id
@@ -264,6 +264,17 @@ GET /api/vod-sources
 PUT /api/vod-sources
 DELETE /api/vod-sources/:sourceId
 PUT /api/source-metrics
+GET /api/idols
+PUT /api/idols
+DELETE /api/idols/:id
+GET /api/idol-feed
+POST /api/idol-feed/items
+DELETE /api/idol-feed/items/:id
+POST /api/idol-feed/ingest
+GET /api/idol-feed/sources
+PUT /api/idol-feed/sources
+DELETE /api/idol-feed/sources/:id
+POST /api/idol-feed/sync
 ```
 
 `/api/import` 返回剧集元数据、播放源清单和可直接播放的选集地址，是播放页
@@ -272,6 +283,17 @@ PUT /api/source-metrics
 
 `/api/search` 的聚合结果会为每条记录附带 `channelId`、`channelName` 和展示用
 `sourceName`；分页响应中的 `pageUrl` 可能是内部聚合地址，客户端应原样回传。
+
+`GET /api/recent-plays` 的每条记录包含 `cover` 字段（剧集封面 URL，可为空字符串；
+仅接受无凭据的 `http/https` 地址，最长 2048 字符）。`PUT /api/recent-plays` 可携带
+`cover`，空值不会覆盖数据库中的已有封面，服务端也会在读取时静默回填老记录。
+
+偶像动态流的平台枚举为 `instagram | x | weibo | youtube | bilibili`。媒体项
+`type` 支持 `image | video_cover | video`；视频媒体可携带 `provider`
+（`youtube | bilibili | direct`）、`videoId` 和白名单内的 `embedUrl`。
+YouTube 官方订阅源地址形如
+`https://www.youtube.com/feeds/videos.xml?channel_id=...`，格式可选 Atom 或由服务端
+根据响应体自动探测。
 
 所有 API 都需要请求头：
 

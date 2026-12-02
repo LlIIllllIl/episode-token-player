@@ -1,22 +1,23 @@
-import { consumeSse } from "@legacy/core/sse-stream.js";
-import { normalizeHistory } from "@legacy/features/mascot-chat.js";
-import { processImageFile } from "@legacy/features/mascot-image-processor.js";
-import { normalizeChatPagination } from "@legacy/features/mascot-search-results.js";
-import { createSpeechController, toSpeechText } from "@legacy/features/mascot-speech.js";
 import { signal } from "@preact/signals";
-import type { ChatMessage, ChatSearchGroup, MascotId, SearchResultItem, StatusTone } from "../types";
-import { apiRequest, token } from "./api";
-import { confirmAction } from "./toast";
-import { readChatHistories } from "./chatPersistence";
+import { processImageFile } from "../services/imageProcessor";
+import { createSpeechController, toSpeechText } from "../services/speech";
+import { consumeSse } from "../services/sse";
+import { apiRequest, registerSessionReset, token } from "./session";
+import { closeSheet, openSheet } from "./sheets";
+import { confirmAction } from "./ui";
+import type {
+  ChatFeedContext,
+  ChatMessage,
+  ChatMode,
+  ChatSearchGroup,
+  ChatWatchContext,
+  PaginationData,
+  SearchResultItem,
+  StatusTone,
+} from "../types";
 
-export type ChatMode = "single" | "dual_theater";
-export type ChatHistoryKey = MascotId | "dual";
-
-export interface ChatWatchContext {
-  dramaName: string;
-  episodeTitle: string;
-  progressText: string;
-}
+export type PersonaId = "sulong" | "pangbao";
+export type ChatHistoryKey = PersonaId | "dual";
 
 export const DUAL_PERSONA = Object.freeze({
   name: "双宝",
@@ -50,40 +51,82 @@ const MAX_HISTORY_IMAGE_CHARS = 6 * 1024 * 1024;
 export const MAX_USER_IMAGES = 4;
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_RESPONSE_IMAGE_CHARS = 8 * 1024 * 1024;
-const MAX_IMAGE_DATA_CHARS = 8 * 1024 * 1024;
+// 与后端 MAX_INPUT_IMAGE_CHARS 对齐：单张 data URL（含 Base64）不超过 1MB。
+const MAX_IMAGE_DATA_CHARS = 1024 * 1024;
 const MAX_RESPONSE_CHARS = 3000;
 const MAX_HISTORY_RESULTS = 50;
 const MAX_HISTORY_SEARCHES = 6;
+const FEED_PLATFORMS = new Set(["instagram", "x", "weibo", "youtube", "bilibili"]);
 
 let messageSeq = 0;
 function nextMessageId(): string {
   return `msg-${Date.now()}-${++messageSeq}`;
 }
 
-export const chatOpen = signal<boolean>(false);
-export const activePersona = signal<MascotId>("sulong");
+export const activePersona = signal<PersonaId>("sulong");
 export const activeChatMode = signal<ChatMode>("single");
-export const chatWatchContext = signal<ChatWatchContext | null>(null);
-export const chatHistories = signal<Record<ChatHistoryKey, ChatMessage[]>>(readChatHistories());
+export const chatHistories = signal<Record<ChatHistoryKey, ChatMessage[]>>({
+  sulong: [],
+  pangbao: [],
+  dual: [],
+});
 export const chatBusy = signal<boolean>(false);
 export const chatPageBusy = signal<boolean>(false);
 export const chatStatus = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
 export const pendingImages = signal<Array<{ id: string; dataUrl: string }>>([]);
 export const speakingMessageId = signal<string>("");
 export const speechSupported = signal<boolean>(false);
+export const chatWatchContext = signal<ChatWatchContext | null>(null);
+export const chatFeedContext = signal<ChatFeedContext | null>(null);
 
 let requestController: AbortController | null = null;
 let pageController: AbortController | null = null;
 
 const speech = createSpeechController({
-  windowRef: typeof window !== "undefined" ? window : undefined,
   onStateChange(speaking) {
     if (!speaking) {
       speakingMessageId.value = "";
     }
   },
 });
-speechSupported.value = speech.isSupported();
+speechSupported.value = speech.supported;
+
+function cleanText(value: unknown, max: number): string {
+  return typeof value === "string"
+    ? value.replace(/[\r\n#`]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max)
+    : "";
+}
+
+export function normalizeWatchContextInput(input?: Partial<ChatWatchContext> | null): ChatWatchContext | null {
+  if (!input || typeof input !== "object") {
+    return null;
+  }
+  const dramaName = cleanText(input.dramaName, 60);
+  const episodeTitle = cleanText(input.episodeTitle, 40);
+  const progressText = cleanText(input.progressText, 20);
+  if (!dramaName && !episodeTitle && !progressText) {
+    return null;
+  }
+  return { dramaName, episodeTitle, progressText };
+}
+
+export function normalizeFeedContextInput(input?: ChatFeedContext | null): ChatFeedContext | null {
+  if (!input || typeof input !== "object") {
+    return null;
+  }
+  const idolName = cleanText(input.idolName, 40);
+  const platform = FEED_PLATFORMS.has(String(input.platform)) ? input.platform : null;
+  const excerpt = cleanText(input.excerpt, 240);
+  if (!idolName || !platform || !excerpt) {
+    return null;
+  }
+  return {
+    idolName,
+    platform,
+    publishedAtText: cleanText(input.publishedAtText, 30) || undefined,
+    excerpt,
+  };
+}
 
 function trimHistoryToBudget(history: ChatMessage[]): ChatMessage[] {
   const copy = [...history];
@@ -98,7 +141,6 @@ function trimHistoryToBudget(history: ChatMessage[]): ChatMessage[] {
 function trimHistoryImages(history: ChatMessage[]): ChatMessage[] {
   let remaining = MAX_HISTORY_IMAGE_CHARS;
   const result = history.map((msg) => ({ ...msg }));
-
   for (let messageIndex = result.length - 1; messageIndex >= 0; messageIndex -= 1) {
     const message = result[messageIndex];
     if (!Array.isArray(message.images)) {
@@ -120,29 +162,31 @@ function trimHistoryImages(history: ChatMessage[]): ChatMessage[] {
       delete message.images;
     }
   }
-
   return result;
 }
 
-function currentHistoryKey(): ChatHistoryKey {
-  return activeChatMode.value === "dual_theater" ? "dual" : activePersona.value;
+function updateHistory(key: ChatHistoryKey, updater: (prev: ChatMessage[]) => ChatMessage[]): void {
+  const next = trimHistoryImages(
+    trimHistoryToBudget(updater(chatHistories.value[key] || [])).slice(-MAX_MESSAGES),
+  );
+  chatHistories.value = { ...chatHistories.value, [key]: next };
 }
 
-function updatePersonaHistory(persona: ChatHistoryKey, updater: (prev: ChatMessage[]) => ChatMessage[]): void {
-  const next = trimHistoryImages(trimHistoryToBudget(updater(chatHistories.value[persona] || [])).slice(-MAX_MESSAGES));
+function replaceHistoryMessage(
+  key: ChatHistoryKey,
+  messageId: string,
+  updater: (message: ChatMessage) => ChatMessage,
+): void {
   chatHistories.value = {
     ...chatHistories.value,
-    [persona]: next,
-  };
-}
-
-function replaceMessageInHistory(persona: ChatHistoryKey, messageId: string, updater: (msg: ChatMessage) => ChatMessage): void {
-  chatHistories.value = {
-    ...chatHistories.value,
-    [persona]: (chatHistories.value[persona] || []).map((msg) => (
-      msg.id === messageId ? updater(msg) : msg
+    [key]: (chatHistories.value[key] || []).map((message) => (
+      message.id === messageId ? updater(message) : message
     )),
   };
+}
+
+export function currentHistoryKey(): ChatHistoryKey {
+  return activeChatMode.value === "dual_theater" ? "dual" : activePersona.value;
 }
 
 export function stopSpeaking(): void {
@@ -150,70 +194,42 @@ export function stopSpeaking(): void {
   speech.stop();
 }
 
-export function toggleSpeakMessage(message: ChatMessage): void {
-  speakBySegment(message.id, message.content);
-}
-
-export function toggleSpeakSegment(segmentId: string, text: string): void {
-  speakBySegment(segmentId, text);
-}
-
-function speakBySegment(segmentId: string, content: string): void {
-  if (!speech.isSupported()) {
+export function toggleSpeakMessage(messageId: string, content: string): void {
+  if (!speech.supported) {
     return;
   }
-  if (speakingMessageId.value === segmentId && speech.isSpeaking()) {
+  if (speakingMessageId.value === messageId && speech.isSpeaking()) {
     stopSpeaking();
     return;
   }
   if (!toSpeechText(content)) {
     return;
   }
-  speakingMessageId.value = segmentId;
-  if (!speech.speak(content)) {
-    speakingMessageId.value = "";
-  }
+  speakingMessageId.value = messageId;
+  speech.speak(content);
 }
 
-function normalizeWatchContextInput(input?: Partial<ChatWatchContext> | null): ChatWatchContext | null {
-  if (!input || typeof input !== "object") {
-    return null;
-  }
-  const clean = (value: unknown, max: number) => (
-    typeof value === "string" ? value.replace(/[\r\n#`]+/g, " ").trim().slice(0, max) : ""
-  );
-  const dramaName = clean(input.dramaName, 60);
-  const episodeTitle = clean(input.episodeTitle, 40);
-  const progressText = clean(input.progressText, 20);
-  if (!dramaName && !episodeTitle && !progressText) {
-    return null;
-  }
-  return { dramaName, episodeTitle, progressText };
+export interface OpenChatOptions {
+  persona?: PersonaId;
+  mode?: ChatMode;
+  watchContext?: Partial<ChatWatchContext> | null;
+  feedContext?: ChatFeedContext | null;
 }
 
-export function openChat(
-  persona: MascotId,
-  canOpen: boolean,
-  watchContext?: Partial<ChatWatchContext> | null,
-  initialMode: ChatMode = "single",
-): void {
-  if (!canOpen || !PERSONAS[persona]) {
-    return;
-  }
+export function openChatSheet(options: OpenChatOptions = {}): void {
   stopSpeaking();
-  activeChatMode.value = initialMode === "dual_theater" ? "dual_theater" : "single";
-  if (activePersona.value !== persona) {
-    activePersona.value = persona;
+  if (options.persona) {
+    activePersona.value = options.persona;
   }
+  activeChatMode.value = options.mode === "dual_theater" ? "dual_theater" : "single";
+  chatWatchContext.value = normalizeWatchContextInput(options.watchContext);
+  chatFeedContext.value = normalizeFeedContextInput(options.feedContext);
   chatStatus.value = { text: "", tone: "" };
-  chatWatchContext.value = normalizeWatchContextInput(watchContext);
-  chatOpen.value = true;
-  document.body.classList.add("mascot-chat-open");
-  document.dispatchEvent(new CustomEvent("mascot:chat-visibility", { detail: { open: true } }));
+  openSheet("chat");
 }
 
-export function switchChatPersona(next: MascotId): void {
-  if (!chatOpen.value || chatBusy.value || !PERSONAS[next]) {
+export function switchChatPersona(next: PersonaId): void {
+  if (chatBusy.value || !PERSONAS[next]) {
     return;
   }
   if (activeChatMode.value === "single" && activePersona.value === next) {
@@ -226,7 +242,7 @@ export function switchChatPersona(next: MascotId): void {
 }
 
 export function switchChatMode(mode: ChatMode): void {
-  if (!chatOpen.value || chatBusy.value || activeChatMode.value === mode) {
+  if (chatBusy.value || activeChatMode.value === mode) {
     return;
   }
   if (mode !== "single" && mode !== "dual_theater") {
@@ -241,12 +257,14 @@ export function dismissChatWatchContext(): void {
   chatWatchContext.value = null;
 }
 
-export function closeChat(): void {
-  if (!chatOpen.value) {
-    return;
-  }
-  chatOpen.value = false;
+export function dismissChatFeedContext(): void {
+  chatFeedContext.value = null;
+}
+
+export function closeChatSheet(): void {
+  closeSheet("chat");
   chatWatchContext.value = null;
+  chatFeedContext.value = null;
   requestController?.abort();
   pageController?.abort();
   requestController = null;
@@ -254,8 +272,6 @@ export function closeChat(): void {
   chatBusy.value = false;
   chatPageBusy.value = false;
   stopSpeaking();
-  document.body.classList.remove("mascot-chat-open");
-  document.dispatchEvent(new CustomEvent("mascot:chat-visibility", { detail: { open: false } }));
 }
 
 export async function clearChatConversation(): Promise<void> {
@@ -318,13 +334,79 @@ export function stopChatGeneration(): void {
   requestController?.abort();
 }
 
-async function readErrorMessage(response: Response): Promise<string> {
-  const data = await response.json().catch(() => ({})) as { message?: string };
-  const message = String(data.message || "AI 对话暂时不可用");
-  const seconds = Number(response.headers?.get?.("retry-after"));
-  return Number.isSafeInteger(seconds) && seconds > 0
-    ? `${message}（约 ${seconds} 秒后可再试）`
-    : message;
+function normalizeChatPagination(value: unknown): PaginationData | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const source = value as Record<string, unknown>;
+  const currentPage = Number(source.currentPage || 1);
+  const rawTotalPages = Number(source.totalPages || currentPage);
+  const totalPages = Number.isSafeInteger(rawTotalPages) && rawTotalPages >= currentPage
+    ? rawTotalPages
+    : currentPage;
+  const normalizeTarget = (target: unknown): PaginationData["previous"] => {
+    if (!target || typeof target !== "object") {
+      return null;
+    }
+    const entry = target as Record<string, unknown>;
+    const page = Number(entry.page);
+    const url = String(entry.url || "").trim();
+    return Number.isSafeInteger(page) && page > 0 && url ? { page, url } : null;
+  };
+  const previous = normalizeTarget(source.previous);
+  const next = normalizeTarget(source.next);
+  if (!Number.isSafeInteger(currentPage) || currentPage < 1) {
+    return null;
+  }
+  if (totalPages <= 1 && !previous && !next) {
+    return null;
+  }
+  return { currentPage, totalPages, previous, next };
+}
+
+function normalizeHistoryForRequest(history: ChatMessage[]): Array<{
+  role: "user" | "assistant";
+  content: string;
+  images?: string[];
+}> {
+  return history
+    .filter((message) => (
+      message
+      && (message.role === "user" || message.role === "assistant")
+      && typeof message.content === "string"
+      && message.content.trim()
+    ))
+    .slice(-(MAX_MESSAGES - 1))
+    .map((message) => {
+      const images = message.role === "user" && Array.isArray(message.images)
+        ? message.images.filter((src) => typeof src === "string" && src).slice(0, MAX_HISTORY_IMAGES)
+        : [];
+      const content = message.content.trim();
+      return images.length > 0
+        ? { role: message.role, content, images }
+        : { role: message.role, content };
+    });
+}
+
+function readSearchItems(value: unknown): SearchResultItem[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+    .map((entry) => ({
+      title: String(entry.title || entry.name || "").trim().slice(0, 120),
+      detailUrl: String(entry.detailUrl || "").trim().slice(0, 1000),
+      cover: String(entry.cover || "").trim().slice(0, 2048) || undefined,
+      remark: String(entry.remark || "").trim().slice(0, 160) || undefined,
+      meta: String(entry.meta || "").trim().slice(0, 160) || undefined,
+      actors: String(entry.actors || "").trim().slice(0, 240) || undefined,
+      channelId: String(entry.channelId || "").trim().slice(0, 80) || undefined,
+      channelName: String(entry.channelName || "").trim().slice(0, 80) || undefined,
+      sourceName: String(entry.sourceName || "").trim().slice(0, 80) || undefined,
+    }))
+    .filter((item) => item.title && item.detailUrl)
+    .slice(-MAX_HISTORY_RESULTS);
 }
 
 export async function sendChatMessage(rawText: string): Promise<void> {
@@ -344,7 +426,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     ...(images.length > 0 ? { images } : {}),
   };
 
-  updatePersonaHistory(requestHistoryKey, (prev) => [...prev, userMsg]);
+  updateHistory(requestHistoryKey, (prev) => [...prev, userMsg]);
   pendingImages.value = [];
   chatBusy.value = true;
   chatStatus.value = { text: "", tone: "" };
@@ -371,20 +453,21 @@ export async function sendChatMessage(rawText: string): Promise<void> {
   let accumulatedSearches: ChatSearchGroup[] = [];
 
   try {
-    const historyForRequest = (chatHistories.value[requestHistoryKey] || []).filter((m) => m.id !== assistantId);
-    const watchContext = chatWatchContext.value;
+    const historyForRequest = (chatHistories.value[requestHistoryKey] || []).filter((message) => message.id !== assistantId);
     const body: Record<string, unknown> = {
-      // 双宝同屏也沿用合法单角色 persona；模式通过 mode 字段表达。
       persona: requestMode === "dual_theater" ? "sulong" : requestPersona,
-      messages: normalizeHistory(historyForRequest),
+      messages: normalizeHistoryForRequest(historyForRequest),
     };
     if (requestMode === "dual_theater") {
       body.mode = "dual_theater";
     }
-    if (watchContext) {
-      // 单聊与双宝同屏都允许带上当前剧集上下文，用户点 × 后 signal 为 null。
-      body.watchContext = watchContext;
+    if (chatWatchContext.value) {
+      body.watchContext = chatWatchContext.value;
     }
+    if (chatFeedContext.value) {
+      body.feedContext = chatFeedContext.value;
+    }
+
     const response = await apiRequest<Response>("/api/chat", {
       method: "POST",
       body,
@@ -392,12 +475,23 @@ export async function sendChatMessage(rawText: string): Promise<void> {
       rawResponse: true,
     });
 
+    // rawResponse 的调用方自行兜底非 200：优先透出服务端 JSON 错误文案。
     if (!response.ok) {
-      throw new Error(await readErrorMessage(response));
+      let message = `AI 服务暂时不可用（${response.status}）`;
+      try {
+        const data = await response.clone().json() as { message?: unknown } | null;
+        if (data && typeof data.message === "string" && data.message.trim()) {
+          message = data.message.trim();
+        }
+      } catch {
+        // 非 JSON 错误体保留通用文案。
+      }
+      throw new Error(message);
     }
 
     await consumeSse(response, {
-      delta(data) {
+      delta(raw) {
+        const data = raw as { content?: unknown } | null;
         const delta = typeof data?.content === "string" ? data.content : "";
         if (!delta || requestController !== controller) {
           return;
@@ -407,16 +501,17 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           throw new Error("AI 回应过长，已自动停止");
         }
         accumulatedContent = nextContent;
-        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-          ...msg,
+        replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+          ...message,
           content: accumulatedContent,
           noteText: undefined,
         }));
       },
-      activity(data) {
+      activity(raw) {
         if (requestController !== controller || accumulatedContent) {
           return;
         }
+        const data = raw as { action?: unknown; query?: unknown } | null;
         const action = String(data?.action || "").trim();
         const labels: Record<string, string> = {
           web_search: "正在联网查资料…",
@@ -428,13 +523,14 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           ? `正在联网查「${query}」…`
           : labels[action] || "";
         if (statusLabel) {
-          replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-            ...msg,
+          replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+            ...message,
             noteText: statusLabel,
           }));
         }
       },
-      image(data) {
+      image(raw) {
+        const data = raw as { result?: unknown } | null;
         if (requestController !== controller || typeof data?.result !== "string" || !data.result) {
           return;
         }
@@ -449,37 +545,33 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           return;
         }
         accumulatedImages = [...accumulatedImages, src];
-        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-          ...msg,
+        replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+          ...message,
           images: accumulatedImages,
         }));
       },
-      results(data) {
-        const items = Array.isArray(data?.items) ? (data.items as SearchResultItem[]) : [];
+      results(raw) {
+        const data = raw as { items?: unknown; keyword?: unknown; pagination?: unknown } | null;
+        const items = readSearchItems(data?.items);
         if (requestController !== controller || items.length === 0) {
-          return;
-        }
-        const validItems = items
-          .filter((entry) => entry && typeof entry.title === "string" && entry.title.trim())
-          .slice(-MAX_HISTORY_RESULTS);
-        if (validItems.length === 0) {
           return;
         }
         const group: ChatSearchGroup = {
           keyword: String(data?.keyword || "").trim(),
-          pagination: normalizeChatPagination(data?.pagination) || null,
-          results: validItems,
+          pagination: normalizeChatPagination(data?.pagination),
+          results: items,
         };
         accumulatedSearches = [...accumulatedSearches, group].slice(-MAX_HISTORY_SEARCHES);
-        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-          ...msg,
+        replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+          ...message,
           searches: accumulatedSearches,
         }));
       },
       done() {
         receivedDone = true;
       },
-      error(data) {
+      error(raw) {
+        const data = raw as { message?: unknown } | null;
         streamError = new Error(String(data?.message || "AI 回应中断，请重试"));
       },
     });
@@ -499,8 +591,8 @@ export async function sendChatMessage(rawText: string): Promise<void> {
       throw new Error("AI 没有完成这次回答，请重试");
     }
 
-    replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-      ...msg,
+    replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+      ...message,
       streaming: false,
       noteText: undefined,
     }));
@@ -510,34 +602,32 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     }
     if (error instanceof Error && error.name === "AbortError") {
       if (accumulatedContent.trim()) {
-        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-          ...msg,
+        replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+          ...message,
           streaming: false,
-          noteClass: "mascot-chat-stopped-note",
           noteText: "（已停下）",
         }));
       } else {
         chatHistories.value = {
           ...chatHistories.value,
-          [requestHistoryKey]: (chatHistories.value[requestHistoryKey] || []).filter((m) => m.id !== assistantId),
+          [requestHistoryKey]: (chatHistories.value[requestHistoryKey] || []).filter((message) => message.id !== assistantId),
         };
       }
       chatStatus.value = { text: "已停止生成", tone: "warn" };
     } else if (accumulatedContent.trim()) {
-      replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
-        ...msg,
+      replaceHistoryMessage(requestHistoryKey, assistantId, (message) => ({
+        ...message,
         streaming: false,
-        noteClass: "mascot-chat-stopped-note mascot-chat-error-note",
         noteText: "（连接中断，回答不完整）",
       }));
       chatStatus.value = { text: "这次没接上，可以再发一次", tone: "warn" };
     } else {
-      const msg = error instanceof Error ? error.message : "AI 对话暂时不可用";
-      replaceMessageInHistory(requestHistoryKey, assistantId, (prev) => ({
-        ...prev,
+      const message = error instanceof Error ? error.message : "AI 对话暂时不可用";
+      replaceHistoryMessage(requestHistoryKey, assistantId, (current) => ({
+        ...current,
         streaming: false,
         error: true,
-        content: msg,
+        content: message,
         noteText: undefined,
       }));
       chatStatus.value = { text: "这次没接上，可以再发一次", tone: "warn" };
@@ -556,8 +646,8 @@ export async function loadChatSearchPage(
   target: { page: number; url: string },
 ): Promise<void> {
   const historyKey = currentHistoryKey();
-  const msg = (chatHistories.value[historyKey] || []).find((m) => m.id === messageId);
-  const group = msg?.searches?.[groupIndex];
+  const message = (chatHistories.value[historyKey] || []).find((item) => item.id === messageId);
+  const group = message?.searches?.[groupIndex];
   const keyword = String(group?.keyword || "").trim();
   if (!keyword || !target?.url) {
     return;
@@ -575,20 +665,22 @@ export async function loadChatSearchPage(
       page: String(target.page),
       pageUrl: target.url,
     });
-    const data = await apiRequest<{ results?: SearchResultItem[]; pagination?: unknown }>(
+    const data = await apiRequest<{ results?: unknown; pagination?: unknown }>(
       `/api/search?${params.toString()}`,
       { signal: controller.signal },
     );
-    if (pageController !== controller) return;
-    const items = (Array.isArray(data?.results) ? data.results : []).slice(0, MAX_HISTORY_RESULTS);
+    if (pageController !== controller) {
+      return;
+    }
+    const items = readSearchItems(data?.results);
     if (items.length === 0) {
       throw new Error("这一页没有可用结果");
     }
     const nextPagination = normalizeChatPagination(data.pagination);
-    replaceMessageInHistory(historyKey, messageId, (current) => ({
+    replaceHistoryMessage(historyKey, messageId, (current) => ({
       ...current,
-      searches: (current.searches || []).map((g, idx) => (
-        idx === groupIndex ? { ...g, results: items, pagination: nextPagination } : g
+      searches: (current.searches || []).map((entry, index) => (
+        index === groupIndex ? { ...entry, results: items, pagination: nextPagination, paging: false } : entry
       )),
     }));
     chatStatus.value = {
@@ -611,11 +703,21 @@ export async function loadChatSearchPage(
 }
 
 export function resetChat(): void {
-  closeChat();
+  requestController?.abort();
+  pageController?.abort();
+  requestController = null;
+  pageController = null;
+  closeSheet("chat");
   chatHistories.value = { sulong: [], pangbao: [], dual: [] };
   activePersona.value = "sulong";
   activeChatMode.value = "single";
   chatWatchContext.value = null;
+  chatFeedContext.value = null;
   pendingImages.value = [];
   chatStatus.value = { text: "", tone: "" };
+  chatBusy.value = false;
+  chatPageBusy.value = false;
+  stopSpeaking();
 }
+
+registerSessionReset(resetChat);

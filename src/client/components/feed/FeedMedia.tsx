@@ -1,0 +1,266 @@
+import { useEffect, useState } from "preact/hooks";
+import { ExternalLink, Play, X } from "lucide-preact";
+import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
+import { safeExternalUrl } from "../../utils/url";
+import type { FeedMedia as FeedMediaItem, FeedPlatform, FeedVideoProvider } from "../../types";
+
+export interface FeedMediaProps {
+  media: FeedMediaItem;
+  platform: FeedPlatform;
+  idolName: string;
+  class?: string;
+  onClick?: () => void;
+  alt?: string;
+  eager?: boolean;
+  /** 时间轴内联播放：点击封面后原位切换播放器。 */
+  inlineVideo?: boolean;
+  /** 画报等外层本身是按钮的场景传 false，只渲染静态封面。 */
+  interactive?: boolean;
+  /** Lightbox 中直接进入播放器。 */
+  autoPlayVideo?: boolean;
+}
+
+const YOUTUBE_EMBED_PATTERN = /^https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\//i;
+const BILIBILI_EMBED_PATTERN = /^https:\/\/player\.bilibili\.com\/player\.html/i;
+
+function safeEmbedUrl(value: unknown): string {
+  const url = safeExternalUrl(value);
+  if (!url) {
+    return "";
+  }
+  return YOUTUBE_EMBED_PATTERN.test(url) || BILIBILI_EMBED_PATTERN.test(url) ? url : "";
+}
+
+function videoPlatform(media: FeedMediaItem, fallback: FeedPlatform): FeedPlatform {
+  if (media.provider === "youtube" || media.provider === "bilibili") {
+    return media.provider;
+  }
+  return fallback;
+}
+
+function providerLabel(provider: FeedVideoProvider | undefined): string {
+  if (provider === "youtube") {
+    return "YouTube";
+  }
+  if (provider === "bilibili") {
+    return "B站";
+  }
+  return "视频";
+}
+
+/** 动态图片 / 视频：首屏只加载封面，点击后才创建 iframe 或 video 播放器。 */
+export function FeedMedia({
+  media,
+  platform,
+  idolName,
+  class: className,
+  onClick,
+  alt,
+  eager = false,
+  inlineVideo = false,
+  interactive = true,
+  autoPlayVideo = false,
+}: FeedMediaProps) {
+  const isVideo = media.type === "video";
+  const coverSrc = String(media.thumbUrl || (isVideo ? "" : media.url) || "").trim();
+  const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(autoPlayVideo);
+
+  useEffect(() => {
+    setFailed(false);
+    setPlaying(autoPlayVideo);
+  }, [coverSrc, media.url, autoPlayVideo]);
+
+  const classes = ["feed-media", className || ""].filter(Boolean).join(" ");
+  const label = alt || media.alt || `${idolName} 的动态配图`;
+
+  if (!isVideo) {
+    if (!coverSrc || failed) {
+      return (
+        <span
+          class={`${classes} is-fallback`}
+          role="img"
+          aria-label={`${idolName} 动态媒体加载失败，占位引语卡`}
+        >
+          <span class="feed-media-fallback-mark" aria-hidden="true">
+            <PlatformMark platform={platform} size={18} />
+          </span>
+          <strong>{idolName}</strong>
+          <small>媒体暂时没连上 · 去原帖看看</small>
+        </span>
+      );
+    }
+
+    const image = (
+      <img
+        class={classes}
+        src={coverSrc}
+        alt={label}
+        loading={eager ? "eager" : "lazy"}
+        decoding="async"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        onError={() => setFailed(true)}
+      />
+    );
+
+    if (!onClick) {
+      return image;
+    }
+
+    return (
+      <button
+        type="button"
+        class="feed-media-button"
+        aria-label={`查看 ${label}`}
+        onClick={onClick}
+      >
+        {image}
+      </button>
+    );
+  }
+
+  const embedUrl = safeEmbedUrl(media.embedUrl);
+  const externalUrl = safeExternalUrl(media.url);
+  const canPlayInline = Boolean(embedUrl) || (media.provider === "direct" && Boolean(externalUrl));
+  const showPlayer = canPlayInline && (autoPlayVideo || playing);
+  const badgePlatform = videoPlatform(media, platform);
+  const videoClasses = ["feed-video", className || ""].filter(Boolean).join(" ");
+
+  const cover = (
+    <span class={`feed-video-cover${coverSrc && !failed ? "" : " is-fallback"}`}>
+      {coverSrc && !failed ? (
+        <img
+          class="feed-video-poster"
+          src={coverSrc}
+          alt={label}
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span class="feed-video-fallback" role="img" aria-label={`${idolName} 的视频封面暂缺`}>
+          <PlatformMark platform={badgePlatform} size={22} />
+          <small>{idolName} 的视频</small>
+        </span>
+      )}
+      <span class="feed-video-play" aria-hidden="true">
+        <Play size={22} strokeWidth={1.6} fill="currentColor" />
+      </span>
+      <span class="feed-video-badge">
+        <PlatformMark platform={badgePlatform} size={12} />
+        {platformLabel(badgePlatform)}
+      </span>
+    </span>
+  );
+
+  const externalLabel = media.provider === "youtube"
+    ? "去 YouTube 观看"
+    : media.provider === "bilibili"
+      ? "去 B站观看"
+      : "打开视频";
+  const externalLink = externalUrl ? (
+    <a
+      class="feed-video-external"
+      href={externalUrl}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      aria-label={externalLabel}
+    >
+      <ExternalLink size={13} strokeWidth={1.5} aria-hidden="true" />
+      {externalLabel}
+    </a>
+  ) : null;
+
+  if (!interactive) {
+    return (
+      <span class={videoClasses} aria-label={`${label}，视频`}>
+        {cover}
+      </span>
+    );
+  }
+
+  if (showPlayer) {
+    return (
+      <span class={`${videoClasses} is-playing`}>
+        <span class="feed-video-frame">
+          {embedUrl ? (
+            <iframe
+              src={embedUrl}
+              title={`${idolName} 的视频`}
+              loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          ) : (
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              src={externalUrl}
+              poster={media.thumbUrl || undefined}
+            />
+          )}
+        </span>
+        {!autoPlayVideo ? (
+          <button
+            type="button"
+            class="feed-video-collapse"
+            aria-label="收起视频播放器"
+            onClick={() => setPlaying(false)}
+          >
+            <X size={14} strokeWidth={1.5} aria-hidden="true" />
+            收起播放
+          </button>
+        ) : null}
+        {externalLink}
+      </span>
+    );
+  }
+
+  const coverContent = (
+    <>
+      {cover}
+      {!inlineVideo && canPlayInline ? (
+        <span class="feed-video-hint">点按播放</span>
+      ) : null}
+    </>
+  );
+
+  return (
+    <span class={videoClasses}>
+      {canPlayInline ? (
+        <button
+          type="button"
+          class="feed-video-open"
+          aria-label={inlineVideo ? `播放 ${label}` : `打开 ${label}`}
+          onClick={() => {
+            if (inlineVideo || !onClick) {
+              setPlaying(true);
+            } else {
+              onClick();
+            }
+          }}
+        >
+          {coverContent}
+        </button>
+      ) : externalUrl ? (
+        <a
+          class="feed-video-open"
+          href={externalUrl}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          aria-label={`去 ${providerLabel(media.provider)} 观看 ${label}`}
+        >
+          {coverContent}
+        </a>
+      ) : (
+        coverContent
+      )}
+      {externalLink}
+    </span>
+  );
+}

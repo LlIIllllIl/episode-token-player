@@ -1,0 +1,373 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const test = require("node:test");
+const { createApiHandler } = require("../src/server/http/api-handler");
+
+const TOKEN = "feed-test-token";
+const INGEST_TOKEN = "ingest-only-token";
+const IDOL = {
+  id: "sulong",
+  name: "汪苏泷",
+  theme: { accentColor: "#F05A97", eraId: "romanova", eraName: "罗曼城", badgeText: "0917" },
+  sortOrder: 10,
+  enabled: true,
+};
+const POST = {
+  id: "d".repeat(64),
+  idolId: "sulong",
+  platform: "instagram",
+  textContent: "动态",
+  publishedAt: 1787443200000,
+};
+
+function authHeaders(extra = {}) {
+  return {
+    Authorization: `Bearer ${encodeURIComponent(TOKEN)}`,
+    ...extra,
+  };
+}
+
+function createDeps() {
+  const calls = [];
+  return {
+    calls,
+    idolStore: {
+      async list(options) {
+        calls.push(["idol:list", options]);
+        return [IDOL];
+      },
+      async upsert(input) {
+        calls.push(["idol:upsert", input]);
+        return { ...IDOL, ...input };
+      },
+      async remove(id) {
+        calls.push(["idol:remove", id]);
+        return true;
+      },
+    },
+    idolFeedStore: {
+      async list(query) {
+        calls.push(["feed:list", query]);
+        return { items: [POST], nextCursor: "cursor-1", totalStored: 1 };
+      },
+      async upsertPost(input) {
+        calls.push(["feed:upsert", input]);
+        return { ...POST, ...input, id: "e".repeat(64) };
+      },
+      async removePost(id) {
+        calls.push(["feed:remove", id]);
+        return true;
+      },
+      async ingest(items, options) {
+        calls.push(["feed:ingest", items.length, options]);
+        return { inserted: items.length, updated: 0, skipped: 0 };
+      },
+      async listSources() {
+        calls.push(["source:list"]);
+        return [{ id: "source-1" }];
+      },
+      async upsertSource(input) {
+        calls.push(["source:upsert", input]);
+        return { id: input.id || "source-1", ...input };
+      },
+      async removeSource(id) {
+        calls.push(["source:remove", id]);
+        return true;
+      },
+    },
+    idolFeedSyncService: {
+      async sync(input) {
+        calls.push(["sync", input]);
+        return [{ sourceId: "source-1", status: "ok", fetched: 1, upserted: 1 }];
+      },
+    },
+  };
+}
+
+async function withApiServer(deps, callback) {
+  const handler = createApiHandler({
+    config: {
+      playerToken: TOKEN,
+      idolFeedIngestToken: INGEST_TOKEN,
+      idolFeedSyncRateMax: 2,
+      idolFeedSyncRateWindowMs: 60_000,
+      accessLogTrustedProxyHops: 0,
+    },
+    recentPlayStore: {},
+    watchlistStore: {},
+    announcementStore: { async getCurrent() { return null; } },
+    aiChatService: null,
+    catalogService: {},
+    authFailureLimit: { maxFailures: 100 },
+    ...deps,
+  });
+  const server = http.createServer((req, res) => {
+    Promise.resolve(handler(req, res)).catch((error) => {
+      res.writeHead(500);
+      res.end(error.message);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    await callback(`http://127.0.0.1:${port}`);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+}
+
+test("多偶像与动态接口全部要求鉴权", async () => {
+  const deps = createDeps();
+  await withApiServer(deps, async (origin) => {
+    const requests = [
+      ["GET", "/api/idols"],
+      ["PUT", "/api/idols"],
+      ["DELETE", `/api/idols/${IDOL.id}`],
+      ["GET", "/api/idol-feed"],
+      ["POST", "/api/idol-feed/items"],
+      ["DELETE", `/api/idol-feed/items/${POST.id}`],
+      ["POST", "/api/idol-feed/ingest"],
+      ["GET", "/api/idol-feed/sources"],
+      ["PUT", "/api/idol-feed/sources"],
+      ["DELETE", "/api/idol-feed/sources/source-1"],
+      ["POST", "/api/idol-feed/sync"],
+    ];
+    for (const [method, path] of requests) {
+      const response = await fetch(`${origin}${path}`, { method });
+      assert.equal(response.status, 401, `${method} ${path}`);
+    }
+  });
+});
+
+test("偶像 CRUD 与动态流查询按契约工作", async () => {
+  const deps = createDeps();
+  await withApiServer(deps, async (origin) => {
+    const idols = await fetch(`${origin}/api/idols?includeDisabled=1`, { headers: authHeaders() });
+    assert.equal(idols.status, 200);
+    assert.equal((await idols.json()).items[0].id, "sulong");
+    assert.deepEqual(deps.calls.find(([name]) => name === "idol:list"), ["idol:list", { includeDisabled: true }]);
+
+    const put = await fetch(`${origin}/api/idols`, {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ id: "third", name: "第三位偶像", theme: { accentColor: "#123456" } }),
+    });
+    assert.equal(put.status, 200);
+    assert.equal((await put.json()).item.name, "第三位偶像");
+
+    const removed = await fetch(`${origin}/api/idols/third`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    assert.equal(removed.status, 200);
+    assert.deepEqual(deps.calls.find(([name]) => name === "idol:remove"), ["idol:remove", "third"]);
+
+    const feed = await fetch(
+      `${origin}/api/idol-feed?idolId=sulong&platform=weibo&q=%E7%BD%97%E6%9B%BC&cursor=c1&limit=5`,
+      { headers: authHeaders() },
+    );
+    assert.equal(feed.status, 200);
+    const feedData = await feed.json();
+    assert.equal(feedData.nextCursor, "cursor-1");
+    assert.equal(feedData.items[0].id, POST.id);
+    assert.deepEqual(deps.calls.find(([name]) => name === "feed:list")[1], {
+      idolId: "sulong",
+      platform: "weibo",
+      q: "罗曼",
+      cursor: "c1",
+      limit: 5,
+    });
+
+    const item = await fetch(`${origin}/api/idol-feed/items`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ idolId: "sulong", platform: "x", textContent: "手动动态" }),
+    });
+    assert.equal(item.status, 200);
+    assert.equal((await item.json()).item.textContent, "手动动态");
+
+    const deleteItem = await fetch(`${origin}/api/idol-feed/items/${POST.id}`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    assert.equal(deleteItem.status, 200);
+  });
+});
+
+test("动态推送支持独立 Ingest Token 且保留主站 Bearer 通道", async () => {
+  const deps = createDeps();
+  await withApiServer(deps, async (origin) => {
+    const wrong = await fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Ingest-Token": "wrong",
+      },
+      body: JSON.stringify({ items: [] }),
+    });
+    assert.equal(wrong.status, 401);
+
+    const ingestBody = JSON.stringify({
+      items: [{ idolId: "sulong", platform: "x", textContent: "外部动态", externalPostId: "x-1" }],
+    });
+    const viaIngest = await fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Ingest-Token": INGEST_TOKEN,
+      },
+      body: ingestBody,
+    });
+    assert.equal(viaIngest.status, 200);
+    assert.deepEqual(await viaIngest.json(), { ok: true, inserted: 1, updated: 0, skipped: 0 });
+
+    const viaBearer = await fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: ingestBody,
+    });
+    assert.equal(viaBearer.status, 200);
+
+    const tooMany = await fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        items: Array.from({ length: 51 }, (_, index) => ({
+          idolId: "sulong",
+          platform: "x",
+          textContent: `批量 ${index}`,
+        })),
+      }),
+    });
+    assert.equal(tooMany.status, 400);
+    assert.equal(deps.calls.filter(([name]) => name === "feed:ingest").length, 2);
+  });
+});
+
+test("订阅源管理与同步触发受频率限制", async () => {
+  const deps = createDeps();
+  await withApiServer(deps, async (origin) => {
+    const list = await fetch(`${origin}/api/idol-feed/sources`, { headers: authHeaders() });
+    assert.equal(list.status, 200);
+    assert.equal((await list.json()).items[0].id, "source-1");
+
+    const put = await fetch(`${origin}/api/idol-feed/sources`, {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        idolId: "sulong",
+        platform: "instagram",
+        name: "官方 RSS",
+        feedUrl: "https://feeds.example/rss.xml",
+        format: "rss",
+      }),
+    });
+    assert.equal(put.status, 200);
+
+    const remove = await fetch(`${origin}/api/idol-feed/sources/source-1`, {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    assert.equal(remove.status, 200);
+
+    const first = await fetch(`${origin}/api/idol-feed/sync`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ sourceId: "source-1" }),
+    });
+    assert.equal(first.status, 200);
+    assert.deepEqual((await first.json()).results[0].status, "ok");
+    assert.deepEqual(deps.calls.find(([name]) => name === "sync")[1], { sourceId: "source-1" });
+
+    const second = await fetch(`${origin}/api/idol-feed/sync`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    assert.equal(second.status, 200);
+
+    const third = await fetch(`${origin}/api/idol-feed/sync`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    assert.equal(third.status, 429);
+    assert.ok(Number(third.headers.get("retry-after")) >= 1);
+  });
+});
+
+test("无存储依赖时新接口返回 503 而非崩溃", async () => {
+  await withApiServer({
+    idolStore: null,
+    idolFeedStore: null,
+    idolFeedSyncService: null,
+  }, async (origin) => {
+    const response = await fetch(`${origin}/api/idols`, { headers: authHeaders() });
+    assert.equal(response.status, 503);
+  });
+});
+
+test("Ingest 错误密钥计入防爆破锁定，锁定期内正确密钥也返回 429", async () => {
+  let clock = 1_000_000;
+  const deps = createDeps();
+  await withApiServer({
+    ...deps,
+    authFailureLimit: { maxFailures: 2, windowMs: 60_000 },
+    now: () => clock,
+  }, async (origin) => {
+    const body = JSON.stringify({ items: [{ idolId: "sulong", platform: "x", textContent: "锁定测试" }] });
+    const send = (headers) => fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body,
+    });
+
+    const first = await send({ "X-Ingest-Token": "wrong" });
+    assert.equal(first.status, 401);
+    const second = await send({ "X-Ingest-Token": "wrong" });
+    assert.equal(second.status, 429, "第二次错误后达到阈值");
+    assert.ok(Number(second.headers.get("retry-after")) >= 1);
+
+    const lockedCorrect = await send({ "X-Ingest-Token": INGEST_TOKEN });
+    assert.equal(lockedCorrect.status, 429, "锁定期内正确 Ingest Token 不得绕过");
+    assert.equal((await send(authHeaders())).status, 429, "锁定期内主站 Bearer 同样被锁定");
+    assert.equal(deps.calls.filter(([name]) => name === "feed:ingest").length, 0);
+
+    clock += 60_001;
+    const recovered = await send({ "X-Ingest-Token": INGEST_TOKEN });
+    assert.equal(recovered.status, 200, "窗口结束后应自动解锁");
+    assert.equal(deps.calls.filter(([name]) => name === "feed:ingest").length, 1);
+  });
+});
+
+test("Ingest 支持独立 Token 的 Bearer 通道且不影响普通接口鉴权", async () => {
+  const deps = createDeps();
+  await withApiServer(deps, async (origin) => {
+    const body = JSON.stringify({ items: [{ idolId: "sulong", platform: "x", textContent: "Bearer 测试" }] });
+    const viaIngestBearer = await fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${INGEST_TOKEN}`,
+      },
+      body,
+    });
+    assert.equal(viaIngestBearer.status, 200);
+    assert.equal((await viaIngestBearer.json()).inserted, 1);
+
+    const onNormalRoute = await fetch(`${origin}/api/idols`, {
+      headers: { Authorization: `Bearer ${INGEST_TOKEN}` },
+    });
+    assert.equal(onNormalRoute.status, 401, "Ingest Token 不能越权访问普通接口");
+
+    const wrongBearer = await fetch(`${origin}/api/idol-feed/ingest`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer wrong-bearer",
+      },
+      body,
+    });
+    assert.equal(wrongBearer.status, 401);
+  });
+});

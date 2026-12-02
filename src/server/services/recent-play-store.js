@@ -50,6 +50,29 @@ function normalizeDetailUrl(value) {
   return normalized;
 }
 
+// 封面只是展示增强：非法 URL 静默降级为空串，绝不能阻断播放进度保存。
+function normalizeCover(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const text = value.trim();
+  if (!text || text.length > 2048) {
+    return "";
+  }
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return "";
+    }
+    if (url.username || url.password) {
+      return "";
+    }
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
 function parsePlaybackSeconds(value) {
   // 兼容旧客户端未发送字段，以及数据库返回的数值字符串。
   if (value == null || (typeof value === "string" && !value.trim())) {
@@ -97,6 +120,7 @@ function normalizeRecentPlay(input) {
     episodeIndex,
     episodeNumber,
     episodeTitle: cleanOptionalString(input.episodeTitle, "集标题", 200) || `第 ${episodeNumber} 集`,
+    cover: normalizeCover(input.cover),
     progressSeconds: durationSeconds > 0 ? Math.min(progressSeconds, durationSeconds) : progressSeconds,
     durationSeconds,
   };
@@ -114,6 +138,7 @@ function mapRow(row) {
     episodeIndex: Number(row.episodeIndex),
     episodeNumber: Number(row.episodeNumber),
     episodeTitle: String(row.episodeTitle || ""),
+    cover: normalizeCover(row.cover),
     progressSeconds: durationSeconds > 0 ? Math.min(progressSeconds, durationSeconds) : progressSeconds,
     durationSeconds,
     updatedAt: Number(row.updatedAt),
@@ -182,6 +207,14 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
           && String(column.columnDefault).trim() !== ""
           && Number(column.columnDefault) === 0,
       })),
+      {
+        name: "cover",
+        definition: "VARCHAR(2048) NOT NULL DEFAULT '' AFTER episode_title",
+        compatible: (column) => String(column.dataType).toLowerCase() === "varchar"
+          && Number(column.maxLength) === 2048
+          && String(column.isNullable).toUpperCase() === "NO"
+          && String(column.columnDefault ?? "") === "",
+      },
       {
         name: "status",
         definition: "VARCHAR(16) NOT NULL DEFAULT 'active' AFTER updated_at",
@@ -308,6 +341,7 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
         episode_index INT UNSIGNED NOT NULL,
         episode_number INT UNSIGNED NOT NULL,
         episode_title VARCHAR(200) NOT NULL,
+        cover VARCHAR(2048) NOT NULL DEFAULT '',
         progress_seconds DOUBLE NOT NULL DEFAULT 0,
         duration_seconds DOUBLE NOT NULL DEFAULT 0,
         updated_at BIGINT UNSIGNED NOT NULL,
@@ -347,6 +381,7 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
         episode_index AS episodeIndex,
         episode_number AS episodeNumber,
         episode_title AS episodeTitle,
+        cover,
         progress_seconds AS progressSeconds,
         duration_seconds AS durationSeconds,
         updated_at AS updatedAt
@@ -375,9 +410,9 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
         await connection.execute(
           `INSERT INTO recent_plays (
             id, detail_url, drama_name, source_id, episode_index,
-            episode_number, episode_title, progress_seconds, duration_seconds,
+            episode_number, episode_title, cover, progress_seconds, duration_seconds,
             updated_at, status, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
           ON DUPLICATE KEY UPDATE
             detail_url = ?,
             drama_name = ?,
@@ -385,6 +420,7 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
             episode_index = ?,
             episode_number = ?,
             episode_title = ?,
+            cover = IF(VALUES(cover) <> '', VALUES(cover), cover),
             progress_seconds = ?,
             duration_seconds = ?,
             updated_at = ?,
@@ -398,6 +434,7 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
             item.episodeIndex,
             item.episodeNumber,
             item.episodeTitle,
+            item.cover,
             item.progressSeconds,
             item.durationSeconds,
             updatedAt,
@@ -415,13 +452,15 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
           ],
         );
         const [storedRows] = await connection.execute(
-          `SELECT id
+          `SELECT id, cover
           FROM recent_plays
           WHERE drama_name = ?
           LIMIT 1`,
           [item.dramaName],
         );
-        const id = String(storedRows?.[0]?.id || item.id);
+        const stored = storedRows?.[0] || null;
+        const id = String(stored?.id || item.id);
+        const cover = item.cover || normalizeCover(stored?.cover);
         await connection.execute(
           `UPDATE recent_plays
           SET status = ?, deleted_at = ?
@@ -438,7 +477,7 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
           [DELETED_STATUS, updatedAt, ACTIVE_STATUS, ACTIVE_STATUS],
         );
         await connection.commit();
-        return { ...item, id, updatedAt };
+        return { ...item, id, cover, updatedAt };
       } catch (error) {
         if (transactionStarted) {
           try {
@@ -450,6 +489,21 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
         throw error;
       }
     });
+  }
+
+  async function updateCover(id, cover) {
+    const key = String(id || "").trim().toLowerCase();
+    const normalized = normalizeCover(cover);
+    if (!RECENT_KEY_PATTERN.test(key) || !normalized) {
+      return false;
+    }
+    const [result] = await pool.execute(
+      `UPDATE recent_plays
+      SET cover = ?
+      WHERE id = ? AND status = ?`,
+      [normalized, key, ACTIVE_STATUS],
+    );
+    return Number(result?.affectedRows || 0) > 0;
   }
 
   async function remove(id) {
@@ -489,6 +543,7 @@ function createRecentPlayStore({ pool, maxItems = DEFAULT_MAX_ITEMS, now = Date.
     list,
     migratePlaybackProgress,
     remove,
+    updateCover,
     upsert,
   };
 }
