@@ -22,9 +22,13 @@ import {
   watchlistLoading,
   watchlistMessage,
 } from "../../stores/library";
+import { fanTicketCount } from "../../stores/fanJournal";
 import { selectRecentPlay, selectWatchlistItem } from "../../stores/player";
 import { BottomSheet } from "../primitives/BottomSheet";
 import { CollectionSkeletonList } from "../primitives/Skeleton";
+import { FanJournalTab } from "./FanJournalTab";
+
+const LIBRARY_TAB_ORDER = ["recent", "watchlist", "journal"] as const;
 
 function formatMediaTime(seconds: number): string {
   const safe = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -67,18 +71,23 @@ export function LibrarySheet() {
   const watchlistItems = watchlist.value;
   const recentTabRef = useRef<HTMLButtonElement | null>(null);
   const watchlistTabRef = useRef<HTMLButtonElement | null>(null);
+  const journalTabRef = useRef<HTMLButtonElement | null>(null);
 
   const handleTabKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
       return;
     }
     event.preventDefault();
-    const nextTab = tab === "recent" ? "watchlist" : "recent";
+    const currentIndex = Math.max(0, LIBRARY_TAB_ORDER.indexOf(tab));
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    const nextTab = LIBRARY_TAB_ORDER[(currentIndex + step + LIBRARY_TAB_ORDER.length) % LIBRARY_TAB_ORDER.length];
     setLibraryTab(nextTab, true);
     if (nextTab === "recent") {
       recentTabRef.current?.focus();
-    } else {
+    } else if (nextTab === "watchlist") {
       watchlistTabRef.current?.focus();
+    } else {
+      journalTabRef.current?.focus();
     }
   };
 
@@ -117,6 +126,20 @@ export function LibrarySheet() {
         >
           <span>待看</span>
           <span class="library-tab-count">{watchlistItems.length}</span>
+        </button>
+
+        <button
+          ref={journalTabRef}
+          type="button"
+          role="tab"
+          aria-selected={tab === "journal"}
+          tabIndex={tab === "journal" ? 0 : -1}
+          class={`library-tab${tab === "journal" ? " is-active" : ""}`}
+          onClick={() => setLibraryTab("journal", true)}
+          onKeyDown={handleTabKeyDown}
+        >
+          <span>观影手账</span>
+          <span class="library-tab-count">{fanTicketCount.value}</span>
         </button>
       </div>
 
@@ -209,7 +232,7 @@ export function LibrarySheet() {
             </div>
           )}
         </section>
-      ) : (
+      ) : tab === "watchlist" ? (
         <section class="collection-panel" role="tabpanel" aria-label="待看">
           <div class="collection-panel-head">
             <span
@@ -279,6 +302,8 @@ export function LibrarySheet() {
             </div>
           )}
         </section>
+      ) : (
+        <FanJournalTab />
       )}
     </BottomSheet>
   );

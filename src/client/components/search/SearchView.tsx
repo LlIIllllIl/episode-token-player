@@ -244,7 +244,7 @@ export function SearchView() {
               type="button"
               class="btn btn-ghost btn-library-trigger"
               aria-label={totalCount > 0 ? `打开我的片单（${totalCount}）` : "打开我的片单"}
-              onClick={openLibrarySheet}
+              onClick={() => openLibrarySheet()}
             >
               <span>片单</span>
               {totalCount > 0 ? (
@@ -345,7 +345,7 @@ export function SearchView() {
                 <button
                   type="button"
                   class="btn btn-ghost btn-compact search-recent-all"
-                  onClick={openLibrarySheet}
+                  onClick={() => openLibrarySheet()}
                 >
                   全部片单
                 </button>

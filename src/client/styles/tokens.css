@@ -11,9 +11,12 @@
     --brand-mint: #b794f4;
     --brand-green: #d92f79;
     --brand-green-ink: #c22568;
+    --brand-leaf: #49a86b;
+    --brand-leaf-soft: #52b788;
 
     /* 墨色与纸面中性色 */
     --ink-strong: #291f29;
+    --ink-on-accent: #291f29;
     --ink-primary: #3b2b34;
     --ink-secondary: #6d5964;
     --ink-muted: #9a838e;
@@ -28,6 +31,25 @@
     --surface-element: #f8eff3;
     --surface-hover: #fff0f6;
     --surface-placeholder: #f7edf1;
+
+    /* 语义化舞台 / 抽屉 / 提示与卡片表面：深夜模式只换表面，不反色 --ink-strong；
+       亮黄、粉金等强调底色上的文字统一使用 --ink-on-accent 保证对比度 */
+    --surface-stage: #291f29;
+    --surface-sheet-head: #291f29;
+    --surface-toast: #291f29;
+    --surface-card-alpha: rgba(255, 250, 247, 0.97);
+    --surface-ghost: rgba(255, 253, 251, 0.94);
+    --surface-input-solid: #ffffff;
+    --surface-toolbar-alpha: rgba(255, 254, 253, 0.92);
+    --surface-empty-alpha: rgba(255, 250, 247, 0.72);
+    --surface-remove-alpha: rgba(255, 255, 255, 0.25);
+    --surface-danger: #fff1f2;
+    --surface-error-bubble: #fff4f5;
+    --surface-accent-hover: #decdf5;
+    --ink-on-stage: #fffaf7;
+    --border-card: #291f29;
+    --border-hairline: rgba(41, 31, 41, 0.14);
+    --border-muted: rgba(41, 31, 41, 0.24);
 
     /* 语义状态色 */
     --color-success: #fce7f3;
@@ -61,5 +83,150 @@
     --scene-x: 0px;
     --scene-y: 0px;
     --episode-row-height: 82px;
+  }
+
+  /* 十万伏特 · 粉金：默认值班偏向素龙 */
+  :root[data-theme="sulong"] {
+    --brand-pink: #ff5f9e;
+    --brand-pink-deep: #d63b7f;
+    --brand-pink-soft: #ffe0ec;
+    --brand-purple: #d4a24c;
+    --brand-purple-deep: #a97a2c;
+    --brand-purple-soft: #ffefcc;
+    --brand-gold: #ffd166;
+    --brand-mint: #f3c76b;
+
+    --ink-strong: #2c2026;
+    --ink-primary: #3d2d33;
+    --ink-secondary: #705a5f;
+    --ink-muted: #9c8488;
+    --border-strong: #4a363b;
+    --border-subtle: #7b6368;
+
+    --surface-page: #fff5f9;
+    --surface-paper: #fff9fb;
+    --surface-card: #fffdfd;
+    --surface-input: #fffdfd;
+    --surface-input-focus: #fff0f6;
+    --surface-element: #fbeef3;
+    --surface-hover: #fff0f6;
+    --surface-placeholder: #f9edf2;
+
+    --surface-stage: #2c2026;
+    --surface-sheet-head: #2c2026;
+    --surface-toast: #2c2026;
+    --surface-card-alpha: rgba(255, 249, 251, 0.97);
+    --surface-ghost: rgba(255, 253, 253, 0.94);
+    --surface-toolbar-alpha: rgba(255, 253, 253, 0.92);
+    --surface-empty-alpha: rgba(255, 249, 251, 0.72);
+    --border-card: #2c2026;
+    --border-hairline: rgba(44, 32, 38, 0.14);
+    --border-muted: rgba(44, 32, 38, 0.24);
+    --ink-on-stage: #fffaf6;
+
+    --color-success: #fff0d4;
+    --color-warning: #ffe9a8;
+    --color-info: #fff4d9;
+  }
+
+  /* 圣所 · 星海紫：默认值班偏向胖宝 */
+  :root[data-theme="pangbao"] {
+    --brand-pink: #a77bf0;
+    --brand-pink-deep: #7c5bd6;
+    --brand-pink-soft: #e9ddff;
+    --brand-purple: #7c5bd6;
+    --brand-purple-deep: #5f3fae;
+    --brand-purple-soft: #e4d8ff;
+    --brand-gold: #ffd166;
+    --brand-mint: #c4a7ff;
+
+    --ink-strong: #251d33;
+    --ink-primary: #382c49;
+    --ink-secondary: #695a7d;
+    --ink-muted: #9586a8;
+    --border-strong: #453459;
+    --border-subtle: #75648a;
+
+    --surface-page: #faf6ff;
+    --surface-paper: #fdfbff;
+    --surface-card: #fffefe;
+    --surface-input: #fffefe;
+    --surface-input-focus: #f4ecff;
+    --surface-element: #f3ecff;
+    --surface-hover: #f4ecff;
+    --surface-placeholder: #f2ebfb;
+
+    --surface-stage: #251d33;
+    --surface-sheet-head: #251d33;
+    --surface-toast: #251d33;
+    --surface-card-alpha: rgba(253, 251, 255, 0.97);
+    --surface-ghost: rgba(255, 254, 255, 0.94);
+    --surface-toolbar-alpha: rgba(255, 254, 255, 0.92);
+    --surface-empty-alpha: rgba(253, 251, 255, 0.72);
+    --border-card: #251d33;
+    --border-hairline: rgba(37, 29, 51, 0.14);
+    --border-muted: rgba(37, 29, 51, 0.24);
+    --ink-on-stage: #fdfaff;
+
+    --color-success: #eee4ff;
+    --color-warning: #fff0b8;
+    --color-info: #f0e8ff;
+  }
+
+  /* 深夜放映室：深梅紫护眼夜底 + 柔暖白字 */
+  :root[data-theme="midnight"] {
+    --brand-pink: #ff7ab8;
+    --brand-pink-deep: #e85a9c;
+    --brand-pink-soft: #4a2440;
+    --brand-purple: #b28be0;
+    --brand-purple-deep: #d9c2ff;
+    --brand-purple-soft: #382a52;
+    --brand-gold: #ffd166;
+    --brand-mint: #c4a7ff;
+    --brand-green: #ff7ab8;
+    --brand-green-ink: #ff9bc9;
+
+    --ink-strong: #f8eef7;
+    --ink-primary: #f0e2ef;
+    --ink-secondary: #d2bddb;
+    --ink-muted: #a992b8;
+    --border-strong: #6d5878;
+    --border-subtle: #574563;
+
+    --surface-page: #150f1d;
+    --surface-paper: #21172d;
+    --surface-card: #2a1e38;
+    --surface-input: #2a1e38;
+    --surface-input-focus: #342647;
+    --surface-element: #332441;
+    --surface-hover: #3a2a4b;
+    --surface-placeholder: #2a1e38;
+
+    --surface-stage: #0f0a16;
+    --surface-sheet-head: #0f0a16;
+    --surface-toast: #0f0a16;
+    --surface-card-alpha: rgba(42, 30, 56, 0.97);
+    --surface-ghost: rgba(42, 30, 56, 0.94);
+    --surface-input-solid: #2a1e38;
+    --surface-toolbar-alpha: rgba(33, 23, 45, 0.92);
+    --surface-empty-alpha: rgba(42, 30, 56, 0.72);
+    --surface-remove-alpha: rgba(255, 255, 255, 0.08);
+    --surface-danger: #3a1e2b;
+    --surface-error-bubble: #3a1e2b;
+    --surface-accent-hover: #48366a;
+    --ink-on-stage: #f8eef7;
+    --ink-on-accent: #150f1d;
+    --border-card: #5a4568;
+    --border-hairline: rgba(210, 189, 219, 0.16);
+    --border-muted: rgba(210, 189, 219, 0.26);
+
+    --color-success: #3a2a4b;
+    --color-warning: #4a3a2a;
+    --color-error: #ff9bb5;
+    --color-info: #382a52;
+
+    --shadow-sm: 2px 3px 0 rgba(0, 0, 0, 0.72);
+    --shadow-md: 4px 5px 0 rgba(0, 0, 0, 0.78);
+    --shadow-lg: 6px 7px 0 rgba(0, 0, 0, 0.82);
   }
 }

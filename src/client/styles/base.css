@@ -75,16 +75,16 @@
   }
 
   .btn-ghost {
-    background: rgba(255, 253, 251, 0.94);
-    border: 1.5px solid rgba(71, 52, 63, 0.24);
+    background: var(--surface-ghost);
+    border: 1.5px solid var(--border-muted);
     color: var(--ink-primary);
-    box-shadow: 0 1px 0 rgba(71, 52, 63, 0.14);
+    box-shadow: 0 1px 0 var(--border-hairline);
   }
 
   .btn-danger {
-    background: #fff1f2;
-    border: 1.5px solid #c83246;
-    color: #b42338;
+    background: var(--surface-danger);
+    border: 1.5px solid var(--color-error);
+    color: var(--color-error);
     box-shadow: none;
   }
 
@@ -141,7 +141,7 @@
     }
 
     .btn-tool-accent:hover:not(:disabled) {
-      background: #decdf5;
+      background: var(--surface-accent-hover);
       border-color: var(--brand-purple-deep);
     }
 
@@ -160,7 +160,7 @@
     border-radius: var(--radius-sm);
     outline: none;
     color: var(--ink-primary);
-    background: #fff;
+    background: var(--surface-input-solid);
     box-shadow: inset 0 -4px 0 var(--brand-pink-soft);
     font-size: 1rem;
     line-height: 1.4;
@@ -185,9 +185,9 @@
   .card {
     position: relative;
     padding: 18px 14px;
-    border: 1px solid var(--ink-strong);
+    border: 1px solid var(--border-card);
     border-radius: var(--radius-lg);
-    background: rgba(255, 250, 247, 0.97);
+    background: var(--surface-card-alpha);
     box-shadow:
       inset -3px 0 0 var(--brand-purple),
       -4px 5px 0 var(--brand-pink),
@@ -212,10 +212,10 @@
     right: 24px;
     z-index: 2;
     padding: 4px 12px;
-    border: 1px solid var(--ink-strong);
+    border: 1px solid var(--border-card);
     border-radius: 4px;
-    color: var(--surface-paper);
-    background: var(--ink-strong);
+    color: var(--ink-on-stage);
+    background: var(--surface-stage);
     box-shadow: 3px 3px 0 var(--brand-purple);
     font-family: var(--font-accent);
     font-size: 0.78rem;

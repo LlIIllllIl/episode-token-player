@@ -11,7 +11,7 @@ import type { RecentPlayItem, StatusTone, WatchlistItem } from "../types";
 import { apiRequest, authSessionSerial, token } from "./api";
 import { confirmAction, showToast } from "./toast";
 
-export type LibraryTab = "recent" | "watchlist";
+export type LibraryTab = "recent" | "watchlist" | "journal";
 
 export const recentPlays = signal<RecentPlayItem[]>([]);
 export const watchlist = signal<WatchlistItem[]>([]);
@@ -115,7 +115,12 @@ export function setLibraryTab(tab: LibraryTab, userInitiated = true): void {
   }
 }
 
-export function openLibrarySheet(): void {
+export function openLibrarySheet(initialTab?: LibraryTab): void {
+  if (initialTab) {
+    // 用户明确要看的 Tab 必须同步标记，否则异步 recent-plays 返回后
+    // resolveAutoTab() 会把「观影手账」抢回「继续观看」。
+    setLibraryTab(initialTab, true);
+  }
   librarySheetOpen.value = true;
   void loadWatchlist({ loading: watchlist.value.length === 0 });
   void loadRecentPlays({ loading: recentPlays.value.length === 0 });

@@ -1,6 +1,10 @@
 import { announcement } from "../stores/auth";
 import { chatOpen } from "../stores/chat";
+import { companionSheetOpen, triggerCompanionCall } from "../stores/companion";
+import { fanPanelOpen, fanPrefs, quietMode, setFanTheme, type FanTheme } from "../stores/fan";
+import { ticketPreview } from "../stores/fanJournal";
 import { librarySheetOpen } from "../stores/library";
+import { hasOpenSheet } from "../components/primitives/BottomSheet";
 import {
   episodeSheetOpen,
   playNextEpisode,
@@ -14,14 +18,40 @@ import { route } from "../stores/router";
 import { confirmState } from "../stores/toast";
 import { vodSheetOpen } from "../stores/vodSources";
 
-const INPUT_TARGETS = 'input, textarea, select, button, a[href], [contenteditable], [role="tablist"], [role="button"], [role="slider"], [role="menu"]';
+const INPUT_TARGETS = 'input, textarea, select, button, a[href], [contenteditable], [role="tablist"], [role="tab"], [role="switch"], [role="button"], [role="slider"], [role="menu"]';
+
+export function hasAnyOverlayOpen(): boolean {
+  return Boolean(
+    chatOpen.value
+    || librarySheetOpen.value
+    || vodSheetOpen.value
+    || episodeSheetOpen.value
+    || resumePrompt.value
+    || confirmState.value
+    || announcement.value
+    || fanPanelOpen.value
+    || hasOpenSheet.value
+    || companionSheetOpen.value
+    || ticketPreview.value,
+  );
+}
+
+let themeBeforeMidnight: FanTheme = "dual";
+
+function toggleMidnightTheme(): void {
+  if (fanPrefs.value.theme === "midnight") {
+    setFanTheme(themeBeforeMidnight);
+    return;
+  }
+  themeBeforeMidnight = fanPrefs.value.theme;
+  setFanTheme("midnight");
+}
 
 export function mountPlayerKeyboardShortcuts(): () => void {
   const handleKeyDown = (event: KeyboardEvent) => {
     if (route.value !== "play" || event.defaultPrevented || event.isComposing
       || event.ctrlKey || event.metaKey || event.altKey
-      || chatOpen.value || librarySheetOpen.value || vodSheetOpen.value
-      || episodeSheetOpen.value || resumePrompt.value || confirmState.value || announcement.value) return;
+      || hasAnyOverlayOpen()) return;
 
     // composedPath 同时覆盖播放器自定义元素及其内部输入控件。
     const targets = [event.target, ...(event.composedPath?.() || [])];
@@ -36,6 +66,19 @@ export function mountPlayerKeyboardShortcuts(): () => void {
       return;
     }
     if (event.shiftKey || surfaceMode.value !== "video") return;
+
+    if (key === "c") {
+      if (quietMode.value) return;
+      event.preventDefault();
+      triggerCompanionCall("volt", { source: "keyboard" });
+      return;
+    }
+    if (key === "l") {
+      event.preventDefault();
+      toggleMidnightTheme();
+      return;
+    }
+
     const player = registeredMediaPlayer.value;
     if (!player || ![" ", "space", "k", "arrowleft", "arrowright", "m", "f"].includes(key)) return;
     event.preventDefault();

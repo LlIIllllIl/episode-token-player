@@ -45,6 +45,29 @@ function createBurstParticle(x: number, y: number, color: string): Particle {
   };
 }
 
+const FAN_BURST_SHAPES: Record<string, number> = {
+  star: 0,
+  leaf: 1,
+  spark: 2,
+  confetti: 3,
+};
+
+function createFanBurstParticle(
+  x: number,
+  y: number,
+  color: string,
+  shape: number,
+): Particle {
+  const angle = randomBetween(-Math.PI * 0.9, -Math.PI * 0.1);
+  const speed = randomBetween(1.8, 4.6);
+  return {
+    x, y, color, size: randomBetween(2.5, 6.5),
+    speedX: Math.cos(angle) * speed, speedY: Math.sin(angle) * speed - 0.4,
+    rotation: randomBetween(0, Math.PI * 2), rotationSpeed: randomBetween(-0.12, 0.12),
+    alpha: 0.95, shape, life: 58,
+  };
+}
+
 function drawParticle(context: CanvasRenderingContext2D, particle: Particle): void {
   const { x, y, size, rotation, alpha, color, shape } = particle;
   context.save();
@@ -64,7 +87,7 @@ function drawParticle(context: CanvasRenderingContext2D, particle: Particle): vo
     context.stroke();
   } else if (shape === 1) {
     context.fillRect(-size * 0.8, -size * 0.2, size * 1.6, size * 0.4);
-  } else {
+  } else if (shape === 2) {
     context.beginPath();
     context.moveTo(0, -size);
     context.lineTo(size * 0.7, 0);
@@ -72,6 +95,8 @@ function drawParticle(context: CanvasRenderingContext2D, particle: Particle): vo
     context.lineTo(-size * 0.7, 0);
     context.closePath();
     context.stroke();
+  } else {
+    context.fillRect(-size * 0.7, -size * 0.35, size * 1.4, size * 0.7);
   }
   context.restore();
 }
@@ -207,6 +232,30 @@ export function mountSceneEffects(
     }
   }
 
+  function handleFanBurst(event: Event): void {
+    if (covered || document.hidden || reducedMotion.matches) return;
+    const detail = (event as CustomEvent).detail || {};
+    const palette = Array.isArray(detail.palette) && detail.palette.length > 0
+      ? detail.palette.filter((color: unknown): color is string => typeof color === "string")
+      : SCENE_COLORS;
+    const colors = palette.length > 0 ? palette : SCENE_COLORS;
+    const shape = FAN_BURST_SHAPES[detail.shape] ?? FAN_BURST_SHAPES.spark;
+    const originX = typeof detail.x === "number" ? detail.x : width / 2;
+    const originY = typeof detail.y === "number" ? detail.y : height * 0.42;
+    const requested = typeof detail.count === "number" && Number.isFinite(detail.count)
+      ? Math.max(1, Math.floor(detail.count))
+      : 18;
+    const count = Math.min(requested, 120 - particles.length);
+    for (let index = 0; index < count; index += 1) {
+      particles.push(createFanBurstParticle(
+        originX,
+        originY,
+        colors[index % colors.length],
+        shape,
+      ));
+    }
+  }
+
   resizeCanvas();
   const disposePlayer = effect(() => {
     const player = state.mediaPlayer.value;
@@ -237,6 +286,7 @@ export function mountSceneEffects(
   window.addEventListener("resize", resizeCanvas, { passive: true });
   window.addEventListener("pointermove", handlePointerMove, { passive: true });
   document.addEventListener("mascot:react", handleMascotReaction);
+  document.addEventListener("fan:burst", handleFanBurst);
   document.addEventListener("visibilitychange", syncAnimation);
   reducedMotion.addEventListener("change", syncAnimation);
   coarsePointer.addEventListener("change", resizeCanvas);
@@ -249,6 +299,7 @@ export function mountSceneEffects(
     window.removeEventListener("resize", resizeCanvas);
     window.removeEventListener("pointermove", handlePointerMove);
     document.removeEventListener("mascot:react", handleMascotReaction);
+    document.removeEventListener("fan:burst", handleFanBurst);
     document.removeEventListener("visibilitychange", syncAnimation);
     reducedMotion.removeEventListener("change", syncAnimation);
     coarsePointer.removeEventListener("change", resizeCanvas);

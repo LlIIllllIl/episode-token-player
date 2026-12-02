@@ -3,6 +3,13 @@ import { renderMarkdownInto } from "@legacy/features/mascot-markdown.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MASCOT_QUICK_PROMPTS } from "../../features/companion";
 import {
+  DUAL_SPEAKER_NAMES,
+  parseDualSegments,
+  stripDualPrefixes,
+  type DualSegment,
+} from "../../features/dualChat";
+import {
+  activeChatMode,
   activePersona,
   addPendingImageFiles,
   chatBusy,
@@ -10,8 +17,11 @@ import {
   chatOpen,
   chatPageBusy,
   chatStatus,
+  chatWatchContext,
   clearChatConversation,
   closeChat,
+  dismissChatWatchContext,
+  DUAL_PERSONA,
   loadChatSearchPage,
   MAX_USER_IMAGES,
   pendingImages,
@@ -21,8 +31,12 @@ import {
   speakingMessageId,
   speechSupported,
   stopChatGeneration,
+  switchChatMode,
   switchChatPersona,
   toggleSpeakMessage,
+  toggleSpeakSegment,
+  type ChatMode,
+  type ChatWatchContext,
 } from "../../stores/chat";
 import { selectSearchResult } from "../../stores/player";
 import type { ChatMessage } from "../../types";
@@ -39,17 +53,46 @@ function MarkdownBubble({ content }: { content: string }) {
   return <div ref={bubbleRef} class="mascot-chat-message-bubble" />;
 }
 
+function watchContextLabel(context: ChatWatchContext): string {
+  const drama = context.dramaName ? `《${context.dramaName}》` : "";
+  const episode = context.episodeTitle || context.progressText || "";
+  return `${drama}${episode}` || "当前在看";
+}
+
 export function MascotChatSheet() {
   const open = chatOpen.value;
   const persona = activePersona.value;
-  const config = PERSONAS[persona];
-  const messages = chatHistories.value[persona] || [];
+  const mode = activeChatMode.value;
+  const dualMode = mode === "dual_theater";
+  const config = dualMode ? DUAL_PERSONA : PERSONAS[persona];
+  const historyKey = dualMode ? "dual" : persona;
+  const messages = chatHistories.value[historyKey] || [];
+  const watchContext = chatWatchContext.value;
   const busy = chatBusy.value;
   const pageBusy = chatPageBusy.value;
   const status = chatStatus.value;
   const images = pendingImages.value;
   const speakingId = speakingMessageId.value;
   const canSpeak = speechSupported.value;
+
+  const modeOptions: Array<{ key: string; label: string; mode: ChatMode; persona: "sulong" | "pangbao" }> = [
+    { key: "sulong", label: "素龙", mode: "single", persona: "sulong" },
+    { key: "pangbao", label: "胖宝", mode: "single", persona: "pangbao" },
+    { key: "dual", label: "双宝同屏", mode: "dual_theater", persona: "sulong" },
+  ];
+
+  const selectMode = (option: typeof modeOptions[number]) => {
+    if (busy) {
+      return;
+    }
+    if (option.mode === "dual_theater") {
+      if (typeof switchChatMode === "function") {
+        switchChatMode("dual_theater");
+      }
+    } else if (typeof switchChatPersona === "function") {
+      switchChatPersona(option.persona);
+    }
+  };
 
   const [draft, setDraft] = useState("");
   const headingId = useId();
@@ -130,6 +173,59 @@ export function MascotChatSheet() {
     void sendChatMessage(text);
   };
 
+  const renderSpeakerButton = (
+    segmentId: string,
+    speechText: string,
+    label: string,
+  ) => {
+    const segmentSpeaking = speakingId === segmentId;
+    return (
+      <button
+        type="button"
+        class={`mascot-chat-speak${segmentSpeaking ? " is-speaking" : ""}`}
+        aria-label={segmentSpeaking ? `停止朗读${label}` : `朗读${label}`}
+        title={segmentSpeaking ? "停止朗读" : "朗读"}
+        onClick={() => {
+          if (typeof toggleSpeakSegment === "function") {
+            toggleSpeakSegment(segmentId, speechText);
+          }
+        }}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+      </button>
+    );
+  };
+
+  const renderDualBubbles = (message: ChatMessage) => {
+    const segments: DualSegment[] = parseDualSegments(
+      message.content || (message.streaming ? "…" : ""),
+    );
+    return (
+      <div class="mascot-chat-dual-stream">
+        {segments.map((segment) => {
+          const speakerName = DUAL_SPEAKER_NAMES[segment.speaker];
+          const speechText = segment.speaker === "combined"
+            ? stripDualPrefixes(segment.text)
+            : segment.text;
+          const segmentId = `${message.id}-${segment.id}`;
+          return (
+            <div key={segmentId} class={`mascot-chat-dual-bubble is-${segment.speaker}`}>
+              <span class="mascot-chat-dual-speaker">{speakerName}</span>
+              <MarkdownBubble content={segment.text || (message.streaming ? "…" : "")} />
+              {canSpeak && !message.streaming && speechText.trim()
+                ? renderSpeakerButton(segmentId, speechText, speakerName)
+                : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderMessageItem = (message: ChatMessage) => {
     const isUser = message.role === "user";
     const isSpeaking = speakingId === message.id;
@@ -137,7 +233,7 @@ export function MascotChatSheet() {
     return (
       <article
         key={message.id}
-        class={`mascot-chat-message ${isUser ? "is-user" : "is-assistant"}${message.error ? " is-error" : ""}`}
+        class={`mascot-chat-message ${isUser ? "is-user" : "is-assistant"}${message.error ? " is-error" : ""}${dualMode && !isUser ? " is-dual" : ""}`}
       >
         <span class="mascot-chat-message-label">{isUser ? "我" : config.name}</span>
 
@@ -151,6 +247,8 @@ export function MascotChatSheet() {
 
         {isUser ? (
           message.content ? <div class="mascot-chat-message-bubble">{message.content}</div> : null
+        ) : dualMode ? (
+          renderDualBubbles(message)
         ) : (
           <>
             {(message.content || message.streaming) ? (
@@ -279,11 +377,14 @@ export function MascotChatSheet() {
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
-        data-persona={persona}
+        data-persona={dualMode ? "dual" : persona}
       >
         <header class="mascot-chat-header">
-          <div class={`mascot-chat-portrait${speakingId ? " is-speaking" : ""}`}>
+          <div class={`mascot-chat-portrait${speakingId ? " is-speaking" : ""}${dualMode ? " is-dual" : ""}`}>
             <img src={config.avatar} alt={config.name} />
+            {dualMode ? (
+              <img class="mascot-chat-portrait-second" src={PERSONAS.pangbao.avatar} alt="胖宝" />
+            ) : null}
             <span class="mascot-chat-soundwave" aria-hidden="true"><i /><i /><i /><i /></span>
           </div>
           <div class="mascot-chat-heading">
@@ -301,23 +402,46 @@ export function MascotChatSheet() {
           </button>
         </header>
 
+        <div class="mascot-chat-modebar" role="tablist" aria-label="聊天模式">
+          {modeOptions.map((option) => {
+            const active = option.mode === "single"
+              ? !dualMode && persona === option.persona
+              : dualMode;
+            return (
+              <button
+                key={option.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                class={`mascot-chat-mode${active ? " is-active" : ""}`}
+                disabled={busy}
+                onClick={() => selectMode(option)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div class="mascot-chat-toolbar">
           <span class="mascot-chat-status" data-type={status.tone || undefined} role="status">
             {status.text}
           </span>
           <div class="mascot-chat-toolbar-actions">
-            <button
-              type="button"
-              class="btn btn-ghost btn-compact mascot-chat-persona-switch"
-              disabled={busy}
-              onClick={() => {
-                if (typeof switchChatPersona === "function") {
-                  switchChatPersona(persona === "sulong" ? "pangbao" : "sulong");
-                }
-              }}
-            >
-              {persona === "sulong" ? "换胖宝" : "换素龙"}
-            </button>
+            {!dualMode ? (
+              <button
+                type="button"
+                class="btn btn-ghost btn-compact mascot-chat-persona-switch"
+                disabled={busy}
+                onClick={() => {
+                  if (typeof switchChatPersona === "function") {
+                    switchChatPersona(persona === "sulong" ? "pangbao" : "sulong");
+                  }
+                }}
+              >
+                {persona === "sulong" ? "换胖宝" : "换素龙"}
+              </button>
+            ) : null}
             <button
               type="button"
               class="btn btn-ghost btn-compact"
@@ -378,6 +502,24 @@ export function MascotChatSheet() {
             void handleAttachFiles(event.dataTransfer?.files);
           }}
         >
+          {watchContext ? (
+            <div class="mascot-chat-watch-context">
+              <span>{`🎬 结合当前：${watchContextLabel(watchContext)}`}</span>
+              <button
+                type="button"
+                class="mascot-chat-watch-context-close"
+                aria-label="取消结合当前剧集"
+                onClick={() => {
+                  if (typeof dismissChatWatchContext === "function") {
+                    dismissChatWatchContext();
+                  }
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
           {images.length > 0 ? (
             <div class="mascot-chat-image-previews">
               {images.map((image) => (

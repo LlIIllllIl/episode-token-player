@@ -89,7 +89,33 @@ test("FanMerchShelf 渲染单行紧凑双担歌词票根且支持切换", async 
   const hooks = componentHooks();
   const { FanMerchShelf, FAN_TICKET_LYRICS } = await loadClient("components/search/FanMerchShelf.tsx", [
     "FanMerchShelf", "FAN_TICKET_LYRICS",
-  ], { ...hooks.bindings });
+  ], {
+    ...hooks.bindings,
+    aiChatEnabled: signal(false),
+    token: signal(""),
+    watchlist: signal([]),
+    selectWatchlistItem() {},
+    searchDrama() {},
+    showToast() {},
+    openChat() {},
+    fanStats: signal({
+      feedSulong: 0, feedPangbao: 0, wrongFeedSulong: false, wrongFeedPangbao: false,
+      theaterSeenIds: [], eggsFound: [],
+    }),
+    readTodayFortune: () => null,
+    drawDailyFortune: () => ({
+      id: "volt-heart", name: "十万伏特心动", grade: "上上签",
+      luckyColor: "#ff9ec7", luckyColorName: "应援粉", sulong: "今天电量满格",
+      pangbao: "咖啡正好温", genre: "高甜下饭", keyword: "高甜",
+    }),
+    recordFeed: () => true,
+    emitFanBurst() {},
+    quietMode: signal(false),
+    playFanSound() {},
+    dutyMascot: signal("sulong"),
+    MOOD_BOXES: [],
+    MOOD_FALLBACK_KEYWORDS: { sweet: [], brain: [], laugh: [], cry: [], night: [] },
+  });
 
   let tree = FanMerchShelf();
   assert.equal(FAN_TICKET_LYRICS.length, 8);
@@ -128,10 +154,15 @@ test("TopBar 展示 ROMANOVA × SANCTUARY 应援铭牌", async () => {
   const { TopBar } = await loadClient("components/layout/TopBar.tsx", ["TopBar"], {
     _jsx: (type, props) => ({ type, props }),
     _jsxs: (type, props) => ({ type, props }),
+    _Fragment: "fragment",
     authStatus: signal("authenticated"),
     logout() {},
     openSearchPage() {},
     route: signal("search"),
+    isMobile: signal(false),
+    fanPanelOpen: signal(false),
+    BottomSheet: "sheet",
+    FanControlPopover: "popover",
   });
   const tree = TopBar();
   assert.match(text(tree), /ROMANOVA × SANCTUARY/);

@@ -77,7 +77,7 @@ async function loadSearch(storage = memoryStorage(), apiRequest = async () => ({
   return loadClient("stores/search.ts", [
     "searchHistory", "readSearchHistory", "addSearchHistory", "removeSearchHistory", "clearSearchHistory",
     "searchDrama", "clearSearchResults", "searchKeyword", "searchHasSearched", "searchLoading", "searchResults",
-  ], { localStorage: storage, apiRequest });
+  ], { localStorage: storage, apiRequest, triggerSearchEasterEgg() {} });
 }
 
 test("Phase 2 搜索历史 trim 去重、最近置顶、8 条上限、删除清空与刷新恢复", async () => {
@@ -344,10 +344,12 @@ test("Phase 2 虚拟列表点击、高亮、状态、长按及已看全部映射
 
 const PLAYER_EXPORTS = [
   "playbackRate", "setPlaybackRate", "restorePlaybackRate", "handleMediaRateChange", "PLAYBACK_RATE_PRESETS",
-  "playPreviousEpisode", "playNextEpisode", "playEpisode", "openSearchPage", "seekBySeconds", "canSeekPlayback",
+  "playPreviousEpisode", "playNextEpisode", "playEpisode", "openSearchPage", "seekBySeconds", "seekToSeconds",
+  "getCurrentPlaybackTime", "canSeekPlayback",
   "registerMediaPlayer", "registeredMediaPlayer", "currentIndex", "currentSourceId", "episodes",
   "surfaceMode", "playbackPhase", "playbackReady", "showRecoveryActions", "episodeSheetOpen", "nowTitle", "dramaName",
   "handlePlaybackError", "mountPlayerDocumentTitle", "sourceStatus", "sourceDetail",
+  "handleMediaTimeUpdate", "handlePlaybackEnded",
 ];
 
 async function loadPlayer(storage = memoryStorage(), options = {}) {
@@ -360,18 +362,27 @@ async function loadPlayer(storage = memoryStorage(), options = {}) {
   const loads = [], requests = [], sought = [];
   player.remoteControl = { seek: (time) => { sought.push(time); media.currentTime = time; } };
   const route = signal("play"), document = { title: "" };
+  const fanCalls = { bursts: [], tickets: [], toasts: [], libraryTabs: [] };
+  const companionDuty = signal("dual");
+  let currentMoods = {};
   const bindings = {
     localStorage: storage, document, route, setRoute(nextRoute) { route.value = nextRoute; },
-    closeLibrarySheet() {}, closeVodSourceSheet() {},
+    closeLibrarySheet() {}, openLibrarySheet(tab) { fanCalls.libraryTabs.push(tab); },
+    closeVodSourceSheet() {}, quietMode: signal(false),
+    companionDuty, getCurrentEpisodeMoods: () => ({ ...currentMoods }),
+    emitFanBurst(options) { fanCalls.bursts.push(options); },
+    issueTicket(options) { fanCalls.tickets.push(options); },
+    showToast(text, tone, options) { fanCalls.toasts.push({ text, tone, options }); },
     STORAGE_KEYS: { currentEpisode: "episode-index" }, token: signal("test"), authSessionSerial: signal(1),
     createTimeoutMonitor: () => ({ start() {}, stop() {} }),
     clearUnifiedMediaSource() { media.playbackRate = 1; player.playbackRate = 1; options.onClear?.(); },
-    createSourceQualitySession: () => ({ failure() {}, dispose() {} }),
+    createSourceQualitySession: () => ({ observe() {}, failure() {}, dispose() {} }),
     clearPlaybackSuppression() {}, getRecentClearGeneration: () => 0,
     isPlaybackSuppressedForUrl: () => false, isRecentWriteBlocked: () => false,
     saveCurrentEpisode() {}, beginPlaybackIntent: () => 1, isCurrentPlaybackIntent: () => true,
     getHlsMediaUrl: () => "", findDyttCloudFallback: () => null,
-    readPlaybackProgress: () => null, recentPlays: signal([]), normalizeRecentPlays: () => [],
+    readPlaybackProgress: options.readPlaybackProgress || (() => null),
+    recentPlays: signal([]), normalizeRecentPlays: () => [],
     enqueueRecentMutation: async () => {},
     apiRequest: async (url) => { requests.push(url); return { items: [] }; },
     loadUnifiedMediaPlayer: async () => ({
@@ -387,7 +398,10 @@ async function loadPlayer(storage = memoryStorage(), options = {}) {
   store.episodes.value = Array.from({ length: 3 }, (_, index) => ({ number: index + 1, title: `第 ${index + 1} 集`, url: `https://example.com/${index}.mp4` }));
   store.currentSourceId.value = "source-a";
   store.sourceDetail.value = { detailUrl: "https://example.com/drama", sources: [] };
-  return { ...store, player, media, loads, requests, sought, route, document, storage };
+  return {
+    ...store, player, media, loads, requests, sought, route, document, storage, fanCalls,
+    companionDuty, setCurrentMoods(moods) { currentMoods = moods || {}; },
+  };
 }
 
 test("Phase 2 倍速读取验证范围，非法值及存储拒绝均回落 1", async () => {
@@ -505,6 +519,89 @@ test("Phase 2 seek 约束视频模式、可播放可 seek 与有效数字，并�
   assert.equal(env.seekBySeconds(10), false);
 });
 
+test("Phase 2 高能书签跳转严格走 remoteControl.seek 并限制在有效区间", async () => {
+  const env = await loadPlayer();
+  assert.equal(env.getCurrentPlaybackTime(), null, "未就绪时读不到播放时间");
+  assert.equal(env.seekToSeconds(30), false, "未就绪时不能跳转");
+  env.playbackReady.value = true;
+  env.playbackPhase.value = "playing";
+  assert.equal(env.getCurrentPlaybackTime(), 20);
+  assert.equal(env.seekToSeconds(50), true);
+  assert.equal(env.sought.at(-1), 50);
+  env.seekToSeconds(-5);
+  assert.equal(env.sought.at(-1), 0);
+  env.seekToSeconds(500);
+  assert.equal(env.sought.at(-1), 99, "跳转钳制到片尾前一秒");
+  env.media.duration = NaN;
+  env.seekToSeconds(500);
+  assert.equal(env.sought.at(-1), 500);
+  for (const value of [NaN, Infinity, -Infinity]) {
+    assert.equal(env.seekToSeconds(value), false);
+  }
+  env.surfaceMode.value = "iframe";
+  assert.equal(env.getCurrentPlaybackTime(), null);
+  assert.equal(env.seekToSeconds(10), false);
+  env.surfaceMode.value = "video";
+  env.player.state.canSeek = false;
+  assert.equal(env.seekToSeconds(10), false);
+  env.player.state.canSeek = true;
+  env.media.duration = 100;
+  delete env.player.remoteControl;
+  assert.equal(env.seekToSeconds(40), true);
+  assert.equal(env.player.currentTime, 40);
+});
+
+test("Phase 2 播到 85% 静默收票根，最后一集散场弹票根入口并撒彩带", async () => {
+  const env = await loadPlayer(memoryStorage(), {
+    readPlaybackProgress: () => ({ currentTime: env.media.currentTime, duration: env.media.duration }),
+  });
+  assert.ok(env.playEpisode);
+  await env.playEpisode(0, true, { resume: false });
+  await flush();
+  env.loads[0].callbacks.onReady();
+  env.companionDuty.value = "pangbao";
+  env.setCurrentMoods({ volt: 3, coffee: 2 });
+  env.playbackPhase.value = "playing";
+  env.media.duration = 100;
+  env.media.currentTime = 85;
+  env.handleMediaTimeUpdate();
+  assert.equal(env.fanCalls.tickets.length, 1);
+  assert.equal(env.fanCalls.tickets[0].episodeTitle, "第 1 集");
+  assert.equal(env.fanCalls.tickets[0].silent, true);
+  assert.equal(env.fanCalls.tickets[0].companion, "pangbao", "自动票根沿用当前值班搭子");
+  assert.deepEqual(env.fanCalls.tickets[0].moodCounts, { volt: 3, coffee: 2 });
+  env.handleMediaTimeUpdate();
+  assert.equal(env.fanCalls.tickets.length, 1, "同一集只自动收一次票根");
+  env.media.duration = 40;
+  env.media.currentTime = 39;
+  // 时长不足 60 秒不自动收票根。
+  const envShort = await loadPlayer(memoryStorage(), {
+    readPlaybackProgress: () => ({ currentTime: 39, duration: 40 }),
+  });
+  await envShort.playEpisode(0, true, { resume: false });
+  await flush();
+  envShort.loads[0].callbacks.onReady();
+  envShort.handleMediaTimeUpdate();
+  assert.equal(envShort.fanCalls.tickets.length, 0);
+
+  await env.playEpisode(2, true, { resume: false });
+  await flush();
+  env.loads.at(-1).callbacks.onReady();
+  env.playbackPhase.value = "playing";
+  env.media.duration = 100;
+  env.media.currentTime = 100;
+  env.handlePlaybackEnded();
+  assert.equal(env.fanCalls.toasts.length, 1);
+  assert.match(env.fanCalls.toasts[0].text, /全剧终/);
+  assert.equal(env.fanCalls.libraryTabs.length, 0, "还没点快捷动作时不切手账");
+  env.fanCalls.toasts[0].options.onAction();
+  assert.deepEqual(env.fanCalls.libraryTabs, ["journal"]);
+  assert.equal(env.fanCalls.bursts.at(-1).shape, "confetti");
+  env.fanCalls.toasts.length = 0;
+  env.handlePlaybackEnded();
+  assert.equal(env.fanCalls.toasts.length, 0, "同一片尾只庆祝一次");
+});
+
 test("Phase 2 动态标题随路由和集数切换，播放错误恢复 idle，陈旧错误不污染当前集", async () => {
   const env = await loadPlayer();
   const dispose = env.mountPlayerDocumentTitle();
@@ -570,10 +667,29 @@ test("Phase 2 播放页上下集禁用边界、倍速/跳片头按钮、片源�
     playPreviousEpisode() {}, playNextEpisode() {}, seekBySeconds: (value) => { calls.push(value); return true; },
     showToast: (value) => calls.push(value), setPlaybackRate: (value) => calls.push(value),
     MascotButton: "mascot", VideoSurface: "video", BottomSheet: "sheet", EpisodeGrid: "episodes", EpisodeControls: "controls", ResumePrompt: "resume",
+    ChatCue: "cue", getCompanionNowPlaying: () => "正在播放 · 胖宝陪看中",
+    fanTheme: signal("dual"), dutyMascot: signal("pangbao"), quietMode: signal(false), isCompactLandscape: signal(false),
+    companionDuty: signal("dual"), companionGlow: signal(""), companionSheetOpen: signal(false),
+    openCompanionSheet() { calls.push("open-companion"); }, closeCompanionSheet() {},
+    CompanionPanel: "companion-panel",
   };
   const { PlayerView } = await loadClient("components/player/PlayerView.tsx", ["PlayerView"], bindings);
   let tree = PlayerView();
   const button = (label) => node(tree, (entry) => entry.type === "button" && text(entry) === label);
+  const companionEntry = button("🎭 陪看 · 应援");
+  assert.ok(companionEntry, "移动端在播放信息区提供陪看入口");
+  companionEntry.props.onClick();
+  assert.ok(calls.includes("open-companion"));
+  assert.equal(node(tree, (entry) => entry.props?.id === "companionSheet").props.open, false);
+  bindings.quietMode.value = true;
+  hooks.reset(); tree = PlayerView();
+  assert.equal(button("🎭 陪看 · 应援"), undefined, "纯净模式隐藏移动端陪看入口");
+  bindings.quietMode.value = false;
+  bindings.isCompactLandscape.value = true;
+  hooks.reset(); tree = PlayerView();
+  assert.equal(button("🎭 陪看 · 应援"), undefined, "横屏紧凑模式隐藏移动端陪看入口");
+  bindings.isCompactLandscape.value = false;
+  hooks.reset(); tree = PlayerView();
   assert.equal(button("上一集").props.disabled, true);
   assert.equal(button("下一集").props.disabled, false);
   button("倍速 1×").props.onClick();
@@ -609,10 +725,16 @@ async function keyboardEnvironment() {
     enterFullscreen() { calls.push("enter"); this.fullscreen = true; return Promise.resolve(); },
     exitFullscreen() { calls.push("exit"); this.fullscreen = false; return Promise.resolve(); },
   };
-  const blockers = Object.fromEntries(["chatOpen", "librarySheetOpen", "vodSheetOpen", "episodeSheetOpen", "resumePrompt", "confirmState", "announcement"].map((key) => [key, signal(null)]));
+  const blockers = Object.fromEntries([
+    "chatOpen", "librarySheetOpen", "vodSheetOpen", "episodeSheetOpen", "resumePrompt",
+    "confirmState", "announcement", "fanPanelOpen", "hasOpenSheet", "companionSheetOpen", "ticketPreview",
+  ].map((key) => [key, signal(null)]));
+  const fanPrefs = signal({ theme: "dual" });
   const bindings = {
     window, document, Element, ...blockers, route: signal("play"), surfaceMode: signal("video"), registeredMediaPlayer: signal(player),
     seekBySeconds: (value) => calls.push(value), playNextEpisode: () => calls.push("next"), playPreviousEpisode: () => calls.push("previous"),
+    quietMode: signal(false), triggerCompanionCall: (mood, options) => calls.push(`call:${mood}:${options.source}`),
+    fanPrefs, setFanTheme: (theme) => { calls.push(`theme:${theme}`); fanPrefs.value = { theme }; },
   };
   const { mountPlayerKeyboardShortcuts } = await loadClient("features/playerKeyboard.ts", ["mountPlayerKeyboardShortcuts"], bindings);
   const dispose = mountPlayerKeyboardShortcuts();
@@ -647,7 +769,7 @@ test("Phase 2 全部抽屉/弹窗、输入控件/按钮/Tablist、修饰键与�
     for (const [key, options] of [[" ", {}], ["N", { shiftKey: true }], ["ArrowRight", {}]]) assert.equal(env.key(key, options), false);
     blocker.value = null;
   }
-  for (const target of ["input", "textarea", "select", "button", "[contenteditable]", '[role="tablist"]', '[role="slider"]']) {
+  for (const target of ["input", "textarea", "select", "button", "[contenteditable]", '[role="tablist"]', '[role="tab"]', '[role="switch"]', '[role="slider"]']) {
     assert.equal(env.key(" ", { target: new env.Element(target) }), false, target);
     assert.equal(env.key("N", { target: new env.Element(target), shiftKey: true }), false, target);
   }

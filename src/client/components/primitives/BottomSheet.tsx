@@ -1,8 +1,13 @@
 import type { ComponentChildren } from "preact";
+import { signal } from "@preact/signals";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 let openSheetCount = 0;
 let savedBodyOverflow = "";
+// 模块级浮层栈：Escape 只关闭栈顶，避免票根预览关闭时穿透到底层片单抽屉。
+const openSheetStack: symbol[] = [];
+
+export const hasOpenSheet = signal(false);
 
 function lockBodyScroll(): () => void {
   if (typeof document === "undefined") {
@@ -12,6 +17,7 @@ function lockBodyScroll(): () => void {
     savedBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     document.body?.classList?.add?.("has-modal-open");
+    hasOpenSheet.value = true;
   }
   openSheetCount += 1;
   let released = false;
@@ -24,6 +30,7 @@ function lockBodyScroll(): () => void {
     if (openSheetCount === 0) {
       document.body.style.overflow = savedBodyOverflow;
       document.body?.classList?.remove?.("has-modal-open");
+      hasOpenSheet.value = false;
     }
   };
 }
@@ -48,6 +55,7 @@ export function BottomSheet({
   children,
 }: BottomSheetProps) {
   const headingId = useId();
+  const sheetIdRef = useRef<symbol>(Symbol("sheet"));
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const dragStartYRef = useRef<number | null>(null);
@@ -70,14 +78,19 @@ export function BottomSheet({
 
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const unlock = lockBodyScroll();
+    const sheetId = sheetIdRef.current;
+    openSheetStack.push(sheetId);
 
     const frame = window.requestAnimationFrame(() => {
       closeButtonRef.current?.focus({ preventScroll: true });
     });
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (openSheetStack[openSheetStack.length - 1] !== sheetId) {
+        return;
+      }
       if (event.key === "Escape") {
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         onClose();
         return;
       }
@@ -117,6 +130,10 @@ export function BottomSheet({
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("keydown", handleKeyDown);
+      const stackIndex = openSheetStack.lastIndexOf(sheetId);
+      if (stackIndex >= 0) {
+        openSheetStack.splice(stackIndex, 1);
+      }
       unlock();
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;

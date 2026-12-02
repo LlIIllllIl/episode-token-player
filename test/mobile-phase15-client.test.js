@@ -324,10 +324,12 @@ test("Phase 1.5 聊天头像声波随朗读激活，输入高度封顶 120px 并
   const hooks = componentHooks();
   const bindings = {
     ...hooks.bindings,
-    chatOpen: signal(true), activePersona: signal("sulong"), PERSONAS: { sulong: { name: "素龙" } },
-    chatHistories: signal({ sulong: [] }), chatBusy: signal(false), chatPageBusy: signal(false),
+    chatOpen: signal(true), activePersona: signal("sulong"), activeChatMode: signal("single"),
+    chatWatchContext: signal(null), DUAL_PERSONA: { name: "双宝" }, PERSONAS: { sulong: { name: "素龙" } },
+    chatHistories: signal({ sulong: [], pangbao: [], dual: [] }), chatBusy: signal(false), chatPageBusy: signal(false),
     chatStatus: signal({ text: "", tone: "" }), pendingImages: signal([]), speakingMessageId: signal("msg1"),
     speechSupported: signal(true), closeChat() {}, MAX_USER_IMAGES: 4, stopChatGeneration() {},
+    switchChatMode() {}, dismissChatWatchContext() {}, toggleSpeakMessage() {}, toggleSpeakSegment() {},
   };
   const { MascotChatSheet } = await loadClient("components/chat/MascotChatSheet.tsx", ["MascotChatSheet"], bindings);
   const tree = MascotChatSheet();

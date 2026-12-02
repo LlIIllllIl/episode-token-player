@@ -1,4 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
+import { getCompanionNextEpisode } from "../../features/companion";
+import { companionDuty } from "../../stores/companion";
+import { dutyMascot, fanTheme } from "../../stores/fan";
 import {
   autoplayCountdown,
   cancelAutoplayCountdown,
@@ -62,7 +65,9 @@ export function AutoplayCountdown() {
         </div>
 
         <div class="autoplay-countdown-message">
-          <span class="autoplay-countdown-companion">胖宝帮你切下一集</span>
+          <span class="autoplay-countdown-companion">
+            {getCompanionNextEpisode(fanTheme.value, dutyMascot.value, companionDuty.value)}
+          </span>
           <p>{`${Math.ceil(remaining)} 秒后播放：${countdown.nextTitle}`}</p>
           <div class="autoplay-countdown-actions">
             <button

@@ -1,4 +1,6 @@
+import { ChatCue } from "./ChatCue";
 import { MascotButton } from "./MascotButton";
+import { TheaterBanner } from "./TheaterBanner";
 
 const LIGHT_BULBS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
 
@@ -39,6 +41,9 @@ export function HeroStage({ title = "SANCTUARY" }: HeroStageProps = {}) {
           ))}
         </div>
       </div>
+
+      <ChatCue />
+      <TheaterBanner />
     </header>
   );
 }

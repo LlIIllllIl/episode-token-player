@@ -1,10 +1,11 @@
 import type { ChatMessage, MascotId } from "../types";
 
 export const CHAT_SESSION_KEY = "etp-mascot-chat-v1";
-type Histories = Record<MascotId, ChatMessage[]>;
+type HistoryKey = MascotId | "dual";
+type Histories = Record<HistoryKey, ChatMessage[]>;
 
 function emptyHistories(): Histories {
-  return { sulong: [], pangbao: [] };
+  return { sulong: [], pangbao: [], dual: [] };
 }
 
 function clearLegacyChatSession(): void {

@@ -8,6 +8,7 @@ import { signal } from "@preact/signals";
 import type { AuthStatus, StatusTone, UpdateAnnouncement } from "../types";
 import { apiRequest, authSessionSerial, bumpAuthSessionSerial, token } from "./api";
 import { resetChat } from "./chat";
+import { triggerTicketPunch } from "./fan";
 import { resetLibrary } from "./library";
 import { openSearchPage, resetPlayer, restoreSavedPlayback, routeToCurrentHash } from "./player";
 import { setRoute } from "./router";
@@ -26,17 +27,18 @@ interface VerifyResponse {
   announcement?: unknown;
 }
 
-function maybeShowAnnouncement(raw: unknown): void {
+function maybeShowAnnouncement(raw: unknown): boolean {
   const normalized = normalizeUpdateAnnouncement(raw);
   if (!normalized || typeof document === "undefined") {
     announcement.value = null;
-    return;
+    return false;
   }
   if (hasSeenUpdateAnnouncement(document.cookie || "", normalized.id)) {
     announcement.value = null;
-    return;
+    return false;
   }
   announcement.value = normalized;
+  return true;
 }
 
 export function dismissAnnouncement(): void {
@@ -115,7 +117,10 @@ export async function login(rawToken: string): Promise<void> {
     saveToken(nextToken);
     authStatus.value = "authenticated";
     openSearchPage();
-    maybeShowAnnouncement(data.announcement);
+    const announcementShown = maybeShowAnnouncement(data.announcement);
+    if (!announcementShown && typeof triggerTicketPunch === "function") {
+      triggerTicketPunch();
+    }
   } catch (error) {
     if (authSessionSerial.value !== sessionSerial || token.value !== nextToken) {
       return;

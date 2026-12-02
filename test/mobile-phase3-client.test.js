@@ -75,6 +75,8 @@ test("Phase 3 陪看语料与 HeroStage 展示核心主题且无时段问候语"
   const { HeroStage } = await loadClient("components/layout/HeroStage.tsx", ["HeroStage"], {
     ...hooks.bindings,
     MascotButton: "mascot",
+    ChatCue: "cue",
+    TheaterBanner: "theater",
   });
   const loginTree = HeroStage();
   assert.match(text(loginTree), /發發的放映室/);
@@ -99,6 +101,12 @@ test("Phase 3 吉祥物气泡保留汪老师与胖宝核心文案并循环展示
     aiChatEnabled: signal(false),
     token: signal(""),
     openChat() {},
+    playFanSound() {},
+    anniversaryLine: () => "",
+    isMascotAnniversary: () => false,
+    markEggFound() {},
+    emitFanBurst() {},
+    setActiveChatCue() {},
   });
 
   for (let i = 0; i < 4; i += 1) {
@@ -117,6 +125,12 @@ test("Phase 3 吉祥物气泡保留汪老师与胖宝核心文案并循环展示
     aiChatEnabled: signal(false),
     token: signal(""),
     openChat() {},
+    playFanSound() {},
+    anniversaryLine: () => "",
+    isMascotAnniversary: () => false,
+    markEggFound() {},
+    emitFanBurst() {},
+    setActiveChatCue() {},
   });
   const seenPangbao = [];
   for (let i = 0; i < 4; i += 1) {
@@ -167,8 +181,11 @@ test("Phase 3 聊天空态快捷提问、一键切换角色（繁忙禁用）与
     MASCOT_QUICK_PROMPTS: companion.MASCOT_QUICK_PROMPTS,
     chatOpen: signal(true),
     activePersona,
+    activeChatMode: signal("single"),
+    chatWatchContext: signal(null),
+    DUAL_PERSONA: { name: "双宝", title: "双宝同屏陪你看", greeting: "", placeholder: "" },
     PERSONAS: chatStore.PERSONAS,
-    chatHistories: signal({ sulong: [], pangbao: [] }),
+    chatHistories: signal({ sulong: [], pangbao: [], dual: [] }),
     chatBusy,
     chatPageBusy: signal(false),
     chatStatus: signal({ text: "", tone: "" }),
@@ -179,6 +196,10 @@ test("Phase 3 聊天空态快捷提问、一键切换角色（繁忙禁用）与
     closeChat() {},
     stopChatGeneration() {},
     switchChatPersona: (next) => { activePersona.value = next; },
+    switchChatMode() {},
+    dismissChatWatchContext() {},
+    toggleSpeakMessage() {},
+    toggleSpeakSegment() {},
     sendChatMessage: (msg) => sent.push(msg),
     clearChatConversation() {},
   });
@@ -206,6 +227,10 @@ test("Phase 3 AutoplayCountdown 保留胖宝陪看连播提示", async () => {
     autoplayCountdown: signal({ nextIndex: 1, nextTitle: "第 2 集", duration: 5, sessionSerial: 1 }),
     cancelAutoplayCountdown() {},
     confirmAutoplayNext() {},
+    getCompanionNextEpisode: () => "胖宝帮你切下一集",
+    fanTheme: signal("dual"),
+    dutyMascot: signal("pangbao"),
+    companionDuty: signal("pangbao"),
   });
   const tree = AutoplayCountdown();
   assert.match(text(tree), /胖宝帮你切下一集/);
@@ -236,8 +261,8 @@ test("Phase 3 BottomSheet 支持快速轻扫关闭（慢滑短距回弹）与 Ta
   });
 
   const tree = BottomSheet({ open: true, title: "选集", onClose: () => { closed++; }, children: "body" });
-  hooks.refs[0].current = closeBtn; // closeButtonRef
-  hooks.refs[5].current = {
+  hooks.refs[1].current = closeBtn; // closeButtonRef（refs[0] 为模块级浮层栈用的 sheetIdRef）
+  hooks.refs[6].current = {
     querySelectorAll: () => [closeBtn, confirmBtn],
     contains: (el) => el === closeBtn || el === confirmBtn,
   }; // panelRef
@@ -299,6 +324,7 @@ test("Phase 3 定位当前清空筛选并触发虚拟列表滚动；快捷键提
 
   const pHooks = componentHooks();
   const isDesktop = signal(true);
+  const quietMode = signal(false);
   const { PlayerView } = await loadClient("components/player/PlayerView.tsx", ["PlayerView"], {
     ...pHooks.bindings,
     dramaName: signal("剧"), episodes: signal([{ number: 1, title: "一" }]), currentIndex: signal(0),
@@ -312,9 +338,25 @@ test("Phase 3 定位当前清空筛选并触发虚拟列表滚动；快捷键提
     requestLocateCurrentEpisode() {}, playPreviousEpisode() {}, playNextEpisode() {}, seekBySeconds: () => true,
     showToast() {}, setPlaybackRate() {}, MascotButton: "mascot", VideoSurface: "video",
     BottomSheet: "sheet", EpisodeGrid: "episodes", EpisodeControls: "controls", ResumePrompt: "resume",
+    ChatCue: "cue", getCompanionNowPlaying: () => "正在播放 · 胖宝陪看中",
+    fanTheme: signal("dual"), dutyMascot: signal("pangbao"), quietMode,
+    isCompactLandscape: signal(false), companionDuty: signal("pangbao"), companionGlow: signal(""),
+    companionSheetOpen: signal(false), openCompanionSheet() {}, closeCompanionSheet() {},
+    CompanionPanel: "companion-panel",
   });
 
   let pTree = PlayerView();
+  const playlistTabs = nodes(pTree, (entry) => entry.props?.role === "tab" && entry.props?.class?.includes("playlist-tab"));
+  assert.deepEqual(playlistTabs.map((tab) => text(tab)), ["选集 (1)", "🎭 陪看席"]);
+  assert.equal(playlistTabs[0].props["aria-selected"], true, "桌面默认停留在选集");
+  playlistTabs[1].props.onClick();
+  pHooks.reset();
+  pTree = PlayerView();
+  assert.equal(node(pTree, (entry) => entry.props?.class === "playlist-companion").props.children.type, "companion-panel");
+  node(pTree, (entry) => text(entry) === "✨ 应援 / 记高能").props.onClick();
+  pHooks.reset();
+  pTree = PlayerView();
+  assert.equal(nodes(pTree, (entry) => entry.props?.class?.includes("playlist-tab") && entry.props["aria-selected"])[0].props.children, "🎭 陪看席");
   const hintToggle = node(pTree, (entry) => entry.props?.class?.includes("keyboard-hints-toggle"));
   assert.ok(hintToggle);
   assert.equal(node(pTree, (entry) => entry.props?.class === "keyboard-hints-panel"), undefined);
@@ -323,10 +365,30 @@ test("Phase 3 定位当前清空筛选并触发虚拟列表滚动；快捷键提
   pTree = PlayerView();
   assert.match(text(node(pTree, (entry) => entry.props?.class === "keyboard-hints-panel")), /Shift\+N/);
 
+  quietMode.value = true;
+  pHooks.reset();
+  pTree = PlayerView();
+  const quietTabs = nodes(pTree, (entry) => entry.props?.role === "tab" && entry.props?.class?.includes("playlist-tab"));
+  assert.deepEqual(quietTabs.map((tab) => text(tab)), ["选集 (1)"], "纯净模式隐藏桌面陪看 Tab");
+  assert.equal(quietTabs[0].props["aria-selected"], true, "关闭陪看席后回到选集 Tab");
+  assert.equal(node(pTree, (entry) => entry.props?.class === "playlist-companion"), undefined);
+  assert.equal(node(pTree, (entry) => entry.props?.class === "companion-desktop-trigger"), undefined, "纯净模式隐藏桌面陪看 CTA");
+  pHooks.effects.forEach((effectFn) => effectFn());
+  pHooks.reset();
+  pTree = PlayerView();
+  assert.equal(nodes(pTree, (entry) => entry.props?.class?.includes("playlist-tab") && entry.props["aria-selected"])[0].props.children, "选集 (1)", "效果执行后状态复位到选集");
+  quietMode.value = false;
+  pHooks.reset();
+  pTree = PlayerView();
+
   isDesktop.value = false;
   pHooks.reset();
   pTree = PlayerView();
   assert.equal(node(pTree, (entry) => entry.props?.class?.includes("keyboard-hints-toggle")), undefined);
+  assert.equal(node(pTree, (entry) => entry.props?.class?.includes("playlist-tab")), undefined);
+  assert.equal(node(pTree, (entry) => entry.props?.class === "companion-desktop-trigger"), undefined);
+  assert.ok(node(pTree, (entry) => text(entry) === "🎭 陪看 · 应援"));
+  assert.equal(node(pTree, (entry) => entry.props?.id === "companionSheet").props.open, false);
 });
 
 test("Phase 3 App 监听网络通断提示并在卸载时清理监听", async () => {
@@ -360,6 +422,8 @@ test("Phase 3 App 监听网络通断提示并在卸载时清理监听", async ()
     UpdateAnnouncementModal: "announce",
     ConfirmSheet: "confirm",
     ToastHost: "toast",
+    TicketPunchToast: "ticket",
+    scheduleMidnightTip() {},
     ErrorBoundary: "eb",
   });
 

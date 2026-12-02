@@ -9,6 +9,23 @@ import { apiRequest, token } from "./api";
 import { confirmAction } from "./toast";
 import { readChatHistories } from "./chatPersistence";
 
+export type ChatMode = "single" | "dual_theater";
+export type ChatHistoryKey = MascotId | "dual";
+
+export interface ChatWatchContext {
+  dramaName: string;
+  episodeTitle: string;
+  progressText: string;
+}
+
+export const DUAL_PERSONA = Object.freeze({
+  name: "双宝",
+  title: "双宝同屏陪你看",
+  avatar: "/assets/img/decor/sulong-mascot-v3-sm.webp",
+  greeting: "素龙和胖宝都在，边看边聊，想吐槽还是想被安慰都可以。",
+  placeholder: "和双宝说点什么…",
+});
+
 export const PERSONAS = Object.freeze({
   sulong: {
     name: "素龙",
@@ -45,7 +62,9 @@ function nextMessageId(): string {
 
 export const chatOpen = signal<boolean>(false);
 export const activePersona = signal<MascotId>("sulong");
-export const chatHistories = signal<Record<MascotId, ChatMessage[]>>(readChatHistories());
+export const activeChatMode = signal<ChatMode>("single");
+export const chatWatchContext = signal<ChatWatchContext | null>(null);
+export const chatHistories = signal<Record<ChatHistoryKey, ChatMessage[]>>(readChatHistories());
 export const chatBusy = signal<boolean>(false);
 export const chatPageBusy = signal<boolean>(false);
 export const chatStatus = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
@@ -105,7 +124,11 @@ function trimHistoryImages(history: ChatMessage[]): ChatMessage[] {
   return result;
 }
 
-function updatePersonaHistory(persona: MascotId, updater: (prev: ChatMessage[]) => ChatMessage[]): void {
+function currentHistoryKey(): ChatHistoryKey {
+  return activeChatMode.value === "dual_theater" ? "dual" : activePersona.value;
+}
+
+function updatePersonaHistory(persona: ChatHistoryKey, updater: (prev: ChatMessage[]) => ChatMessage[]): void {
   const next = trimHistoryImages(trimHistoryToBudget(updater(chatHistories.value[persona] || [])).slice(-MAX_MESSAGES));
   chatHistories.value = {
     ...chatHistories.value,
@@ -113,7 +136,7 @@ function updatePersonaHistory(persona: MascotId, updater: (prev: ChatMessage[]) 
   };
 }
 
-function replaceMessageInHistory(persona: MascotId, messageId: string, updater: (msg: ChatMessage) => ChatMessage): void {
+function replaceMessageInHistory(persona: ChatHistoryKey, messageId: string, updater: (msg: ChatMessage) => ChatMessage): void {
   chatHistories.value = {
     ...chatHistories.value,
     [persona]: (chatHistories.value[persona] || []).map((msg) => (
@@ -128,43 +151,94 @@ export function stopSpeaking(): void {
 }
 
 export function toggleSpeakMessage(message: ChatMessage): void {
+  speakBySegment(message.id, message.content);
+}
+
+export function toggleSpeakSegment(segmentId: string, text: string): void {
+  speakBySegment(segmentId, text);
+}
+
+function speakBySegment(segmentId: string, content: string): void {
   if (!speech.isSupported()) {
     return;
   }
-  if (speakingMessageId.value === message.id && speech.isSpeaking()) {
+  if (speakingMessageId.value === segmentId && speech.isSpeaking()) {
     stopSpeaking();
     return;
   }
-  if (!toSpeechText(message.content)) {
+  if (!toSpeechText(content)) {
     return;
   }
-  speakingMessageId.value = message.id;
-  if (!speech.speak(message.content)) {
+  speakingMessageId.value = segmentId;
+  if (!speech.speak(content)) {
     speakingMessageId.value = "";
   }
 }
 
-export function openChat(persona: MascotId, canOpen: boolean): void {
+function normalizeWatchContextInput(input?: Partial<ChatWatchContext> | null): ChatWatchContext | null {
+  if (!input || typeof input !== "object") {
+    return null;
+  }
+  const clean = (value: unknown, max: number) => (
+    typeof value === "string" ? value.replace(/[\r\n#`]+/g, " ").trim().slice(0, max) : ""
+  );
+  const dramaName = clean(input.dramaName, 60);
+  const episodeTitle = clean(input.episodeTitle, 40);
+  const progressText = clean(input.progressText, 20);
+  if (!dramaName && !episodeTitle && !progressText) {
+    return null;
+  }
+  return { dramaName, episodeTitle, progressText };
+}
+
+export function openChat(
+  persona: MascotId,
+  canOpen: boolean,
+  watchContext?: Partial<ChatWatchContext> | null,
+  initialMode: ChatMode = "single",
+): void {
   if (!canOpen || !PERSONAS[persona]) {
     return;
   }
+  stopSpeaking();
+  activeChatMode.value = initialMode === "dual_theater" ? "dual_theater" : "single";
   if (activePersona.value !== persona) {
-    stopSpeaking();
     activePersona.value = persona;
-    chatStatus.value = { text: "", tone: "" };
   }
+  chatStatus.value = { text: "", tone: "" };
+  chatWatchContext.value = normalizeWatchContextInput(watchContext);
   chatOpen.value = true;
   document.body.classList.add("mascot-chat-open");
   document.dispatchEvent(new CustomEvent("mascot:chat-visibility", { detail: { open: true } }));
 }
 
 export function switchChatPersona(next: MascotId): void {
-  if (!chatOpen.value || chatBusy.value || activePersona.value === next || !PERSONAS[next]) {
+  if (!chatOpen.value || chatBusy.value || !PERSONAS[next]) {
+    return;
+  }
+  if (activeChatMode.value === "single" && activePersona.value === next) {
     return;
   }
   stopSpeaking();
+  activeChatMode.value = "single";
   activePersona.value = next;
   chatStatus.value = { text: "", tone: "" };
+}
+
+export function switchChatMode(mode: ChatMode): void {
+  if (!chatOpen.value || chatBusy.value || activeChatMode.value === mode) {
+    return;
+  }
+  if (mode !== "single" && mode !== "dual_theater") {
+    return;
+  }
+  stopSpeaking();
+  activeChatMode.value = mode;
+  chatStatus.value = { text: "", tone: "" };
+}
+
+export function dismissChatWatchContext(): void {
+  chatWatchContext.value = null;
 }
 
 export function closeChat(): void {
@@ -172,6 +246,7 @@ export function closeChat(): void {
     return;
   }
   chatOpen.value = false;
+  chatWatchContext.value = null;
   requestController?.abort();
   pageController?.abort();
   requestController = null;
@@ -187,12 +262,13 @@ export async function clearChatConversation(): Promise<void> {
   if (chatBusy.value || chatPageBusy.value) {
     return;
   }
-  const persona = activePersona.value;
-  const current = chatHistories.value[persona] || [];
+  const key = currentHistoryKey();
+  const current = chatHistories.value[key] || [];
   if (current.length > 0) {
+    const name = key === "dual" ? "双宝" : PERSONAS[key].name;
     const confirmed = await confirmAction({
       title: "开启新对话",
-      message: `清空和${PERSONAS[persona].name}的当前对话？`,
+      message: `清空和${name}的当前对话？`,
       confirmLabel: "清空",
       danger: true,
     });
@@ -201,7 +277,7 @@ export async function clearChatConversation(): Promise<void> {
     }
   }
   stopSpeaking();
-  chatHistories.value = { ...chatHistories.value, [persona]: [] };
+  chatHistories.value = { ...chatHistories.value, [key]: [] };
   chatStatus.value = { text: "已开启新对话", tone: "ok" };
 }
 
@@ -259,6 +335,8 @@ export async function sendChatMessage(rawText: string): Promise<void> {
   }
 
   const requestPersona = activePersona.value;
+  const requestMode = activeChatMode.value;
+  const requestHistoryKey: ChatHistoryKey = requestMode === "dual_theater" ? "dual" : requestPersona;
   const userMsg: ChatMessage = {
     id: nextMessageId(),
     role: "user",
@@ -266,7 +344,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     ...(images.length > 0 ? { images } : {}),
   };
 
-  updatePersonaHistory(requestPersona, (prev) => [...prev, userMsg]);
+  updatePersonaHistory(requestHistoryKey, (prev) => [...prev, userMsg]);
   pendingImages.value = [];
   chatBusy.value = true;
   chatStatus.value = { text: "", tone: "" };
@@ -281,7 +359,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
   };
   chatHistories.value = {
     ...chatHistories.value,
-    [requestPersona]: [...(chatHistories.value[requestPersona] || []), streamingMsg],
+    [requestHistoryKey]: [...(chatHistories.value[requestHistoryKey] || []), streamingMsg],
   };
 
   const controller = new AbortController();
@@ -293,13 +371,23 @@ export async function sendChatMessage(rawText: string): Promise<void> {
   let accumulatedSearches: ChatSearchGroup[] = [];
 
   try {
-    const historyForRequest = (chatHistories.value[requestPersona] || []).filter((m) => m.id !== assistantId);
+    const historyForRequest = (chatHistories.value[requestHistoryKey] || []).filter((m) => m.id !== assistantId);
+    const watchContext = chatWatchContext.value;
+    const body: Record<string, unknown> = {
+      // 双宝同屏也沿用合法单角色 persona；模式通过 mode 字段表达。
+      persona: requestMode === "dual_theater" ? "sulong" : requestPersona,
+      messages: normalizeHistory(historyForRequest),
+    };
+    if (requestMode === "dual_theater") {
+      body.mode = "dual_theater";
+    }
+    if (watchContext) {
+      // 单聊与双宝同屏都允许带上当前剧集上下文，用户点 × 后 signal 为 null。
+      body.watchContext = watchContext;
+    }
     const response = await apiRequest<Response>("/api/chat", {
       method: "POST",
-      body: {
-        persona: requestPersona,
-        messages: normalizeHistory(historyForRequest),
-      },
+      body,
       signal: controller.signal,
       rawResponse: true,
     });
@@ -319,7 +407,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           throw new Error("AI 回应过长，已自动停止");
         }
         accumulatedContent = nextContent;
-        replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
           ...msg,
           content: accumulatedContent,
           noteText: undefined,
@@ -340,7 +428,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           ? `正在联网查「${query}」…`
           : labels[action] || "";
         if (statusLabel) {
-          replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+          replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
             ...msg,
             noteText: statusLabel,
           }));
@@ -361,7 +449,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           return;
         }
         accumulatedImages = [...accumulatedImages, src];
-        replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
           ...msg,
           images: accumulatedImages,
         }));
@@ -383,7 +471,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
           results: validItems,
         };
         accumulatedSearches = [...accumulatedSearches, group].slice(-MAX_HISTORY_SEARCHES);
-        replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
           ...msg,
           searches: accumulatedSearches,
         }));
@@ -411,7 +499,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
       throw new Error("AI 没有完成这次回答，请重试");
     }
 
-    replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+    replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
       ...msg,
       streaming: false,
       noteText: undefined,
@@ -422,7 +510,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     }
     if (error instanceof Error && error.name === "AbortError") {
       if (accumulatedContent.trim()) {
-        replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+        replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
           ...msg,
           streaming: false,
           noteClass: "mascot-chat-stopped-note",
@@ -431,12 +519,12 @@ export async function sendChatMessage(rawText: string): Promise<void> {
       } else {
         chatHistories.value = {
           ...chatHistories.value,
-          [requestPersona]: (chatHistories.value[requestPersona] || []).filter((m) => m.id !== assistantId),
+          [requestHistoryKey]: (chatHistories.value[requestHistoryKey] || []).filter((m) => m.id !== assistantId),
         };
       }
       chatStatus.value = { text: "已停止生成", tone: "warn" };
     } else if (accumulatedContent.trim()) {
-      replaceMessageInHistory(requestPersona, assistantId, (msg) => ({
+      replaceMessageInHistory(requestHistoryKey, assistantId, (msg) => ({
         ...msg,
         streaming: false,
         noteClass: "mascot-chat-stopped-note mascot-chat-error-note",
@@ -445,7 +533,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
       chatStatus.value = { text: "这次没接上，可以再发一次", tone: "warn" };
     } else {
       const msg = error instanceof Error ? error.message : "AI 对话暂时不可用";
-      replaceMessageInHistory(requestPersona, assistantId, (prev) => ({
+      replaceMessageInHistory(requestHistoryKey, assistantId, (prev) => ({
         ...prev,
         streaming: false,
         error: true,
@@ -467,8 +555,8 @@ export async function loadChatSearchPage(
   groupIndex: number,
   target: { page: number; url: string },
 ): Promise<void> {
-  const persona = activePersona.value;
-  const msg = (chatHistories.value[persona] || []).find((m) => m.id === messageId);
+  const historyKey = currentHistoryKey();
+  const msg = (chatHistories.value[historyKey] || []).find((m) => m.id === messageId);
   const group = msg?.searches?.[groupIndex];
   const keyword = String(group?.keyword || "").trim();
   if (!keyword || !target?.url) {
@@ -497,7 +585,7 @@ export async function loadChatSearchPage(
       throw new Error("这一页没有可用结果");
     }
     const nextPagination = normalizeChatPagination(data.pagination);
-    replaceMessageInHistory(persona, messageId, (current) => ({
+    replaceMessageInHistory(historyKey, messageId, (current) => ({
       ...current,
       searches: (current.searches || []).map((g, idx) => (
         idx === groupIndex ? { ...g, results: items, pagination: nextPagination } : g
@@ -524,8 +612,10 @@ export async function loadChatSearchPage(
 
 export function resetChat(): void {
   closeChat();
-  chatHistories.value = { sulong: [], pangbao: [] };
+  chatHistories.value = { sulong: [], pangbao: [], dual: [] };
   activePersona.value = "sulong";
+  activeChatMode.value = "single";
+  chatWatchContext.value = null;
   pendingImages.value = [];
   chatStatus.value = { text: "", tone: "" };
 }

@@ -4,8 +4,10 @@ import { UpdateAnnouncementModal } from "./components/announcement/UpdateAnnounc
 import { LoginView } from "./components/auth/LoginView";
 import { MascotChatSheet } from "./components/chat/MascotChatSheet";
 import { HeroStage } from "./components/layout/HeroStage";
+import { TicketPunchToast } from "./components/layout/TicketPunchToast";
 import { TopBar } from "./components/layout/TopBar";
 import { LibrarySheet } from "./components/library/LibrarySheet";
+import { TicketPreviewSheet } from "./components/library/TicketPreviewSheet";
 import { PlayerView } from "./components/player/PlayerView";
 import { ConfirmSheet } from "./components/primitives/ConfirmSheet";
 import { ErrorBoundary } from "./components/primitives/ErrorBoundary";
@@ -20,6 +22,7 @@ import {
   routeToCurrentHash,
   savePlaybackProgress,
 } from "./stores/player";
+import { scheduleMidnightTip } from "./stores/fan";
 import { route } from "./stores/router";
 import { showToast } from "./stores/toast";
 import { bindViewportListeners } from "./stores/viewport";
@@ -63,6 +66,7 @@ export function App() {
     window.addEventListener("online", handleOnline);
 
     void boot();
+    scheduleMidnightTip();
 
     return () => {
       unbindViewport();
@@ -78,7 +82,7 @@ export function App() {
   const activeRoute = route.value;
 
   return (
-    <div class="shell">
+    <div class={`shell${auth === "authenticated" && activeRoute === "play" ? " is-player-route" : ""}`}>
       <AmbientCanvas />
       <div class="ambient-doodles" aria-hidden="true">
         <span class="ambient-star ambient-star-one">✦</span>
@@ -123,6 +127,8 @@ export function App() {
               <PlayerView />
             )}
             <LibrarySheet />
+            {/* 票根预览必须晚于 LibrarySheet 渲染，关闭时只收起自己。 */}
+            <TicketPreviewSheet />
             <VodSourceSheet />
             <MascotChatSheet />
             <UpdateAnnouncementModal />
@@ -131,6 +137,7 @@ export function App() {
       </ErrorBoundary>
 
       <ConfirmSheet />
+      <TicketPunchToast />
       <ToastHost />
     </div>
   );

@@ -10,6 +10,7 @@ export const isCoarsePointer = signal(match("(pointer: coarse)"));
 export const isEpisodeDrawerViewport = signal(
   match("(max-width: 639px), (max-height: 500px) and (pointer: coarse)"),
 );
+export const isCompactLandscape = signal(match("(max-height: 500px) and (pointer: coarse)"));
 
 let bound = false;
 
@@ -24,6 +25,7 @@ export function bindViewportListeners(): () => void {
     ["(min-width: 960px)", isDesktop],
     ["(pointer: coarse)", isCoarsePointer],
     ["(max-width: 639px), (max-height: 500px) and (pointer: coarse)", isEpisodeDrawerViewport],
+    ["(max-height: 500px) and (pointer: coarse)", isCompactLandscape],
   ];
 
   const cleanups = watchers.map(([query, targetSignal]) => {

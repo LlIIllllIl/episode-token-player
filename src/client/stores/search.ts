@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import type { PaginationData, SearchResultItem, StatusTone } from "../types";
 import { apiRequest } from "./api";
+import { triggerSearchEasterEgg } from "./fan";
 
 export const SEARCH_HISTORY_KEY = "etp-search-history-v1";
 export const MAX_SEARCH_HISTORY = 8;
@@ -147,6 +148,9 @@ export async function searchDrama(options: { keyword?: string; page?: number; ur
     return;
   }
 
+  if (!isPageChange) {
+    triggerSearchEasterEgg(keyword);
+  }
   addSearchHistory(keyword);
   searchKeyword.value = keyword;
 

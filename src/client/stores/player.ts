@@ -36,6 +36,10 @@ import type {
   WatchlistItem,
 } from "../types";
 import { apiRequest, authSessionSerial, buildImportPath, token } from "./api";
+import { companionDuty, getCurrentEpisodeMoods } from "./companion";
+import { emitFanBurst, quietMode } from "./fan";
+import { issueTicket } from "./fanJournal";
+import { showToast } from "./toast";
 import {
   clearPlaybackSuppression,
   closeLibrarySheet,
@@ -44,6 +48,7 @@ import {
   getRecentClearGeneration,
   isPlaybackSuppressedForUrl,
   isRecentWriteBlocked,
+  openLibrarySheet,
   recentBusyId,
   recentMessage,
   recentPlays,
@@ -82,6 +87,7 @@ interface PlaybackSession {
   mediaUrl?: string;
   lastSavedAt: number;
   lastSavedTime: number | null;
+  autoTicketIssued?: boolean;
   quality?: ReturnType<typeof createSourceQualitySession>;
 }
 
@@ -240,6 +246,32 @@ export function seekBySeconds(deltaSeconds: number): boolean {
   const upperBound = Number.isFinite(duration) && duration >= 0 ? Math.max(0, duration - 1) : Infinity;
   const target = Math.min(upperBound, Math.max(0, currentTime + deltaSeconds));
   try {
+    if (mediaPlayerEl.remoteControl?.seek) mediaPlayerEl.remoteControl.seek(target);
+    else mediaPlayerEl.currentTime = target;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getCurrentPlaybackTime(): number | null {
+  if (surfaceMode.value !== "video" || !mediaPlayerEl || !canSeekPlayback()) {
+    return null;
+  }
+  const media = mediaPlayerEl.provider?.video ?? mediaPlayerEl;
+  const currentTime = Number(media.currentTime);
+  return Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : null;
+}
+
+export function seekToSeconds(targetSeconds: number): boolean {
+  if (!Number.isFinite(targetSeconds) || !canSeekPlayback() || !mediaPlayerEl) return false;
+  const media = mediaPlayerEl.provider?.video ?? mediaPlayerEl;
+  const duration = Number(media.duration);
+  const upperBound = Number.isFinite(duration) && duration >= 0 ? Math.max(0, duration - 1) : Infinity;
+  const target = Math.min(upperBound, Math.max(0, targetSeconds));
+  try {
+    // 与 seekBySeconds 一致：优先走 unified-media-player 的 remoteControl，
+    // 保留 HLS/Safari 的 seek 恢复链，绝不裸写 video.currentTime。
     if (mediaPlayerEl.remoteControl?.seek) mediaPlayerEl.remoteControl.seek(target);
     else mediaPlayerEl.currentTime = target;
     return true;
@@ -510,6 +542,7 @@ export async function playEpisode(
     ready: false,
     lastSavedAt: 0,
     lastSavedTime: null,
+    autoTicketIssued: false,
   };
   session.quality = createSourceQualitySession({
     apiRequest,
@@ -748,6 +781,23 @@ export function handleMediaTimeUpdate(): void {
     seeking: "seeking" in media ? Boolean(media.seeking) : false,
     playbackRate: "playbackRate" in media ? Number(media.playbackRate || 1) : 1,
   });
+  // 进度到 85% 且时长足够时静默存入本集票根；同剧同集同日由 store 内去重。
+  if (
+    !session.autoTicketIssued
+    && progress.duration >= 60
+    && progress.currentTime >= progress.duration * 0.85
+  ) {
+    session.autoTicketIssued = true;
+    const duty = typeof companionDuty !== "undefined" ? companionDuty.value : "dual";
+    const moodCounts = typeof getCurrentEpisodeMoods === "function" ? getCurrentEpisodeMoods() : {};
+    issueTicket({
+      dramaName: session.dramaName,
+      episodeTitle: session.episode.title,
+      companion: duty,
+      moodCounts,
+      silent: true,
+    });
+  }
   void savePlaybackProgress();
 }
 
@@ -791,6 +841,22 @@ export function cancelAutoplayCountdown(): void {
   }
 }
 
+function celebrateSeriesEnd(): void {
+  setSourceStatus("已经是最后一集了", "warn");
+  showToast("全剧终啦，这一路的票根都帮你收好了", "ok", {
+    durationMs: 6000,
+    actionLabel: "查看票根",
+    onAction: () => openLibrarySheet("journal"),
+  });
+  if (!quietMode.value) {
+    emitFanBurst({
+      palette: ["#ff4f9a", "#9567c7", "#ffd166", "#49a86b"],
+      shape: "confetti",
+      count: 34,
+    });
+  }
+}
+
 export function handlePlaybackEnded(): void {
   if (playbackPhase.value === "playing") playbackPhase.value = "ready";
   if (!mediaPlayerEl) {
@@ -823,14 +889,14 @@ export function handlePlaybackEnded(): void {
   const nextIndex = currentIndex.value + 1;
   if (nextIndex >= episodes.value.length) {
     endedAdvancedSrc = endedSrc;
-    setSourceStatus("已经是最后一集了", "warn");
+    celebrateSeriesEnd();
     return;
   }
 
   const nextEpisode = getNextEpisode(currentIndex.value, episodes.value);
   if (!nextEpisode) {
     endedAdvancedSrc = endedSrc;
-    setSourceStatus("已经是最后一集了", "warn");
+    celebrateSeriesEnd();
     return;
   }
 

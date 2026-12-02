@@ -131,6 +131,63 @@ test("对话输入只接受用户/助手文本，人格放进 instructions", () 
   );
 });
 
+test("双宝同屏模式校验、专属提示与观看上下文清洗", () => {
+  const normalized = normalizeChatInput({
+    persona: "sulong",
+    mode: "dual_theater",
+    messages: [{ role: "user", content: "一起看" }],
+    watchContext: {
+      dramaName: "  剧名\n#标签  ",
+      episodeTitle: "第 1 集",
+      progressText: "看到 01:05",
+      poster: "https://example.com/poster.jpg",
+    },
+  });
+  assert.equal(normalized.mode, "dual_theater");
+  assert.equal(normalized.persona, "sulong");
+  assert.match(normalized.instructions, /双宝同屏陪看席/);
+  assert.match(normalized.instructions, /\[素龙\]:/);
+  assert.match(normalized.instructions, /\[胖宝\]:/);
+  assert.match(normalized.instructions, /不是本人或团队/);
+  assert.equal(normalized.watchContextText, "剧名 标签 · 第 1 集 · 看到 01:05");
+  assert.equal(normalized.watchContextText.includes("poster"), false);
+  assert.deepEqual(normalized.messages, [{ role: "user", content: "一起看" }]);
+
+  const single = normalizeChatInput({
+    persona: "sulong",
+    messages: [{ role: "user", content: "你好" }],
+  });
+  assert.equal(single.mode, "single");
+  assert.equal(single.watchContextText, "");
+
+  for (const mode of ["dual", "theater", 1]) {
+    assert.throws(
+      () => normalizeChatInput({ persona: "sulong", mode, messages: [{ role: "user", content: "你好" }] }),
+      /聊天模式/,
+      String(mode),
+    );
+  }
+  const ignoredContext = normalizeChatInput({
+    persona: "sulong",
+    mode: "dual_theater",
+    messages: [{ role: "user", content: "你好" }],
+    watchContext: "https://example.com",
+  });
+  assert.equal(ignoredContext.watchContextText, "");
+
+  const longContext = normalizeChatInput({
+    persona: "sulong",
+    mode: "dual_theater",
+    messages: [{ role: "user", content: "你好" }],
+    watchContext: {
+      dramaName: "剧".repeat(100),
+      episodeTitle: "集".repeat(100),
+      progressText: "秒".repeat(100),
+    },
+  });
+  assert.ok(longContext.watchContextText.length <= 120);
+});
+
 test("系统提示会注入当前时间，避免模型凭训练截止日期作答", () => {
   const normalized = normalizeChatInput(
     { persona: "sulong", messages: [{ role: "user", content: "今天几号" }] },
@@ -298,6 +355,55 @@ test("AI 服务按 Responses 格式发送 Bearer 请求", async () => {
   assert.equal(JSON.stringify(request).includes("secret-key"), false);
 });
 
+test("双宝同屏请求只留片库搜索、压低碳推理档且上下文只进只读围栏", async () => {
+  const calls = [];
+  const accepted = [];
+  const service = createAiChatService(
+    createConfig({ aiTools: ["web_search", "image_generation", "drama_search"], aiReasoningEffort: "max" }),
+    {
+      async fetchImpl(_url, options) {
+        calls.push(JSON.parse(options.body));
+        return createSseResponse([sseEvent({ type: "response.completed" })]);
+      },
+      async searchDramas() { return { results: [] }; },
+    },
+  );
+  await collect(await service.openStream({
+    persona: "sulong",
+    mode: "dual_theater",
+    messages: [{ role: "user", content: "这段好燃" }],
+    watchContext: { dramaName: "剧名", episodeTitle: "第 1 集", progressText: "看到 01:05" },
+  }, {
+    clientKey: "dual-1",
+    async onUserInputAccepted(message) { accepted.push(message); },
+  }));
+
+  const request = calls[0];
+  assert.deepEqual(request.reasoning, { effort: "low" });
+  assert.deepEqual(request.tools, [{
+    type: "function",
+    name: "drama_search",
+    description: "搜索本站影片库，返回匹配的剧集列表。用户想找剧、问有没有某部剧、求推荐片源时调用。",
+    parameters: {
+      type: "object",
+      properties: { keyword: { type: "string", description: "剧名关键词" } },
+      required: ["keyword"],
+    },
+  }]);
+  assert.match(request.instructions, /\[观看上下文开始\] 剧名 · 第 1 集 · 看到 01:05 \[观看上下文结束\]/);
+  assert.equal(JSON.stringify(request.input).includes("看到 01:05"), false, "上下文不写进用户消息");
+  assert.equal(JSON.stringify(request.input).includes("剧名"), false);
+  assert.deepEqual(accepted, [{ persona: "dual_theater", content: "这段好燃" }]);
+
+  // 单聊维持原有工具与推理档，不因双宝功能被误伤。
+  await collect(await service.openStream({
+    persona: "sulong",
+    messages: [{ role: "user", content: "你好" }],
+  }, { clientKey: "single-1" }));
+  assert.deepEqual(calls[1].tools.map((tool) => tool.name || tool.type), ["web_search", "image_generation", "drama_search"]);
+  assert.deepEqual(calls[1].reasoning, { effort: "max" });
+});
+
 test("AI 服务通过校验和限流后只提交本次用户输入", async () => {
   const sequence = [];
   const accepted = [];
@@ -430,6 +536,40 @@ test("AI_REASONING_EFFORT 可覆盖且可省略", async () => {
 
   await collect(await makeService(createConfig({ aiReasoningEffort: "" })).openStream(input, { clientKey: "c" }));
   assert.equal(calls[1].reasoning, undefined);
+
+  await collect(await makeService(createConfig({ aiReasoningEffort: "none" })).openStream(input, { clientKey: "c" }));
+  assert.deepEqual(calls[2].reasoning, { effort: "none" }, "none 保持原值，不被改写为 low");
+
+  await collect(await makeService(createConfig({ aiReasoningEffort: "minimal" })).openStream(input, { clientKey: "c" }));
+  assert.deepEqual(calls[3].reasoning, { effort: "minimal" }, "minimal 保持原值，不被改写为 low");
+});
+
+test("双宝同屏仅向下夹紧高推理档，none/minimal/low/空值原样保留", async () => {
+  const calls = [];
+  const makeService = (config) => createAiChatService(config, {
+    async fetchImpl(url, options) {
+      calls.push(JSON.parse(options.body));
+      return createSseResponse([sseEvent({ type: "response.completed" })]);
+    },
+  });
+  const input = {
+    persona: "sulong",
+    mode: "dual_theater",
+    messages: [{ role: "user", content: "一起看" }],
+  };
+  const efforts = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
+  for (const effort of efforts) {
+    await collect(await makeService(createConfig({ aiReasoningEffort: effort })).openStream(input, { clientKey: "c" }));
+  }
+  assert.equal(calls[0].reasoning, undefined);
+  assert.deepEqual(calls.slice(1, 4).map((body) => body.reasoning), [
+    { effort: "none" }, { effort: "minimal" }, { effort: "low" },
+  ]);
+  assert.deepEqual(calls.slice(4).map((body) => body.reasoning), [
+    { effort: "low" }, { effort: "low" }, { effort: "low" }, { effort: "low" },
+  ], "medium 及以上统一下调到 low");
+  assert.equal(calls.every((body) => /双宝同屏陪看席/.test(body.instructions)), true, "全部请求使用同屏专属提示");
+  assert.equal(calls.every((body) => body.mode === undefined && body.persona === undefined), true, "模式与角色只在服务端归一化，不透传上游");
 });
 
 test("上游返回完整 JSON 时仍能读取回答", async () => {

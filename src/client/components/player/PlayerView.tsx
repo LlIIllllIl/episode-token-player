@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { getCompanionNowPlaying } from "../../features/companion";
 import { mountPlayerKeyboardShortcuts } from "../../features/playerKeyboard";
+import {
+  closeCompanionSheet,
+  companionDuty,
+  companionGlow,
+  companionSheetOpen,
+  openCompanionSheet,
+} from "../../stores/companion";
+import { dutyMascot, fanTheme, quietMode } from "../../stores/fan";
 import { showToast } from "../../stores/toast";
 import { mountEpisodeSelectionReset, requestLocateCurrentEpisode } from "../../stores/episodeSelection";
 import { EpisodeControls } from "./EpisodeControls";
@@ -33,9 +42,11 @@ import {
   switchSource,
   switchToAlternateSource,
 } from "../../stores/player";
-import { isDesktop } from "../../stores/viewport";
+import { isCompactLandscape, isDesktop } from "../../stores/viewport";
+import { ChatCue } from "../layout/ChatCue";
 import { MascotButton } from "../layout/MascotButton";
 import { BottomSheet } from "../primitives/BottomSheet";
+import { CompanionPanel } from "./CompanionPanel";
 import { EpisodeGrid } from "./EpisodeGrid";
 import { ResumePrompt } from "./ResumePrompt";
 import { VideoSurface } from "./VideoSurface";
@@ -48,6 +59,11 @@ export function PlayerView() {
   const activeSourceId = currentSourceId.value;
   const switchingId = switchingSourceId.value;
   const desktop = isDesktop.value;
+  const compactLandscape = isCompactLandscape.value;
+  const companionOpen = companionSheetOpen.value;
+  const companionEnabled = !quietMode.value;
+  const showCompanionEntry = companionEnabled && !compactLandscape;
+  const glowMood = companionGlow.value;
   const srcStatus = sourceStatus.value;
   const recoveryVisible = showRecoveryActions.value;
   const drawerOpen = episodeSheetOpen.value;
@@ -70,14 +86,23 @@ export function PlayerView() {
   const activeEpisode = episodeList[activeIdx];
   const currentEpisodeNumber = activeEpisode?.number || activeIdx + 1;
   const locateCurrent = typeof requestLocateCurrentEpisode === "function" ? requestLocateCurrentEpisode : undefined;
+  const companionLabel = getCompanionNowPlaying(fanTheme.value, dutyMascot.value, companionDuty.value);
 
   const sourceListRef = useRef<HTMLDivElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [playlistTab, setPlaylistTab] = useState<"episodes" | "companion">("episodes");
 
   useEffect(() => {
     sourceListRef.current?.querySelector<HTMLElement>(".source-switch.is-active")
       ?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   }, [activeSourceId, detail]);
+
+  useEffect(() => {
+    // 纯净模式关闭陪看入口时，已停留的陪看席自动回到选集。
+    if (!companionEnabled && playlistTab === "companion") {
+      setPlaylistTab("episodes");
+    }
+  }, [companionEnabled, playlistTab]);
 
   const handleSourceWheel = (event: WheelEvent) => {
     const list = sourceListRef.current;
@@ -139,14 +164,30 @@ export function PlayerView() {
           />
         </header>
 
-        <section class="card player-card">
+        <ChatCue />
+
+        <section
+          class={`card player-card${glowMood ? " is-fan-glow" : ""}`}
+          data-fan-glow={glowMood || undefined}
+        >
           <span class="player-tape" aria-hidden="true" />
           <VideoSurface />
 
           <div class="now-row">
             <div class="now-meta">
               <div class="now-meta-top">
-                <p class="muted">正在播放 · 胖宝陪看中</p>
+                <p class="muted">{companionLabel}</p>
+                {!desktop && showCompanionEntry ? (
+                  <button
+                    type="button"
+                    class="btn companion-entry"
+                    aria-haspopup="dialog"
+                    aria-expanded={companionOpen}
+                    onClick={openCompanionSheet}
+                  >
+                    🎭 陪看 · 应援
+                  </button>
+                ) : null}
                 <p
                   class="player-status"
                   data-state={playerStatusState.value || undefined}
@@ -219,6 +260,15 @@ export function PlayerView() {
                   }}>
                   跳片头 +90s
                 </button>
+                {desktop && companionEnabled ? (
+                  <button
+                    type="button"
+                    class="btn btn-tool btn-tool-accent btn-compact companion-desktop-trigger"
+                    onClick={() => setPlaylistTab("companion")}
+                  >
+                    ✨ 应援 / 记高能
+                  </button>
+                ) : null}
                 {desktop ? (
                   <button
                     type="button"
@@ -233,7 +283,7 @@ export function PlayerView() {
             </div>
             {desktop && shortcutsOpen ? (
               <p class="keyboard-hints-panel" role="note">
-                空格 / K 播放暂停 · ← / → 10 秒 · Shift+N / P 切集 · M 静音 · F 全屏
+                空格 / K 播放暂停 · ← / → 10 秒 · Shift+N / P 切集 · C 打 Call · L 深夜模式 · M 静音 · F 全屏
               </p>
             ) : null}
           </div>
@@ -284,14 +334,50 @@ export function PlayerView() {
           </div>
 
           {desktop ? (
-            <div class="episode-body">
-              <div class="episode-head">
-                <h3>选集</h3>
-                <span class="episode-count-pill">{`共 ${episodeList.length} 集`}</span>
+            <>
+              <div
+                class={`playlist-tabs${companionEnabled ? "" : " is-single"}`}
+                role="tablist"
+                aria-label={companionEnabled ? "选集与陪看席" : "选集"}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!companionEnabled || playlistTab === "episodes"}
+                  class={`playlist-tab${!companionEnabled || playlistTab === "episodes" ? " is-active" : ""}`}
+                  tabIndex={!companionEnabled || playlistTab === "episodes" ? 0 : -1}
+                  onClick={() => setPlaylistTab("episodes")}
+                >
+                  {`选集 (${episodeList.length})`}
+                </button>
+                {companionEnabled ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={playlistTab === "companion"}
+                    class={`playlist-tab${playlistTab === "companion" ? " is-active" : ""}`}
+                    tabIndex={playlistTab === "companion" ? 0 : -1}
+                    onClick={() => setPlaylistTab("companion")}
+                  >
+                    🎭 陪看席
+                  </button>
+                ) : null}
               </div>
-              <EpisodeControls onLocateCurrent={locateCurrent} />
-              <EpisodeGrid visible />
-            </div>
+              {!companionEnabled || playlistTab === "episodes" ? (
+                <div class="episode-body">
+                  <div class="episode-head">
+                    <h3>选集</h3>
+                    <span class="episode-count-pill">{`共 ${episodeList.length} 集`}</span>
+                  </div>
+                  <EpisodeControls onLocateCurrent={locateCurrent} />
+                  <EpisodeGrid visible />
+                </div>
+              ) : (
+                <div class="playlist-companion">
+                  <CompanionPanel variant="desktop" />
+                </div>
+              )}
+            </>
           ) : null}
         </aside>
       </main>
@@ -315,6 +401,18 @@ export function PlayerView() {
               }}
             />
           </div>
+        </BottomSheet>
+      ) : null}
+
+      {!desktop ? (
+        <BottomSheet
+          id="companionSheet"
+          open={companionOpen}
+          title="陪看席"
+          accent="pink"
+          onClose={closeCompanionSheet}
+        >
+          <CompanionPanel variant="sheet" />
         </BottomSheet>
       ) : null}
 
