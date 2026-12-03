@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly sync for idol feed subscription sources
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+Unit=episode-feed-sync.service
+
+[Install]
+WantedBy=timers.target

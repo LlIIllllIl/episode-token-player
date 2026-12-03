@@ -413,6 +413,24 @@ RestartSec=3
 WantedBy=multi-user.target
 ```
 
+### 动态订阅源定时同步
+
+仓库内置 `deploy/systemd/episode-feed-sync.service` 与 `.timer`，由 `scripts/sync-idol-feed.sh` 每小时调用一次 `POST /api/idol-feed/sync`，同步所有已启用的订阅源。脚本会从 `.runtime.env` 读取 `PLAYER_TOKEN`、`HOST` 与 `PORT`，无需把口令写进 unit 文件。
+
+```bash
+sudo install -m 644 deploy/systemd/episode-feed-sync.service /etc/systemd/system/
+sudo install -m 644 deploy/systemd/episode-feed-sync.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now episode-feed-sync.timer
+
+# 立即执行一次并查看结果
+sudo systemctl start episode-feed-sync.service
+journalctl -u episode-feed-sync.service -n 50 --no-pager
+systemctl list-timers episode-feed-sync.timer
+```
+
+需要调整频率时修改 `.timer` 的 `OnCalendar`（例如 `OnCalendar=*:0/30` 表示每 30 分钟）。同步接口默认限流为每 IP 每分钟 6 次，小时级调度不会触发限流。
+
 ### Nginx 反向代理要点（SSE 必备）
 
 若前端经由 Nginx 对外提供 HTTPS，请务必在 `.runtime.env` 中设置 `ACCESS_LOG_TRUSTED_PROXY_HOPS=1`，并为 `/api/chat` 关闭缓冲以保证流式输出实时到达：

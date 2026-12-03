@@ -1,0 +1,12 @@
+[Unit]
+Description=Sync idol feed subscription sources
+Wants=network-online.target
+After=network-online.target episode-token-player.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/episode-token-player
+ExecStart=/usr/bin/env bash /opt/episode-token-player/scripts/sync-idol-feed.sh
+TimeoutStartSec=360
+NoNewPrivileges=true
+PrivateTmp=true
