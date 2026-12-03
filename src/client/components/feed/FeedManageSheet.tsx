@@ -4,7 +4,6 @@ import {
   Plus,
   RadioTower,
   RefreshCw,
-  Send,
   Trash2,
   UserRound,
 } from "lucide-preact";
@@ -13,7 +12,6 @@ import {
   feedSources,
   feedSourcesLoading,
   loadFeedSources,
-  publishFeedPost,
   removeFeedSource,
   saveFeedSource,
   saveFeedSourceWithError,
@@ -23,7 +21,6 @@ import { confirmAction } from "../../stores/ui";
 import { BottomSheet } from "../primitives/BottomSheet";
 import { Button } from "../primitives/Button";
 import type {
-  FeedMedia,
   FeedPlatform,
   FeedSourceFormat,
   IdolProfile,
@@ -31,7 +28,7 @@ import type {
   SocialAccounts,
 } from "../../types";
 
-type ManageTab = "publish" | "sources" | "idols";
+type ManageTab = "sources" | "idols";
 
 interface IdolFormState {
   id: string;
@@ -79,65 +76,6 @@ const SOURCE_PLATFORM_LABELS: Record<FeedPlatform, string> = {
   youtube: "YouTube",
   bilibili: "B站",
 };
-
-/** 从粘贴的链接识别 YouTube / B站 / 直链视频，生成与后端一致的视频媒体项。 */
-function parseVideoLink(raw: string): FeedMedia | null {
-  const text = String(raw || "").trim();
-  if (!/^https?:\/\//i.test(text)) {
-    return null;
-  }
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    return null;
-  }
-  const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
-
-  if (host === "youtu.be" || host === "youtube.com" || host === "youtube-nocookie.com") {
-    let videoId = "";
-    if (host === "youtu.be") {
-      videoId = url.pathname.split("/").filter(Boolean)[0] || "";
-    } else if (url.pathname === "/watch") {
-      videoId = url.searchParams.get("v") || "";
-    } else {
-      const match = url.pathname.match(/^\/(?:shorts|embed)\/([^/?#]+)/);
-      videoId = match ? match[1] : "";
-    }
-    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-      return null;
-    }
-    return {
-      type: "video",
-      provider: "youtube",
-      videoId,
-      url: `https://www.youtube.com/watch?v=${videoId}`,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&playsinline=1`,
-      thumbUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    };
-  }
-
-  if (host === "bilibili.com" || host === "b23.tv") {
-    const match = url.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/);
-    const videoId = match ? match[1] : "";
-    if (!videoId) {
-      return null;
-    }
-    return {
-      type: "video",
-      provider: "bilibili",
-      videoId,
-      url: `https://www.bilibili.com/video/${videoId}`,
-      embedUrl: `https://player.bilibili.com/player.html?bvid=${videoId}&page=1&high_quality=1&danmaku=0`,
-    };
-  }
-
-  if (/\.(mp4|webm)$/i.test(url.pathname)) {
-    return { type: "video", provider: "direct", url: url.toString() };
-  }
-
-  return null;
-}
 
 function socialAccountsToText(accounts: SocialAccounts | undefined): string {
   if (!accounts) {
@@ -199,24 +137,15 @@ export interface FeedManageSheetProps {
 }
 
 export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
-  const [tab, setTab] = useState<ManageTab>("publish");
+  const [tab, setTab] = useState<ManageTab>("sources");
   const allIdols = idols.value;
-  const enabled = allIdols.filter((idol) => idol.enabled);
 
-  const [publishIdol, setPublishIdol] = useState(enabled[0]?.id || allIdols[0]?.id || "");
-  const [publishPlatform, setPublishPlatform] = useState<FeedPlatform>("weibo");
-  const [publishText, setPublishText] = useState("");
-  const [publishMedia, setPublishMedia] = useState("");
-  const [publishUrl, setPublishUrl] = useState("");
-  const [publishPinned, setPublishPinned] = useState(false);
-  const [publishBusy, setPublishBusy] = useState(false);
-  const [publishMessage, setPublishMessage] = useState("");
-
-  const [sourceIdol, setSourceIdol] = useState(enabled[0]?.id || allIdols[0]?.id || "");
+  const [sourceIdol, setSourceIdol] = useState(allIdols[0]?.id || "");
   const [sourcePlatform, setSourcePlatform] = useState<FeedPlatform>("weibo");
   const [sourceName, setSourceName] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceFormat, setSourceFormat] = useState<FeedSourceFormat>("rss");
+  const [editingSourceId, setEditingSourceId] = useState("");
   const [sourceBusy, setSourceBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [sourceMessage, setSourceMessage] = useState("");
@@ -230,13 +159,10 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
     if (!open) {
       return;
     }
-    if (!publishIdol && (enabled[0]?.id || allIdols[0]?.id)) {
-      setPublishIdol(enabled[0]?.id || allIdols[0]?.id || "");
+    if (!sourceIdol && allIdols[0]?.id) {
+      setSourceIdol(allIdols[0].id);
     }
-    if (!sourceIdol && (enabled[0]?.id || allIdols[0]?.id)) {
-      setSourceIdol(enabled[0]?.id || allIdols[0]?.id || "");
-    }
-  }, [open, publishIdol, sourceIdol, enabled.length, allIdols.length]);
+  }, [open, sourceIdol, allIdols.length]);
 
   useEffect(() => {
     if (open && tab === "sources") {
@@ -244,53 +170,14 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
     }
   }, [open, tab]);
 
-  const handlePublish = async (event: Event) => {
-    event.preventDefault();
-    setPublishMessage("");
-    const text = publishText.trim();
-    if (!publishIdol || !text) {
-      setPublishMessage("请选择偶像并填写动态正文");
-      return;
-    }
-    const lines = publishMedia
-      .split(/\n+/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const invalid = lines.find((url) => !/^https?:\/\//i.test(url));
-    if (invalid) {
-      setPublishMessage("媒体链接必须以 http:// 或 https:// 开头");
-      return;
-    }
-    const media: FeedMedia[] = [];
-    for (const line of lines) {
-      const video = parseVideoLink(line);
-      media.push(video || { type: "image", url: line });
-    }
-    const originalUrl = publishUrl.trim();
-    const originalVideo = originalUrl ? parseVideoLink(originalUrl) : null;
-    if (originalVideo && !media.some((item) => item.type === "video" && item.url === originalVideo.url)) {
-      media.unshift(originalVideo);
-    }
-    setPublishBusy(true);
-    const ok = await publishFeedPost({
-      idolId: publishIdol,
-      platform: publishPlatform,
-      textContent: text,
-      media: media.slice(0, 9),
-      originalUrl,
-      isPinned: publishPinned,
-    });
-    setPublishBusy(false);
-    if (ok) {
-      setPublishText("");
-      setPublishMedia("");
-      setPublishUrl("");
-      setPublishPinned(false);
-      setPublishMessage("已上墙，动态流正在刷新");
-    }
+  const resetSourceForm = () => {
+    setEditingSourceId("");
+    setSourceName("");
+    setSourceUrl("");
+    setSourceMessage("");
   };
 
-  const handleAddSource = async (event: Event) => {
+  const handleSaveSource = async (event: Event) => {
     event.preventDefault();
     setSourceMessage("");
     if (!sourceIdol) {
@@ -307,17 +194,22 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
       setSourceMessage("Feed 地址必须以 http:// 或 https:// 开头");
       return;
     }
+    const existing = editingSourceId
+      ? feedSources.value.find((source) => source.id === editingSourceId) || null
+      : null;
     const idolName = findIdol(sourceIdol)?.name || sourceIdol;
     const name = sourceName.trim()
       || `${idolName} · ${SOURCE_PLATFORM_LABELS[sourcePlatform] || sourcePlatform}`;
     setSourceBusy(true);
     const { source: saved, error } = await saveFeedSourceWithError({
+      ...(editingSourceId ? { id: editingSourceId } : {}),
       idolId: sourceIdol,
       platform: sourcePlatform,
       name,
       feedUrl,
       format: sourceFormat,
-      enabled: true,
+      // 编辑时保留原启停状态，避免保存即被动重新启用。
+      enabled: existing?.enabled ?? true,
     });
     if (!saved) {
       // Toast 会被后续操作顶掉，错误原因必须留在表单里。
@@ -325,16 +217,21 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
       setSourceBusy(false);
       return;
     }
-    setSourceMessage("已保存，正在同步…");
-    const synced = await syncFeedSources(saved.id);
+    resetSourceForm();
+    // 只有新增源或 Feed 地址发生变化时才需要重新拉取；仅改名无需同步。
+    if (!existing || existing.feedUrl !== feedUrl) {
+      setSourceMessage("已保存，正在同步…");
+      const synced = await syncFeedSources(saved.id);
+      setSourceBusy(false);
+      setSourceMessage(
+        synced
+          ? "订阅源已保存并完成同步"
+          : "订阅源已保存，但同步失败，可在上方列表查看原因后重试",
+      );
+      return;
+    }
     setSourceBusy(false);
-    setSourceName("");
-    setSourceUrl("");
-    setSourceMessage(
-      synced
-        ? "订阅源已保存并完成同步"
-        : "订阅源已保存，但同步失败，可在上方列表查看原因后重试",
-    );
+    setSourceMessage("订阅源已更新");
   };
 
   const handleSourceUrlChange = (value: string) => {
@@ -343,6 +240,16 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
       setSourcePlatform("youtube");
       setSourceFormat("atom");
     }
+  };
+
+  const handleEditSource = (source: (typeof feedSources.value)[number]) => {
+    setEditingSourceId(source.id);
+    setSourceIdol(source.idolId);
+    setSourcePlatform(source.platform);
+    setSourceName(source.name);
+    setSourceUrl(source.feedUrl);
+    setSourceFormat(source.format);
+    setSourceMessage("");
   };
 
   const handleToggleSource = (source: (typeof feedSources.value)[number]) => {
@@ -469,23 +376,13 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
     <BottomSheet
       open={open}
       title="动态与偶像管理"
-      subtitle="录入动态、挂接订阅源，或为星光阵容添加新偶像"
+      subtitle="挂接订阅源，或为星光阵容添加新偶像"
       onClose={onClose}
       tier="nested"
       tall
       class="feed-manage-sheet"
     >
       <div class="feed-manage-tabs" role="tablist" aria-label="动态管理分类">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "publish" ? "true" : "false"}
-          class={`feed-manage-tab${tab === "publish" ? " is-active" : ""}`}
-          onClick={() => setTab("publish")}
-        >
-          <Send size={15} strokeWidth={1.5} aria-hidden="true" />
-          发布动态
-        </button>
         <button
           type="button"
           role="tab"
@@ -507,90 +404,6 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
           偶像阵容
         </button>
       </div>
-
-      {tab === "publish" ? (
-        <form class="feed-manage-form" onSubmit={handlePublish}>
-          <div class="feed-form-row">
-            <label class="field">
-              <span class="field-label">所属偶像</span>
-              <select
-                class="select"
-                value={publishIdol}
-                onChange={(event) => setPublishIdol((event.currentTarget as HTMLSelectElement).value)}
-              >
-                {enabled.map((idol) => (
-                  <option key={idol.id} value={idol.id}>{idol.name}</option>
-                ))}
-              </select>
-            </label>
-            <label class="field">
-              <span class="field-label">平台</span>
-              <select
-                class="select"
-                value={publishPlatform}
-                onChange={(event) => setPublishPlatform((event.currentTarget as HTMLSelectElement).value as FeedPlatform)}
-              >
-                <option value="instagram">Instagram</option>
-                <option value="x">X</option>
-                <option value="weibo">微博</option>
-                <option value="youtube">YouTube</option>
-                <option value="bilibili">B站</option>
-              </select>
-            </label>
-          </div>
-
-          <label class="field">
-            <span class="field-label">动态正文</span>
-            <textarea
-              class="textarea"
-              value={publishText}
-              maxLength={10000}
-              placeholder="写下这条营业动态，话题用 # 标记"
-              onInput={(event) => setPublishText((event.currentTarget as HTMLTextAreaElement).value)}
-            />
-          </label>
-
-          <label class="field">
-            <span class="field-label">图片 / 视频链接（每行一条，最多 9 条）</span>
-            <textarea
-              class="textarea feed-manage-textarea-sm"
-              value={publishMedia}
-              placeholder="https://example.com/photo-1.jpg&#10;https://www.youtube.com/watch?v=..."
-              onInput={(event) => setPublishMedia((event.currentTarget as HTMLTextAreaElement).value)}
-            />
-          </label>
-
-          <label class="field">
-            <span class="field-label">原帖链接（可选）</span>
-            <input
-              class="input"
-              type="url"
-              inputMode="url"
-              value={publishUrl}
-              placeholder="https://weibo.com/..."
-              onInput={(event) => setPublishUrl((event.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
-
-          <label class="feed-checkbox-row">
-            <input
-              type="checkbox"
-              checked={publishPinned}
-              onChange={(event) => setPublishPinned((event.currentTarget as HTMLInputElement).checked)}
-            />
-            <span>置顶这条动态</span>
-          </label>
-
-          {publishMessage ? (
-            <p class="feed-manage-message" role="status">{publishMessage}</p>
-          ) : null}
-
-          <Button type="submit" variant="primary" block loading={publishBusy}>
-            <Send size={16} strokeWidth={1.5} aria-hidden="true" />
-            立即上墙
-          </Button>
-        </form>
-      ) : null}
 
       {tab === "sources" ? (
         <div class="feed-manage-sources">
@@ -636,6 +449,14 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
                     <button
                       type="button"
                       class="icon-btn"
+                      aria-label={`编辑订阅源 ${source.name}`}
+                      onClick={() => handleEditSource(source)}
+                    >
+                      <Pencil size={15} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
                       aria-label={`删除订阅源 ${source.name}`}
                       onClick={() => void handleDeleteSource(source.id, source.name)}
                     >
@@ -647,13 +468,18 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
             </ul>
           )}
 
-          <form class="feed-manage-form is-compact" onSubmit={handleAddSource}>
-            <h3>添加订阅源</h3>
+          <form class="feed-manage-form is-compact" onSubmit={handleSaveSource}>
+            <div class="feed-manage-form-head">
+              <h3>{editingSourceId ? "编辑订阅源" : "添加订阅源"}</h3>
+              {editingSourceId ? (
+                <button type="button" class="section-link" onClick={resetSourceForm}>取消编辑</button>
+              ) : null}
+            </div>
             <div class="feed-form-row">
               <label class="field">
                 <span class="field-label">偶像</span>
                 <select class="select" value={sourceIdol} onChange={(event) => setSourceIdol((event.currentTarget as HTMLSelectElement).value)}>
-                  {enabled.map((idol) => <option key={idol.id} value={idol.id}>{idol.name}</option>)}
+                  {allIdols.map((idol) => <option key={idol.id} value={idol.id}>{idol.name}</option>)}
                 </select>
               </label>
               <label class="field">
@@ -685,8 +511,10 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
             </label>
             {sourceMessage ? <p class="feed-manage-message" role="status">{sourceMessage}</p> : null}
             <Button type="submit" variant="primary" block loading={sourceBusy}>
-              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-              保存订阅源
+              {editingSourceId
+                ? <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
+                : <Plus size={16} strokeWidth={1.5} aria-hidden="true" />}
+              {editingSourceId ? "保存修改" : "保存订阅源"}
             </Button>
           </form>
 

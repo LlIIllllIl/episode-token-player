@@ -355,6 +355,7 @@ function mapPostRow(row) {
     isPinned: Number(row.isPinned) === 1 || row.isPinned === true,
     sourceKind: String(row.sourceKind || "manual"),
     sourceId: row.sourceId ? String(row.sourceId) : null,
+    sourceName: String(row.sourceName || ""),
     publishedAt: Number(row.publishedAt || 0),
     fetchedAt: Number(row.fetchedAt || 0),
     createdAt: Number(row.createdAt || 0),
@@ -575,58 +576,6 @@ function createIdolFeedStore({
     }
   }
 
-  async function insertPost(executor, item, createdAt) {
-    await executor.execute(
-      `INSERT INTO idol_feed_posts (
-        id, idol_id, platform, external_post_id, author_handle, author_name,
-        author_avatar_url, text_content, media_json, hashtags_json, original_url,
-        location_label, like_count, comment_count, repost_count, is_pinned,
-        source_kind, source_id, published_at, fetched_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE
-        author_handle = VALUES(author_handle),
-        author_name = VALUES(author_name),
-        author_avatar_url = VALUES(author_avatar_url),
-        text_content = VALUES(text_content),
-        media_json = VALUES(media_json),
-        hashtags_json = VALUES(hashtags_json),
-        original_url = VALUES(original_url),
-        location_label = VALUES(location_label),
-        like_count = VALUES(like_count),
-        comment_count = VALUES(comment_count),
-        repost_count = VALUES(repost_count),
-        is_pinned = VALUES(is_pinned),
-        source_kind = VALUES(source_kind),
-        published_at = VALUES(published_at),
-        fetched_at = VALUES(fetched_at),
-        updated_at = VALUES(updated_at)`,
-      [
-        item.id,
-        item.idolId,
-        item.platform,
-        item.externalPostId,
-        item.authorHandle,
-        item.authorName,
-        item.authorAvatarUrl,
-        item.textContent,
-        JSON.stringify(item.media),
-        JSON.stringify(item.hashtags),
-        item.originalUrl,
-        item.locationLabel,
-        item.likeCount,
-        item.commentCount,
-        item.repostCount,
-        item.isPinned ? 1 : 0,
-        item.sourceKind,
-        item.sourceId || null,
-        item.publishedAt,
-        item.fetchedAt,
-        createdAt,
-        item.updatedAt,
-      ],
-    );
-  }
-
   async function getPost(id) {
     const key = String(id || "").trim().toLowerCase();
     if (!ID_PATTERN.test(key)) {
@@ -663,8 +612,8 @@ function createIdolFeedStore({
     const keyword = String(q || "").trim().slice(0, 100);
     if (keyword) {
       const like = `%${escapeLike(keyword)}%`;
-      where.push("(text_content LIKE ? ESCAPE '\\\\' OR author_name LIKE ? ESCAPE '\\\\' OR hashtags_json LIKE ? ESCAPE '\\\\')");
-      params.push(like, like, like);
+      where.push("(text_content LIKE ? ESCAPE '\\\\' OR author_name LIKE ? ESCAPE '\\\\' OR hashtags_json LIKE ? ESCAPE '\\\\' OR source_id IN (SELECT id FROM idol_feed_sources WHERE name LIKE ? ESCAPE '\\\\'))");
+      params.push(like, like, like, like);
     }
     const cursorData = decodeCursor(cursor);
     if (cursorData) {
@@ -695,6 +644,22 @@ function createIdolFeedStore({
     );
     const hasMore = (rows || []).length > safeLimit;
     const items = (rows || []).slice(0, safeLimit).map(mapPostRow);
+    // 动态展示名以订阅源配置名称为准：一次批量补齐本页命中的订阅源名称，
+    // 避免前端为每张卡片单独查源，也避免改名后展示名滞后。
+    const sourceIds = [...new Set(items.map((item) => item.sourceId).filter(Boolean))];
+    if (sourceIds.length > 0) {
+      const placeholders = sourceIds.map(() => "?").join(", ");
+      const [sourceRows] = await pool.execute(
+        `SELECT id, name FROM idol_feed_sources WHERE id IN (${placeholders})`,
+        sourceIds,
+      );
+      const sourceNameById = new Map(
+        (sourceRows || []).map((row) => [String(row.id), String(row.name || "")]),
+      );
+      for (const item of items) {
+        item.sourceName = item.sourceId ? sourceNameById.get(item.sourceId) || "" : "";
+      }
+    }
 
     // totalStored 表示整个动态库的存量，不受当前筛选影响；
     // 前端据此区分“动态库为空”与“筛选结果为空”。
@@ -706,19 +671,6 @@ function createIdolFeedStore({
       nextCursor: hasMore && items.length > 0 ? encodeCursor(items[items.length - 1]) : null,
       totalStored: Number(countRows?.[0]?.count || 0),
     };
-  }
-
-  async function upsertPost(input, options = {}) {
-    const normalized = normalizePostInput(input, { now, ...options });
-    normalized.updatedAt = Number(now());
-    const existing = await getPost(normalized.id);
-    const createdAt = existing?.createdAt || normalized.updatedAt;
-    await insertPost(pool, normalized, createdAt);
-    const saved = await getPost(normalized.id);
-    if (!saved) {
-      throw new Error("动态写入后未能读取");
-    }
-    return saved;
   }
 
   async function ingest(items, {
@@ -1056,7 +1008,6 @@ function createIdolFeedStore({
     removePost,
     removeSource,
     updateSourceStatus,
-    upsertPost,
     upsertSource,
   };
 }

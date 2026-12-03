@@ -380,6 +380,32 @@ test("分页只在确实存在下一页时返回游标", async () => {
   assert.equal(exact.nextCursor, null, "刚好整页时不应再发空请求");
 });
 
+test("动态列表批量附带订阅源配置名称，未关联订阅源时保持为空", async () => {
+  const rssRow = postRow({
+    id: "b".repeat(64),
+    sourceKind: "rss",
+    sourceId: "source-1",
+  });
+  const manualRow = postRow({
+    id: "c".repeat(64),
+    sourceKind: "manual",
+    sourceId: null,
+  });
+  const fake = createFakePool({
+    rows: [rssRow, manualRow],
+    count: 2,
+    sourceRows: [{ id: "source-1", name: "微博 · 汪苏泷工作室" }],
+  });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+  await store.initialize();
+
+  const page = await store.list({ limit: 20 });
+  assert.equal(page.items[0].sourceName, "微博 · 汪苏泷工作室", "RSS 动态应展示订阅源名称");
+  assert.equal(page.items[1].sourceName, "", "手动 / Webhook 动态不应伪造订阅源名称");
+  const sourceCall = fake.calls.find((call) => /FROM idol_feed_sources WHERE id IN/.test(call.sql || ""));
+  assert.ok(sourceCall, "应一次批量查询本页命中的订阅源，避免逐条查询");
+});
+
 test("动态批量入库区分新增、更新与跳过，并支持删除", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   const fake = createFakePool({ insertResults: [1, 2, 0] });
@@ -403,14 +429,8 @@ test("动态批量入库区分新增、更新与跳过，并支持删除", async
   assert.match(updateSql.sql, /text_content = VALUES\(text_content\)/, "默认入库仍允许更新已有动态");
   assert.doesNotMatch(updateSql.sql, /INSERT IGNORE/, "skipExisting=false 必须保留 upsert 语义");
 
-  const post = await store.upsertPost({
-    idolId: "sulong",
-    platform: "weibo",
-    textContent: "单条手动动态",
-    externalPostId: "wb-1",
-  });
-  assert.equal(post.textContent, "单条手动动态");
-  assert.equal(await store.removePost(post.id), true);
+  const insertedId = computePostId("sulong", "instagram", "ig-1");
+  assert.equal(await store.removePost(insertedId), true);
   await assert.rejects(() => store.removePost("bad-id"), /动态编号/);
 });
 

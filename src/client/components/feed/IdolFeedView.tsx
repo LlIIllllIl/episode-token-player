@@ -150,7 +150,7 @@ export function IdolFeedView() {
           <strong>{emptyLibrary ? "动态流还是空的" : "这组筛选暂时没有匹配动态"}</strong>
           <p>
             {emptyLibrary
-              ? "录入第一条动态，或添加一个 RSS / Atom / JSON 订阅源（支持 YouTube 官方 Feed 与 B站），动态流就会亮起来。"
+              ? "添加一个 RSS / Atom / JSON 订阅源（支持 YouTube 官方 Feed 与 B站），同步后动态流就会亮起来。"
               : "换个偶像、平台或关键词，或清除筛选后再看看。"}
           </p>
           <div class="feed-empty-actions">
@@ -163,7 +163,7 @@ export function IdolFeedView() {
               {emptyLibrary
                 ? <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
                 : <Settings2 size={15} strokeWidth={1.5} aria-hidden="true" />}
-              {emptyLibrary ? "录入动态" : "管理动态"}
+              {emptyLibrary ? "添加订阅源" : "管理动态"}
             </button>
           </div>
         </section>

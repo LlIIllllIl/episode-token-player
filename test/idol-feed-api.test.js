@@ -52,10 +52,6 @@ function createDeps() {
         calls.push(["feed:list", query]);
         return { items: [POST], nextCursor: "cursor-1", totalStored: 1 };
       },
-      async upsertPost(input) {
-        calls.push(["feed:upsert", input]);
-        return { ...POST, ...input, id: "e".repeat(64) };
-      },
       async removePost(id) {
         calls.push(["feed:remove", id]);
         return true;
@@ -126,7 +122,6 @@ test("多偶像与动态接口全部要求鉴权", async () => {
       ["PUT", "/api/idols"],
       ["DELETE", `/api/idols/${IDOL.id}`],
       ["GET", "/api/idol-feed"],
-      ["POST", "/api/idol-feed/items"],
       ["DELETE", `/api/idol-feed/items/${POST.id}`],
       ["POST", "/api/idol-feed/ingest"],
       ["GET", "/api/idol-feed/sources"],
@@ -179,14 +174,6 @@ test("偶像 CRUD 与动态流查询按契约工作", async () => {
       cursor: "c1",
       limit: 5,
     });
-
-    const item = await fetch(`${origin}/api/idol-feed/items`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ idolId: "sulong", platform: "x", textContent: "手动动态" }),
-    });
-    assert.equal(item.status, 200);
-    assert.equal((await item.json()).item.textContent, "手动动态");
 
     const deleteItem = await fetch(`${origin}/api/idol-feed/items/${POST.id}`, {
       method: "DELETE",
@@ -408,7 +395,7 @@ test("图片代理在 Bearer 鉴权之前按签名放行 GET/HEAD，其他方法
   });
 });
 
-test("动态列表与单条写入把受保护图床改写为签名代理地址", async () => {
+test("动态列表把受保护图床改写为签名代理地址", async () => {
   const proxiedPost = {
     ...POST,
     media: [{
@@ -422,9 +409,6 @@ test("动态列表与单条写入把受保护图床改写为签名代理地址",
     idolFeedStore: {
       async list() {
         return { items: [proxiedPost], nextCursor: null, totalStored: 1 };
-      },
-      async upsertPost(input) {
-        return { ...proxiedPost, ...input };
       },
     },
   }, async (origin) => {
@@ -445,16 +429,6 @@ test("动态列表与单条写入把受保护图床改写为签名代理地址",
       new URL(data.items[0].media[0].url, origin).searchParams.get("url"),
       "https://tvax2.sinaimg.cn/a.jpg",
     );
-
-    const created = await fetch(`${origin}/api/idol-feed/items`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ idolId: "sulong", platform: "x", textContent: "新动态" }),
-    });
-    assert.equal(created.status, 200);
-    const item = (await created.json()).item;
-    assert.match(item.media[0].url, /^\/api\/idol-feed\/media-proxy\?url=/);
-    assert.match(item.authorAvatarUrl, /^\/api\/idol-feed\/media-proxy\?url=/);
   });
 });
 

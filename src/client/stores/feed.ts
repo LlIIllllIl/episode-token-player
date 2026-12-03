@@ -10,7 +10,6 @@ import type {
   ChatMode,
   FeedPage,
   FeedPlatform,
-  FeedPostInput,
   FeedSourceFormat,
   FeedViewMode,
   IdolFeedPost,
@@ -77,7 +76,7 @@ export const feedDisplayPosts = computed<IdolFeedPost[]>(() => {
       return false;
     }
     if (keyword) {
-      const haystack = `${post.textContent} ${post.hashtags.join(" ")} ${post.authorName} ${post.authorHandle} ${post.locationLabel}`.toLowerCase();
+      const haystack = `${post.textContent} ${post.hashtags.join(" ")} ${post.sourceName || ""} ${post.authorName} ${post.authorHandle} ${post.locationLabel}`.toLowerCase();
       if (!haystack.includes(keyword)) {
         return false;
       }
@@ -266,19 +265,19 @@ export function loadMoreFeed(): void {
   void loadFeed({ reset: false });
 }
 
-export async function publishFeedPost(input: FeedPostInput): Promise<boolean> {
-  try {
-    const data = await apiRequest<{ item: IdolFeedPost }>("/api/idol-feed/items", {
-      method: "POST",
-      body: input,
-    });
-    await loadFeed();
-    showToast(`已上墙：${data.item?.authorName || "新动态"}`, "ok");
-    return true;
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : "发布动态失败", "warn");
-    return false;
-  }
+/**
+ * 动态展示名：订阅源同步的动态优先展示订阅源配置的名称，
+ * 未关联订阅源的动态才回退到偶像名 / 原始作者名。
+ */
+export function feedPostDisplayName(post: IdolFeedPost): string {
+  return String(
+    post.sourceName
+    || feedSources.value.find((source) => source.id === post.sourceId)?.name
+    || findIdol(post.idolId)?.name
+    || post.authorName
+    || post.authorHandle
+    || "偶像",
+  );
 }
 
 export async function deleteFeedPost(id: string): Promise<boolean> {
@@ -342,6 +341,10 @@ export async function saveFeedSourceWithError(input: FeedSourceInput): Promise<F
       ...feedSources.value.filter((source) => source.id !== data.item.id),
       data.item,
     ];
+    // 订阅源改名后立即刷新已加载动态的展示名，无需等下一次整页拉取。
+    feedPosts.value = feedPosts.value.map((post) => (
+      post.sourceId === data.item.id ? { ...post, sourceName: data.item.name } : post
+    ));
     showToast(input.id ? "订阅源已更新" : "订阅源已添加", "ok");
     return { source: data.item, error: "" };
   } catch (error) {

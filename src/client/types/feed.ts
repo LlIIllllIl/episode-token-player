@@ -38,6 +38,8 @@ export interface IdolFeedPost {
   isPinned: boolean;
   sourceKind: "manual" | "webhook" | "rss";
   sourceId?: string | null;
+  /** 订阅源配置的名称；同步自 RSS 的动态优先用它作为展示名。 */
+  sourceName?: string;
   publishedAt: number;
   fetchedAt: number;
   createdAt?: number;
@@ -74,19 +76,6 @@ export interface FeedQuery {
   q?: string;
   cursor?: string | null;
   limit?: number;
-}
-
-export interface FeedPostInput {
-  idolId: string;
-  platform: FeedPlatform;
-  textContent: string;
-  media?: FeedMedia[];
-  hashtags?: string[];
-  originalUrl?: string;
-  locationLabel?: string;
-  publishedAt?: number;
-  isPinned?: boolean;
-  externalPostId?: string;
 }
 
 export interface SavedFeedPost extends IdolFeedPost {

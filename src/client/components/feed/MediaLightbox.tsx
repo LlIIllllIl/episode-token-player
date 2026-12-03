@@ -13,6 +13,7 @@ import { acquireScrollLock } from "../../services/scrollLock";
 import { findIdol } from "../../stores/idols";
 import {
   feedLikeCount,
+  feedPostDisplayName,
   formatFeedCount,
   isFeedLiked,
   openFeedChat,
@@ -38,6 +39,7 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
   const [index, setIndex] = useState(startIndex);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const idol = findIdol(post.idolId);
+  const displayName = feedPostDisplayName(post);
   const media = post.media;
   const current = media[Math.max(0, Math.min(index, media.length - 1))] || null;
   const saved = isFeedPostSaved(post.id);
@@ -88,7 +90,7 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
             <PlatformMark platform={post.platform} size={13} />
             {platformLabel(post.platform)}
           </span>
-          <span class="feed-lightbox-title">{idol?.name || post.authorName}</span>
+          <span class="feed-lightbox-title">{displayName}</span>
           <span class="feed-lightbox-time">{formatRelativeTime(post.publishedAt)}</span>
           <button
             ref={closeRef}
@@ -106,11 +108,11 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
             <FeedMedia
               media={current}
               platform={post.platform}
-              idolName={idol?.name || post.authorName || "偶像"}
+              idolName={displayName}
               class="is-lightbox"
               eager
               autoPlayVideo
-              alt={current.alt || `${idol?.name || "偶像"}画报`}
+              alt={current.alt || `${displayName}画报`}
             />
           ) : (
             <div class="feed-lightbox-quote">

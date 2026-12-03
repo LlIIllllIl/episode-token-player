@@ -18,9 +18,9 @@
 - **多偶像 / 多平台聚合**：支持自定义偶像档案，聚合微博、B 站、YouTube、X、Instagram 5 个平台的动态；提供时间轴与画报双视图、按偶像/平台/关键词筛选，以及浏览器本地收藏。
 - **安全富文本与内联媒体**：动态正文、话题标签与链接均采用纯 DOM 构建（零 `innerHTML`）；YouTube 与 B 站链接支持单实例内联播放。
 - **多元采集方式**：
-  - 支持在前端手动发布单条动态；
   - 支持外部爬虫 / 自动化工具通过 Webhook 批量推送（`POST /api/idol-feed/ingest`，可配置独立 `IDOL_FEED_INGEST_TOKEN`）；
-  - 支持配置 RSS / Atom / JSON Feed 订阅源自动同步（含 30 天图文动态窗口，支持通过内网白名单对接自建 RSSHub；删除订阅源时在同一 MySQL 事务内级联清理该源同步的动态）。
+  - 支持新增、编辑、启停与删除 RSS / Atom / JSON Feed 订阅源并自动同步（含 30 天图文动态窗口，支持通过内网白名单对接自建 RSSHub；删除订阅源时在同一 MySQL 事务内级联清理该源同步的动态）；
+  - 动态流卡片优先展示订阅源配置的名称，而非偶像名，便于区分同一偶像的多个来源。
 - **内建防盗链图床与微博视频代理**：
   - `GET /api/idol-feed/media-proxy` 采用 HMAC-SHA256 确定性签名与严格图床域名白名单（微博、B 站、Instagram、X、YouTube 图床），在接口响应层透明重写外链图片地址而不篡改数据库原值，自动注入合法 `Referer` 与浏览器 `User-Agent`，彻底解决微博/B 站外链防盗链裂图问题。
   - `GET /api/idol-feed/video-proxy` 针对微博 RSS 视频提供独立 HMAC 签名与按需流式 `Range` / `206` 代理：自动向对应订阅源刷新最新视频直链并做内存 TTL 缓存与并发去重，在站内原生 `<video>` 直接播放（不修改数据库原值，也保留原帖跳转兜底）。
@@ -186,6 +186,7 @@ npm test              # 运行全量 node:test 测试套件（含 API、安全�
 
 1. **订阅源同步与 SSRF 防护**
    - 订阅源支持标准 RSS 2.0、Atom 与 JSON Feed，单次同步默认抓取最近 30 天内的图文动态。
+   - 可在动态管理面板新增、编辑、启停与删除订阅源；修改名称后动态流卡片会立即使用新的订阅源名称展示。
    - 同步器内置严格的 SSRF 校验：默认拦截所有回环、私网与链路本地地址，并会对重定向链路逐跳复验 DNS 解析结果。
    - 如需对接同机或内网自建的 RSSHub（例如监听在 `127.0.0.1:1200`），可在 `.runtime.env` 中显式配置白名单：
      ```dotenv
@@ -196,7 +197,7 @@ npm test              # 运行全量 node:test 测试套件（含 API、安全�
 
 2. **内建防盗链图片代理（开箱即用）**
    - 微博（`sinaimg.cn` / `sinaimg.com`）、B 站（`hdslb.com` / `biliimg.com`）等图床对外部页面存在严格的 `Referer` 与 `User-Agent` 防盗链校验，浏览器直接加载外链会出现 403 裂图。
-   - 后端默认启用 `/api/idol-feed/media-proxy`：在 `GET /api/idol-feed` 与 `POST /api/idol-feed/items` 返回响应时，对命中白名单（`sinaimg.cn`、`sinaimg.com`、`hdslb.com`、`biliimg.com`、`cdninstagram.com`、`fbcdn.net`、`pbs.twimg.com`、`ytimg.com`）的图片地址自动附带基于 `PLAYER_TOKEN` 派生的 HMAC-SHA256 确定性签名，**不修改 MySQL 原始图片地址**，存量动态也会立即生效。
+   - 后端默认启用 `/api/idol-feed/media-proxy`：在 `GET /api/idol-feed` 返回响应时，对命中白名单（`sinaimg.cn`、`sinaimg.com`、`hdslb.com`、`biliimg.com`、`cdninstagram.com`、`fbcdn.net`、`pbs.twimg.com`、`ytimg.com`）的图片地址自动附带基于 `PLAYER_TOKEN` 派生的 HMAC-SHA256 确定性签名，**不修改 MySQL 原始图片地址**，存量动态也会立即生效。
    - 代理接口拒绝非图片响应、拒绝 `image/svg+xml`、限制单图最大 10MB、限制重定向次数并逐跳防 SSRF，且设置长效浏览器缓存。
    - 若你部署了独立的外部图片反代，可设置 `IDOL_FEED_MEDIA_PROXY_BASE`（如 `https://img-proxy.example.com/?url=`）优先使用外部代理。
 
@@ -280,7 +281,6 @@ DELETE /api/idols/:id                                                    # 删�
 GET /api/idol-feed?idolId=all&platform=all&limit=20                      # 分页读取动态流（支持 q / cursor，自动重写签名媒体代理）
 GET /api/idol-feed/media-proxy?url=图床URL&sig=签名                      # HMAC 签名防盗链图床代理（支持 GET / HEAD）
 GET /api/idol-feed/video-proxy?postId=动态ID&sig=签名                    # HMAC 签名微博视频流式 Range 代理（支持 GET / HEAD）
-POST /api/idol-feed/items                                                # 手动发布或更新单条动态
 DELETE /api/idol-feed/items/:id                                          # 删除单条动态
 POST /api/idol-feed/ingest                                               # Webhook 批量推送动态（单次最多 50 条）
 GET /api/idol-feed/sources                                               # 列出动态订阅源（RSS / Atom / JSON）

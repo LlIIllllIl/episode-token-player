@@ -1,6 +1,6 @@
 import { ExternalLink, MessageCircle, Pin, Star } from "lucide-preact";
 import { findIdol } from "../../stores/idols";
-import { openFeedChat, toggleFeedSaved } from "../../stores/feed";
+import { feedPostDisplayName, openFeedChat, toggleFeedSaved } from "../../stores/feed";
 import { isFeedPostSaved } from "../../stores/journal";
 import { plainFeedSummary } from "../../services/feedRichText";
 import { formatRelativeTime } from "../../utils/time";
@@ -16,6 +16,7 @@ export interface FeedLookbookCardProps {
 
 export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
   const idol = findIdol(post.idolId);
+  const displayName = feedPostDisplayName(post);
   const saved = isFeedPostSaved(post.id);
   const cover = post.media[0];
   const videoUrl = cover?.type === "video" ? safeExternalUrl(cover.url) : "";
@@ -35,7 +36,7 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
       <button
         type="button"
         class="feed-lookbook-open"
-        aria-label={`打开 ${idol?.name || post.authorName} 的画报动态`}
+        aria-label={`打开 ${displayName} 的画报动态`}
         onClick={onOpen}
       >
         {cover ? (
@@ -43,7 +44,7 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
             <FeedMedia
               media={cover}
               platform={post.platform}
-              idolName={idol?.name || post.authorName || "偶像"}
+              idolName={displayName}
               interactive={false}
               eager={false}
             />
@@ -57,7 +58,7 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
         <span class="feed-lookbook-copy">
           <span class="feed-lookbook-text">{plainFeedSummary(post.textContent)}</span>
           <span class="feed-lookbook-meta">
-            <span>{idol?.name || post.authorName}</span>
+            <span>{displayName}</span>
             <span>{platformLabel(post.platform)}</span>
           </span>
         </span>

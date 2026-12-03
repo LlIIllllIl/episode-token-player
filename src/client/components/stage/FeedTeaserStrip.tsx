@@ -4,10 +4,10 @@ import {
   feedDisplayPosts,
   feedLoaded,
   feedLoading,
+  feedPostDisplayName,
   loadFeed,
 } from "../../stores/feed";
 import { plainFeedSummary } from "../../services/feedRichText";
-import { findIdol } from "../../stores/idols";
 import { setRoute } from "../../stores/router";
 import { formatRelativeTime } from "../../utils/time";
 import { PlatformMark } from "../primitives/PlatformMark";
@@ -42,33 +42,30 @@ export function FeedTeaserStrip() {
       </div>
 
       <div class="feed-teaser-list">
-        {posts.map((post) => {
-          const idol = findIdol(post.idolId);
-          return (
-            <button
-              key={post.id}
-              type="button"
-              class="feed-teaser-card"
-              onClick={() => setRoute("feed")}
-            >
-              <span class="feed-teaser-head">
-                <span class={`feed-platform is-${post.platform}`} aria-hidden="true">
-                  <PlatformMark platform={post.platform} />
-                </span>
-                <span class="feed-teaser-author">
-                  <strong>{idol?.name || post.authorName}</strong>
-                  <small>{formatRelativeTime(post.publishedAt)}</small>
-                </span>
-                {post.isPinned ? <span class="badge is-foil">置顶</span> : null}
+        {posts.map((post) => (
+          <button
+            key={post.id}
+            type="button"
+            class="feed-teaser-card"
+            onClick={() => setRoute("feed")}
+          >
+            <span class="feed-teaser-head">
+              <span class={`feed-platform is-${post.platform}`} aria-hidden="true">
+                <PlatformMark platform={post.platform} />
               </span>
-              <span class="feed-teaser-text">{plainFeedSummary(post.textContent)}</span>
-              <span class="feed-teaser-foot">
-                <span>{post.locationLabel || "舞台幕后"}</span>
-                <span class="feed-teaser-open">阅读全文</span>
+              <span class="feed-teaser-author">
+                <strong>{feedPostDisplayName(post)}</strong>
+                <small>{formatRelativeTime(post.publishedAt)}</small>
               </span>
-            </button>
-          );
-        })}
+              {post.isPinned ? <span class="badge is-foil">置顶</span> : null}
+            </span>
+            <span class="feed-teaser-text">{plainFeedSummary(post.textContent)}</span>
+            <span class="feed-teaser-foot">
+              <span>{post.locationLabel || "舞台幕后"}</span>
+              <span class="feed-teaser-open">阅读全文</span>
+            </span>
+          </button>
+        ))}
       </div>
     </section>
   );

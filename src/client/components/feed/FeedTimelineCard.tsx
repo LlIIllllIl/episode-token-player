@@ -9,6 +9,7 @@ import {
 import { findIdol } from "../../stores/idols";
 import {
   feedLikeCount,
+  feedPostDisplayName,
   formatFeedCount,
   isFeedLiked,
   openFeedChat,
@@ -32,6 +33,7 @@ export interface FeedTimelineCardProps {
 
 export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
   const idol = findIdol(post.idolId);
+  const displayName = feedPostDisplayName(post);
   const [expanded, setExpanded] = useState(false);
   const saved = isFeedPostSaved(post.id);
   const liked = isFeedLiked(post.id);
@@ -49,20 +51,20 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
     <article
       class={`feed-card${post.isPinned ? " is-pinned" : ""}`}
       style={{ "--feed-accent": idol?.theme.accentColor || "var(--accent-primary)" } as Record<string, string>}
-      aria-label={`${idol?.name || post.authorName} 在 ${platformLabel(post.platform)} 发布的动态`}
+      aria-label={`${displayName} 在 ${platformLabel(post.platform)} 发布的动态`}
     >
       <header class="feed-card-head">
         <span class="feed-card-avatar" aria-hidden="true">
           <ImageWithFallback
             src={idol?.mascotAvatarUrl || post.authorAvatarUrl}
             alt=""
-            fallbackLabel={idol?.name || post.authorName}
+            fallbackLabel={displayName}
             width={42}
             height={42}
           />
         </span>
         <div class="feed-card-author">
-          <strong>{idol?.name || post.authorName || post.authorHandle}</strong>
+          <strong>{displayName}</strong>
           <span>
             <span class={`feed-platform-tag is-${post.platform}`}>
               <PlatformMark platform={post.platform} size={12} />
@@ -134,7 +136,7 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
                 key={`${post.id}-media-${index}`}
                 media={item}
                 platform={post.platform}
-                idolName={idol?.name || post.authorName || "偶像"}
+                idolName={displayName}
                 inlineVideo
                 videoKey={`${post.id}-media-${index}`}
                 onClick={() => onOpenMedia(index)}

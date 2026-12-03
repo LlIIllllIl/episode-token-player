@@ -647,25 +647,6 @@ function createApiHandler({
       return;
     }
 
-    if (parsed.pathname === "/api/idol-feed/items") {
-      if (!idolFeedStore) {
-        sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });
-        return;
-      }
-      if (req.method !== "POST") {
-        sendMethodNotAllowed(res, ["POST"]);
-        return;
-      }
-      try {
-        const input = await readJsonBody(req, { maxBytes: 256 * 1024 });
-        const item = await idolFeedStore.upsertPost(input);
-        sendJson(res, 200, { ok: true, item: rewriteFeedPost(item) });
-      } catch (error) {
-        sendFeedError(res, error, "动态流");
-      }
-      return;
-    }
-
     if (parsed.pathname.startsWith("/api/idol-feed/items/")) {
       if (!idolFeedStore) {
         sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });

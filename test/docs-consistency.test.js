@@ -20,7 +20,9 @@ test("README 的 API 概览覆盖服务端全部路由", async () => {
   assert.ok(documented.size >= 10, `README 只解析到 ${documented.size} 个接口`);
 
   const routes = new Set();
-  for (const match of handlerSource.matchAll(/parsed\.pathname (?:===|\.startsWith\() "(\/api\/[^"]*)"/g)) {
+  // 兼容 `parsed.pathname === "..."` 与 `parsed.pathname.startsWith("...")` 两种写法：
+  // 旧正则要求 pathname 后带空格，会漏掉所有 startsWith 子路由。
+  for (const match of handlerSource.matchAll(/parsed\.pathname\s*(?:===|\.startsWith\()\s*"(\/api\/[^"]*)"/g)) {
     routes.add(match[1].replace(/\/$/, "").replace(/:.*$/, ""));
   }
   assert.ok(routes.size >= 8, `源码只解析到 ${routes.size} 个路由`);
