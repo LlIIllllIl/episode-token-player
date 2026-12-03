@@ -419,6 +419,7 @@ function createIdolFeedStore({
   pool,
   now = Date.now,
   generateSourceId,
+  allowedPrivateHosts = [],
 } = {}) {
   if (!pool) {
     throw new Error("idol feed store requires a MySQL pool");
@@ -805,7 +806,8 @@ function createIdolFeedStore({
     }
     const platform = normalizePlatform(input.platform);
     const name = cleanRequiredString(input.name, "订阅源名称", 120);
-    const url = validateFeedUrl(input.feedUrl);
+    // 默认仍拦截全部内网地址；只有显式白名单内的主机允许保存。
+    const url = validateFeedUrl(input.feedUrl, { allowedPrivateHosts });
     const format = String(input.format || "rss").trim().toLowerCase();
     if (!FORMATS.includes(format)) {
       throw validationError("订阅源格式只能是 rss、atom 或 json");

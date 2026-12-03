@@ -354,6 +354,7 @@ DETAIL_REQUEST_TIMEOUT_MS 可选，详情/播放源目录请求超时，默认 1
 SEARCH_CACHE_TTL_MS       可选，搜索结果缓存时间，默认 5 分钟
 DETAIL_CACHE_TTL_MS       可选，详情缓存时间，默认 5 分钟
 DETAIL_STALE_TTL_MS       可选，详情过期后允许先回旧值再后台刷新的窗口，默认 30 分钟；设为 0 关闭
+IDOL_FEED_ALLOWED_PRIVATE_HOSTS 可选，自建内网 RSS 主机白名单（逗号分隔，支持 host:port / host / http(s)://host:port）；默认空，严格拦截内网
 SHUTDOWN_TIMEOUT_MS       可选，优雅停机（SIGTERM 排空日志、关闭连接池）的超时上限，默认 5000ms
 ```
 

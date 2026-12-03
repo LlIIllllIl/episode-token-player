@@ -80,7 +80,11 @@ function createApp(config, dependencies = {}) {
   const idolStore = dependencies.idolStore
     || (mysqlPool ? createIdolStore({ pool: mysqlPool }) : null);
   const idolFeedStore = dependencies.idolFeedStore
-    || (mysqlPool ? createIdolFeedStore({ pool: mysqlPool }) : null);
+    || (mysqlPool ? createIdolFeedStore({
+      pool: mysqlPool,
+      // 无 config 的单元测试保持默认严格 SSRF 防护。
+      allowedPrivateHosts: config.idolFeedAllowedPrivateHosts,
+    }) : null);
   const idolFeedSyncService = dependencies.idolFeedSyncService
     || (idolFeedStore ? createIdolFeedSyncService({ store: idolFeedStore, config }) : null);
   const accessLogStore = hasAccessLogStore

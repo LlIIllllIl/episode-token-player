@@ -1,3 +1,4 @@
+import { createPortal } from "preact";
 import { useEffect, useId, useRef } from "preact/hooks";
 import { Sparkles, X } from "lucide-preact";
 import { acquireScrollLock } from "../../services/scrollLock";
@@ -76,7 +77,7 @@ export function UpdateAnnouncementModal() {
     return null;
   }
 
-  return (
+  const layer = (
     <div class="modal-layer is-announcement">
       <div
         class="sheet-scrim"
@@ -126,4 +127,7 @@ export function UpdateAnnouncementModal() {
       </section>
     </div>
   );
+
+  // 与抽屉、灯箱、Toast 共用 document.body 根层叠上下文，避免被 .app-shell 隔离。
+  return typeof document === "undefined" ? layer : createPortal(layer, document.body);
 }

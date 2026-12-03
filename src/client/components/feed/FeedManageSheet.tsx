@@ -16,6 +16,7 @@ import {
   publishFeedPost,
   removeFeedSource,
   saveFeedSource,
+  saveFeedSourceWithError,
   syncFeedSources,
 } from "../../stores/feed";
 import { confirmAction } from "../../stores/ui";
@@ -310,7 +311,7 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
     const name = sourceName.trim()
       || `${idolName} · ${SOURCE_PLATFORM_LABELS[sourcePlatform] || sourcePlatform}`;
     setSourceBusy(true);
-    const saved = await saveFeedSource({
+    const { source: saved, error } = await saveFeedSourceWithError({
       idolId: sourceIdol,
       platform: sourcePlatform,
       name,
@@ -319,6 +320,8 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
       enabled: true,
     });
     if (!saved) {
+      // Toast 会被后续操作顶掉，错误原因必须留在表单里。
+      setSourceMessage(error || "保存订阅源失败");
       setSourceBusy(false);
       return;
     }

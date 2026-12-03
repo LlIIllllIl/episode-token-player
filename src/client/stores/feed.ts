@@ -326,7 +326,13 @@ export interface FeedSourceInput {
   enabled: boolean;
 }
 
-export async function saveFeedSource(input: FeedSourceInput): Promise<IdolFeedSource | null> {
+export interface FeedSourceSaveResult {
+  source: IdolFeedSource | null;
+  error: string;
+}
+
+// 保留后端失败原因：Toast 只短暂可见，表单内联提示才是可回读的持久反馈。
+export async function saveFeedSourceWithError(input: FeedSourceInput): Promise<FeedSourceSaveResult> {
   try {
     const data = await apiRequest<{ item: IdolFeedSource }>("/api/idol-feed/sources", {
       method: "PUT",
@@ -337,11 +343,19 @@ export async function saveFeedSource(input: FeedSourceInput): Promise<IdolFeedSo
       data.item,
     ];
     showToast(input.id ? "订阅源已更新" : "订阅源已添加", "ok");
-    return data.item;
+    return { source: data.item, error: "" };
   } catch (error) {
-    showToast(error instanceof Error ? error.message : "保存订阅源失败", "warn");
-    return null;
+    const message = error instanceof Error && error.message
+      ? error.message
+      : "保存订阅源失败";
+    showToast(message, "warn");
+    return { source: null, error: message };
   }
+}
+
+export async function saveFeedSource(input: FeedSourceInput): Promise<IdolFeedSource | null> {
+  const result = await saveFeedSourceWithError(input);
+  return result.source;
 }
 
 export async function removeFeedSource(id: string): Promise<boolean> {

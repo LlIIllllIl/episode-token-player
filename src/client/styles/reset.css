@@ -15,11 +15,13 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
+  /* 移动端 WebKit 在子元素溢出时会把布局视口拉宽；
+     clip 相比 hidden 不会创建滚动容器，因此不影响 sticky 定位。 */
+  overflow-x: clip;
 }
 
 body {
   min-height: 100dvh;
-  overflow-x: hidden;
   overscroll-behavior-y: none;
   touch-action: manipulation;
   -webkit-font-smoothing: antialiased;

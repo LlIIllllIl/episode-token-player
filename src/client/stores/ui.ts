@@ -6,16 +6,23 @@ export const toasts = toastItems;
 let nextToastId = 1;
 const toastTimers = new Map<number, ReturnType<typeof globalThis.setTimeout>>();
 
+// 成功提示保持轻快；警告/错误需要更多阅读时间，避免用户来不及看清原因。
+const TOAST_DURATION_OK = 2600;
+const TOAST_DURATION_ALERT = 4200;
+
 export function showToast(
   message: string,
   tone: "ok" | "warn" | "error" = "ok",
-  { durationMs = 2600 } = {},
+  { durationMs }: { durationMs?: number } = {},
 ): number {
   const id = nextToastId++;
+  const resolvedDuration = durationMs === undefined
+    ? (tone === "ok" ? TOAST_DURATION_OK : TOAST_DURATION_ALERT)
+    : durationMs;
   toastItems.value = [...toastItems.value.slice(-2), { id, message: String(message), tone }];
   const timer = globalThis.setTimeout(() => {
     dismissToast(id);
-  }, Math.max(800, durationMs));
+  }, Math.max(800, resolvedDuration));
   toastTimers.set(id, timer);
   return id;
 }

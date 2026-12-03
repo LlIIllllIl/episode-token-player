@@ -8,7 +8,7 @@ import { acquireScrollLock } from "../../services/scrollLock";
 export const hasOpenSheet = signal(false);
 const openSheetStack: symbol[] = [];
 
-export type SheetTier = "sheet" | "modal" | "nested";
+export type SheetTier = "sheet" | "modal" | "nested" | "confirm";
 
 export interface BottomSheetProps {
   open: boolean;
@@ -181,6 +181,7 @@ export function BottomSheet({
     "sheet-layer",
     tier === "modal" ? "is-modal" : "",
     tier === "nested" ? "is-nested" : "",
+    tier === "confirm" ? "is-confirm" : "",
   ]
     .filter(Boolean)
     .join(" ");

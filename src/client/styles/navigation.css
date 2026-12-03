@@ -108,7 +108,10 @@
 
 .view-container {
   display: grid;
+  /* 隐式 auto 列会被子元素 min-content 撑破视口，显式 minmax(0, 1fr) 才可收缩。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
+  min-width: 0;
   padding: var(--space-4) var(--space-4) var(--space-6);
 }
 

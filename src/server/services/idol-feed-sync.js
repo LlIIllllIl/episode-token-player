@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const dns = require("node:dns");
+const net = require("node:net");
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 8000;
@@ -21,49 +22,127 @@ function validationError(message) {
   return error;
 }
 
-function isBlockedIpv4(address) {
-  const parts = address.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
-    return true;
+const DEFAULT_PORTS = Object.freeze({ "http:": 80, "https:": 443 });
+const ALWAYS_BLOCKED_HINT = "订阅源地址不允许指向内网或保留地址（云元数据/链路本地地址不可通过白名单放行）";
+const PRIVATE_BLOCKED_HINT = "订阅源地址不允许指向本机或内网；如为自建内网 RSS，请在服务端配置 IDOL_FEED_ALLOWED_PRIVATE_HOSTS 白名单";
+
+function parseIpv4(address) {
+  const segments = String(address || "").split(".");
+  // 先做严格十进制校验，避免 Number("") === 0 把 "1.2.3." 误判成公网地址。
+  if (
+    segments.length !== 4
+    || !segments.every((segment) => /^(?:0|[1-9]\d{0,2})$/.test(segment))
+  ) {
+    return null;
   }
+  const parts = segments.map(Number);
+  if (parts.some((part) => part > 255)) {
+    return null;
+  }
+  return parts;
+}
+
+// 云元数据、链路本地、未指定与组播地址：任何白名单都不允许放行。
+function isAlwaysBlockedIpv4(parts) {
   const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 0) return true;
   if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
   if (a >= 224) return true;
   return false;
 }
 
-function isBlockedIpv6(address) {
-  const normalized = address.toLowerCase().replace(/^\[|\]$/g, "");
-  if (normalized === "::1" || normalized === "::") {
-    return true;
+// 回环、RFC1918、CGNAT 与 ULA 私网：默认拦截，命中白名单可放行。
+function isPrivateIpv4(parts) {
+  const [a, b] = parts;
+  if (a === 10 || a === 127) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function classifyIpv4(address) {
+  const parts = parseIpv4(address);
+  if (!parts) {
+    return "invalid";
   }
-  if (normalized.startsWith("fe80:") || normalized.startsWith("fc") || normalized.startsWith("fd")) {
-    return true;
+  if (isAlwaysBlockedIpv4(parts)) {
+    return "always";
+  }
+  return isPrivateIpv4(parts) ? "private" : "public";
+}
+
+// 借助 WHATWG URL 把合法 IPv6 规范化为压缩形式（如 0:0:...:0 → ::、
+// IPv4 映射地址 → ::ffff:a9fe:17），避免非规范写法逃逸分类。
+function normalizeIpv6Literal(address) {
+  const raw = String(address || "").trim().replace(/^\[|\]$/g, "");
+  if (!net.isIPv6(raw)) {
+    return "";
+  }
+  try {
+    return new URL(`http://[${raw}]/`).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function classifyIpv6(address) {
+  const normalized = normalizeIpv6Literal(address);
+  if (!normalized) {
+    return "invalid";
+  }
+  if (normalized === "::") {
+    return "always";
+  }
+  if (normalized === "::1") {
+    return "private";
   }
   const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   if (mapped) {
-    return isBlockedIpv4(mapped[1]);
+    return classifyIpv4(mapped[1]);
   }
   const hexMapped = normalized.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (hexMapped) {
     const high = Number.parseInt(hexMapped[1], 16);
     const low = Number.parseInt(hexMapped[2], 16);
-    return isBlockedIpv4(`${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`);
+    return classifyIpv4(`${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`);
   }
-  return false;
+  const firstGroup = normalized.split(":")[0];
+  if (/^[0-9a-f]{1,4}$/.test(firstGroup)) {
+    const value = Number.parseInt(firstGroup, 16);
+    if ((value & 0xff00) === 0xff00) {
+      return "always"; // ff00::/8 组播，与 IPv4 >= 224 保持一致
+    }
+    if ((value & 0xffc0) === 0xfe80) {
+      return "always"; // fe80::/10 链路本地
+    }
+    if ((value & 0xfe00) === 0xfc00) {
+      return "private"; // fc00::/7 ULA
+    }
+  }
+  return "public";
 }
 
-function isBlockedAddress(address) {
+function classifyAddress(address) {
   const value = String(address || "").trim();
   if (!value) {
-    return true;
+    return "invalid";
   }
-  return value.includes(":") ? isBlockedIpv6(value) : isBlockedIpv4(value);
+  return value.includes(":") ? classifyIpv6(value) : classifyIpv4(value);
+}
+
+function isAlwaysBlockedAddress(address) {
+  return classifyAddress(address) === "always";
+}
+
+function isPrivateAddress(address) {
+  return classifyAddress(address) === "private";
+}
+
+// 向后兼容：旧的 isBlockedAddress 把私网、保留与非法地址一并视为拦截。
+function isBlockedAddress(address) {
+  return classifyAddress(address) !== "public";
 }
 
 function isBlockedHostname(hostname) {
@@ -80,7 +159,194 @@ function isBlockedHostname(hostname) {
   return false;
 }
 
-function validateFeedUrl(rawUrl) {
+function isIpLiteral(hostname) {
+  return /^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.includes(":");
+}
+
+function normalizeAllowedHost(value) {
+  return String(value || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+}
+
+// 白名单主机名规范化：IPv6 压缩、十进制/十六进制 IPv4 转点分十进制，
+// 同时拒绝 URL 解析器无法接受的非法主机名。
+function canonicalizeAllowedHost(hostText) {
+  const raw = String(hostText || "").trim();
+  if (!raw) {
+    return "";
+  }
+  if (net.isIPv6(raw)) {
+    return normalizeIpv6Literal(raw);
+  }
+  try {
+    const url = new URL(`http://${raw}/`);
+    if (url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash) {
+      return "";
+    }
+    return normalizeAllowedHost(url.hostname);
+  } catch {
+    return "";
+  }
+}
+
+function defaultPortForProtocol(protocol) {
+  return DEFAULT_PORTS[protocol] ?? null;
+}
+
+// 解析单个白名单项：host:port、host、[::1]:port 或完整 http(s)://host:port。
+function parseAllowedPrivateHostEntry(rawEntry) {
+  const raw = String(rawEntry ?? "").trim();
+  if (!raw) {
+    throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 不能包含空项");
+  }
+  if (raw.includes("*")) {
+    throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 不允许通配符");
+  }
+  if (/\s/.test(raw)) {
+    throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 项不能包含空白字符");
+  }
+
+  let protocol = null;
+  let hostname = "";
+  let port = null;
+
+  if (/^https?:\/\//i.test(raw)) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 包含无效地址");
+    }
+    if (
+      url.username
+      || url.password
+      || url.search
+      || url.hash
+      || (url.pathname && url.pathname !== "/")
+    ) {
+      throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 项不能包含路径、凭据或片段");
+    }
+    protocol = url.protocol;
+    hostname = normalizeAllowedHost(url.hostname);
+    port = url.port ? Number(url.port) : defaultPortForProtocol(protocol);
+  } else {
+    if (/[/\\?#@]/.test(raw)) {
+      throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 项不能包含路径、凭据或片段");
+    }
+    let hostText = "";
+    if (raw.startsWith("[")) {
+      const bracketed = raw.match(/^\[([^\]]+)\](?::(.*))?$/);
+      if (!bracketed || !net.isIPv6(bracketed[1])) {
+        throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 包含无效的 IPv6 地址");
+      }
+      hostText = bracketed[1];
+      if (bracketed[2] !== undefined) {
+        // 显式写了冒号就必须带合法端口，`[::1]:` 与 `[::1]:abc` 一律拒绝。
+        if (!/^\d+$/.test(bracketed[2])) {
+          throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 端口必须是 1-65535 的整数");
+        }
+        port = Number(bracketed[2]);
+      }
+    } else if (net.isIPv6(raw)) {
+      // 裸 IPv6 不拆分端口，后续由 URL 统一压缩。
+      hostText = raw;
+    } else {
+      const lastColon = raw.lastIndexOf(":");
+      if (lastColon >= 0) {
+        const hostPart = raw.slice(0, lastColon);
+        const portPart = raw.slice(lastColon + 1);
+        if (!hostPart || hostPart.includes(":")) {
+          throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 包含无效的主机或端口");
+        }
+        if (!/^\d+$/.test(portPart)) {
+          throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 端口必须是 1-65535 的整数");
+        }
+        hostText = hostPart;
+        port = Number(portPart);
+      } else {
+        hostText = raw;
+      }
+    }
+    hostname = canonicalizeAllowedHost(hostText);
+  }
+
+  if (!hostname) {
+    throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 项缺少主机名");
+  }
+  if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 端口必须在 1-65535 之间");
+  }
+  return Object.freeze({ host: hostname, port, protocol });
+}
+
+function parseAllowedPrivateHosts(value) {
+  if (value === undefined || value === null || value === "") {
+    return [];
+  }
+  const items = Array.isArray(value) ? value : String(value).split(",");
+  const entries = [];
+  const seen = new Set();
+  for (const item of items) {
+    let entry;
+    if (item && typeof item === "object") {
+      const host = normalizeAllowedHost(item.host || item.hostname);
+      if (!host) {
+        throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 项缺少主机名");
+      }
+      const port = item.port === undefined ? null : item.port;
+      if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+        throw validationError("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 端口必须在 1-65535 之间");
+      }
+      entry = Object.freeze({ host, port, protocol: item.protocol || null });
+    } else {
+      entry = parseAllowedPrivateHostEntry(item);
+    }
+    const key = `${entry.protocol || ""}|${entry.host}|${entry.port ?? ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
+
+function matchesAllowedPrivateHost(url, entries) {
+  if (!entries || entries.length === 0) {
+    return false;
+  }
+  const host = normalizeAllowedHost(url.hostname);
+  const effectivePort = url.port ? Number(url.port) : defaultPortForProtocol(url.protocol);
+  return entries.some((entry) => {
+    if (entry.host !== host) {
+      return false;
+    }
+    if (entry.protocol && entry.protocol !== url.protocol) {
+      return false;
+    }
+    if (entry.port !== null && entry.port !== undefined && entry.port !== effectivePort) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function isAllowedPrivateFeedUrl(rawUrl, allowedPrivateHosts = []) {
+  let url;
+  try {
+    url = rawUrl instanceof URL ? rawUrl : new URL(String(rawUrl || ""));
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return false;
+  }
+  const entries = Array.isArray(allowedPrivateHosts)
+    && allowedPrivateHosts.every((entry) => entry && typeof entry === "object")
+    ? allowedPrivateHosts
+    : parseAllowedPrivateHosts(allowedPrivateHosts);
+  return matchesAllowedPrivateHost(url, entries);
+}
+
+function validateFeedUrl(rawUrl, { allowedPrivateHosts = [] } = {}) {
   const raw = String(rawUrl || "").trim();
   if (!raw || raw.length > 1024) {
     throw validationError("订阅源地址无效");
@@ -97,14 +363,20 @@ function validateFeedUrl(rawUrl) {
   if (url.username || url.password) {
     throw validationError("订阅源地址不能包含账号密码");
   }
+  const entries = parseAllowedPrivateHosts(allowedPrivateHosts);
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  if (isBlockedHostname(hostname)) {
-    throw validationError("订阅源地址不允许指向本机或内网");
+  // 元数据/链路本地地址是硬底线，即使命中白名单也强制拦截。
+  if (isIpLiteral(hostname) && isAlwaysBlockedAddress(hostname)) {
+    throw validationError(ALWAYS_BLOCKED_HINT);
   }
-  // IP 字面量在这里立即拦截；域名要等 DNS 解析后再复检。
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.includes(":")) {
-    if (isBlockedAddress(hostname)) {
-      throw validationError("订阅源地址不允许指向内网或保留地址");
+  const whitelisted = matchesAllowedPrivateHost(url, entries);
+  if (!whitelisted) {
+    if (isBlockedHostname(hostname)) {
+      throw validationError(PRIVATE_BLOCKED_HINT);
+    }
+    // IP 字面量在这里立即拦截；域名要等 DNS 解析后再复检。
+    if (isIpLiteral(hostname) && isBlockedAddress(hostname)) {
+      throw validationError(PRIVATE_BLOCKED_HINT);
     }
   }
   return url;
@@ -112,12 +384,15 @@ function validateFeedUrl(rawUrl) {
 
 async function resolveAndValidateFeedUrl(rawUrl, {
   resolver = dns.promises.lookup,
+  allowedPrivateHosts = [],
 } = {}) {
-  const url = validateFeedUrl(rawUrl);
+  const entries = parseAllowedPrivateHosts(allowedPrivateHosts);
+  const url = validateFeedUrl(rawUrl, { allowedPrivateHosts: entries });
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.includes(":")) {
+  if (isIpLiteral(hostname)) {
     return url;
   }
+  const whitelisted = matchesAllowedPrivateHost(url, entries);
   let records;
   try {
     records = await resolver(hostname, { all: true, verbatim: true });
@@ -134,8 +409,19 @@ async function resolveAndValidateFeedUrl(rawUrl, {
   }
   for (const record of addresses) {
     const address = typeof record === "string" ? record : record?.address;
-    if (isBlockedAddress(address)) {
-      const error = new Error("订阅源域名解析到内网地址，已拦截");
+    const classification = classifyAddress(address);
+    if (classification === "always") {
+      const error = new Error(ALWAYS_BLOCKED_HINT);
+      error.statusCode = 400;
+      throw error;
+    }
+    if (classification === "invalid") {
+      const error = new Error("订阅源域名解析到无效地址，已拦截");
+      error.statusCode = 400;
+      throw error;
+    }
+    if (classification === "private" && !whitelisted) {
+      const error = new Error(`${PRIVATE_BLOCKED_HINT}（域名解析到内网地址，已拦截）`);
       error.statusCode = 400;
       throw error;
     }
@@ -700,9 +986,18 @@ function createIdolFeedSyncService({
   }
   const timeoutMs = Number(config.idolFeedSyncTimeoutMs || 15000);
   const mediaProxyBase = String(config.idolFeedMediaProxyBase || "");
+  const allowedPrivateHosts = parseAllowedPrivateHosts(config.idolFeedAllowedPrivateHosts || []);
 
   async function fetchSource(source) {
-    let url = await resolveAndValidateFeedUrl(source.feedUrl, { resolver });
+    const rawFeedUrl = String(source.feedUrl || "");
+    // 只有初始订阅源本身命中内网白名单，重定向跳才允许继续访问白名单内网；
+    // 公网源一旦 302 跳内网必须按空白名单重新校验，阻断 Open Redirect SSRF。
+    const initialWhitelisted = isAllowedPrivateFeedUrl(rawFeedUrl, allowedPrivateHosts);
+    let redirectAllowedPrivateHosts = initialWhitelisted ? allowedPrivateHosts : [];
+    let url = await resolveAndValidateFeedUrl(rawFeedUrl, {
+      resolver,
+      allowedPrivateHosts: redirectAllowedPrivateHosts,
+    });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -736,7 +1031,18 @@ function createIdolFeedSyncService({
         // 旧响应体不再读取，先取消以释放连接，再校验并请求下一跳。
         await response.body?.cancel?.().catch(() => {});
         // 每一跳都重新做完整 SSRF 校验，禁止重定向到内网或非 http/https。
-        url = await resolveAndValidateFeedUrl(nextUrl.toString(), { resolver });
+        url = await resolveAndValidateFeedUrl(nextUrl.toString(), {
+          resolver,
+          allowedPrivateHosts: redirectAllowedPrivateHosts,
+        });
+        // 一旦离开白名单跳到公网，后续跳转不得再借白名单回到内网，
+        // 阻断「内网源 → 公网 → 另一白名单内网服务」的链式跳板。
+        if (
+          redirectAllowedPrivateHosts.length > 0
+          && !isAllowedPrivateFeedUrl(url, allowedPrivateHosts)
+        ) {
+          redirectAllowedPrivateHosts = [];
+        }
       }
       if (!response.ok) {
         throw new Error(`订阅源返回 HTTP ${response.status}`);
@@ -885,7 +1191,12 @@ module.exports = {
   MAX_RESPONSE_BYTES,
   SYNC_WINDOW_MS,
   createIdolFeedSyncService,
+  isAllowedPrivateFeedUrl,
+  isAlwaysBlockedAddress,
   isBlockedAddress,
+  isPrivateAddress,
+  parseAllowedPrivateHostEntry,
+  parseAllowedPrivateHosts,
   parseFeedDocument,
   readBodyWithLimit,
   resolveAndValidateFeedUrl,

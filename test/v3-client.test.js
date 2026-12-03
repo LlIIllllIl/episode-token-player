@@ -506,6 +506,38 @@ test("v3 订阅源：保存返回订阅源对象，单源同步把 sourceId 传�
   }
 });
 
+test("v3 订阅源：保存失败时返回后端原因供表单内联展示", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 400,
+      headers: { get() { return null; } },
+      async text() { return JSON.stringify({ message: "订阅源地址不允许指向本机或内网" }); },
+    });
+    const result = await feedStore.saveFeedSourceWithError({
+      idolId: "sulong",
+      platform: "weibo",
+      name: "自建 RSS",
+      feedUrl: "http://127.0.0.1:3306/feed.xml",
+      format: "rss",
+      enabled: true,
+    });
+    assert.equal(result.source, null);
+    assert.match(result.error, /本机或内网/, "必须透出后端失败原因");
+
+    const sheet = fs.readFileSync(
+      path.join(CLIENT_ROOT, "components/feed/FeedManageSheet.tsx"),
+      "utf8",
+    );
+    assert.match(sheet, /saveFeedSourceWithError/);
+    assert.match(sheet, /setSourceMessage\(error \|\| "保存订阅源失败"\)/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    feedStore.resetFeed();
+  }
+});
+
 test("v3 订阅源：Feed 地址输入不再使用 type=url，新增保存后自动单源同步", () => {
   const source = fs.readFileSync(
     path.join(CLIENT_ROOT, "components/feed/FeedManageSheet.tsx"),
@@ -1001,6 +1033,67 @@ test("v3 性能红线：移除大面积模糊动画与内联播放器 backdrop-f
   const canvas = read("components/layout/StageBackdropCanvas.tsx");
   assert.match(canvas, /Math\.min\(MAX_DPR, window\.devicePixelRatio \|\| 1\)/);
   assert.doesNotMatch(canvas, /particles\.filter|bursts\.filter/, "粒子回收不得新建数组");
+});
+
+test("v3 移动端防横向溢出与浮层层叠：Toast/公告走 body Portal，星光厅网格可收缩", () => {
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+
+  const toastHost = read("components/primitives/ToastHost.tsx");
+  assert.match(toastHost, /createPortal\(host, document\.body\)/, "Toast 必须 Portal 到 body");
+  const announcement = read("components/announcement/UpdateAnnouncementModal.tsx");
+  assert.match(
+    announcement,
+    /createPortal\(layer, document\.body\)/,
+    "更新公告必须 Portal 到 body",
+  );
+
+  const tokens = read("styles/tokens.css");
+  const zIndex = (name) => {
+    const match = tokens.match(new RegExp(`--${name}:\\s*(\\d+)`));
+    assert.ok(match, `缺少 --${name}`);
+    return Number(match[1]);
+  };
+  assert.ok(zIndex("z-sheet") < zIndex("z-modal"), "modal 必须高于 sheet");
+  assert.ok(zIndex("z-modal") < zIndex("z-nested-modal"), "nested-modal 必须高于 modal");
+  assert.ok(zIndex("z-nested-modal") < zIndex("z-confirm"), "confirm 必须高于 nested-modal");
+  assert.ok(zIndex("z-confirm") < zIndex("z-toast"), "toast 必须高于 confirm");
+
+  const reset = read("styles/reset.css");
+  assert.match(reset, /html,\s*body\s*\{[^}]*overflow-x:\s*clip/, "html/body 需裁剪横向溢出");
+  assert.doesNotMatch(reset, /body\s*\{[^}]*overflow-x:\s*hidden/, "不得再用 hidden 破坏 sticky");
+
+  const navigation = read("styles/navigation.css");
+  assert.match(
+    navigation,
+    /\.view-container\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)[^}]*min-width:\s*0/,
+    ".view-container 必须使用可收缩网格",
+  );
+
+  const stage = read("styles/stage.css");
+  for (const selector of [".stage-home", ".stage-section"]) {
+    const escaped = selector.replace(/\./g, "\\.");
+    assert.match(
+      stage,
+      new RegExp(`${escaped}\\s*\\{[^}]*grid-template-columns:\\s*minmax\\(0,\\s*1fr\\)`),
+      `${selector} 必须使用 minmax(0, 1fr)`,
+    );
+  }
+  assert.match(stage, /\.stage-view\s*\{[^}]*overflow-x:\s*clip/);
+  assert.match(
+    stage,
+    /\.stage-hero-cast\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+  );
+  assert.match(stage, /\.feed-teaser-card\s*\{[^}]*overflow:\s*hidden/);
+  assert.match(stage, /\.feed-teaser-text\s*\{[^}]*overflow-wrap:\s*anywhere/);
+
+  const confirm = read("components/primitives/ConfirmSheet.tsx");
+  assert.match(confirm, /tier="confirm"/, "确认框需独立于 nested 层级");
+  const primitives = read("styles/primitives.css");
+  assert.match(
+    primitives,
+    /\.sheet-layer\.is-confirm\s*\{[^}]*z-index:\s*var\(--z-confirm\)/,
+  );
+  assert.match(primitives, /\.toast\s*>\s*span:last-child\s*\{[^}]*overflow-wrap:\s*anywhere/);
 });
 
 test("v3 选集展示：综艺长标题自动切换宽卡片，并兜底超长集号防溢出", () => {

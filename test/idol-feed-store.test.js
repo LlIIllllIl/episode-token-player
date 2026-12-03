@@ -397,6 +397,36 @@ test("skipExisting 批量入库不改写已有动态，重复条目计入 duplic
   }
 });
 
+test("订阅源仓库按白名单放行内网 RSS，未命中仍拒绝", async () => {
+  const fake = createFakePool();
+  const store = createIdolFeedStore({
+    pool: fake.pool,
+    now: () => NOW,
+    allowedPrivateHosts: ["127.0.0.1:1200"],
+  });
+
+  const saved = await store.upsertSource({
+    idolId: "sulong",
+    platform: "weibo",
+    name: "自建 RSS",
+    feedUrl: "http://127.0.0.1:1200/feed.xml",
+    format: "rss",
+  });
+  assert.equal(saved.feedUrl, "http://127.0.0.1:1200/feed.xml");
+  assert.ok(fake.sources.has(saved.id));
+
+  await assert.rejects(
+    () => store.upsertSource({
+      idolId: "sulong",
+      platform: "weibo",
+      name: "端口不符",
+      feedUrl: "http://127.0.0.1:3306/feed.xml",
+      format: "rss",
+    }),
+    /内网|白名单/,
+  );
+});
+
 test("订阅源配置执行 SSRF 校验并支持状态写回", async () => {
   const fake = createFakePool({
     sourceRows: [{

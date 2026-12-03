@@ -173,6 +173,58 @@ test("AI_HEARTBEAT_MS 默认 15000，可为 0（关闭）且拒绝非法值", ()
   assert.throws(() => assertConfig(notNumber), /AI_HEARTBEAT_MS/);
 });
 
+test("IDOL_FEED_ALLOWED_PRIVATE_HOSTS 默认空并解析自建内网 RSS 白名单", () => {
+  const defaults = loadConfig({ PLAYER_TOKEN: "test-token" });
+  assert.deepEqual(defaults.idolFeedAllowedPrivateHosts, []);
+  assert.doesNotThrow(() => assertConfig(defaults));
+
+  const config = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    IDOL_FEED_ALLOWED_PRIVATE_HOSTS: [
+      "127.0.0.1:1200",
+      " localhost:1200 ",
+      "http://rss.local:8443",
+      "[::1]:1200",
+      "rsshub.internal",
+      "127.0.0.1:1200",
+      "[0000::0001]:1200",
+    ].join(","),
+  });
+  assert.deepEqual(config.idolFeedAllowedPrivateHosts, [
+    "127.0.0.1:1200",
+    "localhost:1200",
+    "http://rss.local:8443",
+    "[::1]:1200",
+    "rsshub.internal",
+    "[0000::0001]:1200",
+  ]);
+  assert.doesNotThrow(() => assertConfig(config));
+
+  for (const invalid of [
+    "*",
+    "127.0.0.1:1200/feed.xml",
+    "http://127.0.0.1:1200/feed.xml?token=x",
+    "127.0.0.1:abc",
+    "127.0.0.1:",
+    "[::1]:abc",
+    "foo:bar",
+    "169.254.169.254",
+    "169.254.0.23",
+    "fe80::1",
+    // 非规范写法必须先规范化再命中元数据硬拦截。
+    "0:0:0:0:0:0:0:0",
+    "0:0:0:0:0:ffff:169.254.0.23",
+    "2851995671",
+    "ff02::1",
+  ]) {
+    const bad = loadConfig({
+      PLAYER_TOKEN: "test-token",
+      IDOL_FEED_ALLOWED_PRIVATE_HOSTS: invalid,
+    });
+    assert.throws(() => assertConfig(bad), /IDOL_FEED_ALLOWED_PRIVATE_HOSTS/, invalid);
+  }
+});
+
 test("可信代理跳数默认关闭并拒绝非法取值", () => {
   const config = loadConfig({ PLAYER_TOKEN: "test-token" });
   assert.equal(config.accessLogTrustedProxyHops, 0);

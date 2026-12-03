@@ -4,7 +4,11 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   createIdolFeedSyncService,
+  isAllowedPrivateFeedUrl,
+  isAlwaysBlockedAddress,
   isBlockedAddress,
+  isPrivateAddress,
+  parseAllowedPrivateHosts,
   parseFeedDocument,
   readBodyWithLimit,
   resolveAndValidateFeedUrl,
@@ -57,6 +61,167 @@ test("SSRF 校验拦截内网、保留地址与非法协议", async () => {
     resolver: async () => [{ address: "8.8.4.4", family: 4 }],
   });
   assert.equal(url.toString(), "https://feeds.example/rss.xml");
+});
+
+test("内网 RSS 白名单按主机、端口与协议精准放行，并保留元数据硬拦截", async () => {
+  const allowed = ["127.0.0.1:1200", "localhost:1200", "rsshub.internal:1200"];
+
+  assert.equal(
+    validateFeedUrl("http://127.0.0.1:1200/feed.xml", { allowedPrivateHosts: allowed }).toString(),
+    "http://127.0.0.1:1200/feed.xml",
+  );
+  assert.equal(
+    validateFeedUrl("http://LOCALHOST.:1200/feed.xml", { allowedPrivateHosts: allowed }).toString(),
+    "http://localhost.:1200/feed.xml",
+  );
+  assert.equal(
+    validateFeedUrl("https://rsshub.internal:1200/feed.xml", { allowedPrivateHosts: allowed }).toString(),
+    "https://rsshub.internal:1200/feed.xml",
+  );
+  assert.equal(
+    isAllowedPrivateFeedUrl("http://127.0.0.1:1200/feed.xml", allowed),
+    true,
+  );
+
+  // 同 IP 不同端口、未列入白名单的私网 IP 仍然拒绝。
+  assert.throws(
+    () => validateFeedUrl("http://127.0.0.1:3306/feed.xml", { allowedPrivateHosts: allowed }),
+    /内网|白名单/,
+  );
+  assert.throws(
+    () => validateFeedUrl("http://10.0.4.12:1200/feed.xml", { allowedPrivateHosts: allowed }),
+    /内网|白名单/,
+  );
+
+  // 不带端口时放行该主机任意 http/https 端口；带协议时约束协议。
+  assert.doesNotThrow(() => validateFeedUrl("http://127.0.0.1:3306/feed.xml", {
+    allowedPrivateHosts: ["127.0.0.1"],
+  }));
+  assert.doesNotThrow(() => validateFeedUrl("https://127.0.0.1:8443/feed.xml", {
+    allowedPrivateHosts: ["127.0.0.1"],
+  }));
+  assert.throws(() => validateFeedUrl("https://127.0.0.1:1200/feed.xml", {
+    allowedPrivateHosts: ["http://127.0.0.1:1200"],
+  }), /内网|白名单/);
+  assert.doesNotThrow(() => validateFeedUrl("http://127.0.0.1:1200/feed.xml", {
+    allowedPrivateHosts: ["http://127.0.0.1:1200"],
+  }));
+
+  // 云元数据 / 链路本地地址即使写入白名单也必须拦截。
+  for (const metadata of [
+    "http://169.254.0.23/feed.xml",
+    "http://169.254.169.254/latest/meta-data",
+    "http://[fe80::1]/feed.xml",
+    "http://[ff02::1]/feed.xml",
+    "http://[0:0:0:0:0:ffff:169.254.0.23]/feed.xml",
+  ]) {
+    assert.throws(
+      () => validateFeedUrl(metadata, {
+        allowedPrivateHosts: [
+          "169.254.0.23",
+          "169.254.169.254",
+          "[fe80::1]",
+          "[ff02::1]",
+          "[0:0:0:0:0:ffff:169.254.0.23]",
+        ],
+      }),
+      /元数据|链路本地|保留|内网|组播/,
+      metadata,
+    );
+  }
+
+  assert.equal(isAlwaysBlockedAddress("169.254.0.23"), true);
+  assert.equal(isAlwaysBlockedAddress("169.254.169.254"), true);
+  assert.equal(isAlwaysBlockedAddress("fe80::1"), true);
+  assert.equal(isAlwaysBlockedAddress("8.8.8.8"), false);
+  assert.equal(isPrivateAddress("127.0.0.1"), true);
+  assert.equal(isPrivateAddress("172.17.0.1"), true);
+  assert.equal(isPrivateAddress("8.8.8.8"), false);
+
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["127.0.0.1:1200", "http://rss.local:8443", "[::1]:1200"]),
+    [
+      { host: "127.0.0.1", port: 1200, protocol: null },
+      { host: "rss.local", port: 8443, protocol: "http:" },
+      { host: "::1", port: 1200, protocol: null },
+    ],
+  );
+  assert.throws(() => parseAllowedPrivateHosts(["*"]), /通配符/);
+  assert.throws(() => parseAllowedPrivateHosts(["127.0.0.1:1200/feed"]), /路径|凭据|片段/);
+
+  // 白名单域名解析到普通私网/回环 IP 放行；解析到元数据地址仍拒绝。
+  const resolved = await resolveAndValidateFeedUrl("http://rsshub.internal:1200/feed.xml", {
+    allowedPrivateHosts: allowed,
+    resolver: async () => [{ address: "172.17.0.1", family: 4 }],
+  });
+  assert.equal(resolved.toString(), "http://rsshub.internal:1200/feed.xml");
+
+  await assert.rejects(
+    () => resolveAndValidateFeedUrl("http://rsshub.internal:1200/feed.xml", {
+      allowedPrivateHosts: allowed,
+      resolver: async () => [{ address: "169.254.0.23", family: 4 }],
+    }),
+    /元数据|链路本地|保留|内网/,
+  );
+  await assert.rejects(
+    () => resolveAndValidateFeedUrl("http://unlisted.internal:1200/feed.xml", {
+      allowedPrivateHosts: allowed,
+      resolver: async () => [{ address: "172.17.0.1", family: 4 }],
+    }),
+    /内网/,
+  );
+});
+
+test("白名单解析严格校验端口并规范化非标准 IPv4/IPv6 写法", () => {
+  for (const invalid of [
+    "127.0.0.1:abc",
+    "127.0.0.1:",
+    "[::1]:abc",
+    "[::1]:",
+    "foo:bar",
+    "[not-ipv6]",
+  ]) {
+    assert.throws(
+      () => parseAllowedPrivateHosts([invalid]),
+      /IDOL_FEED_ALLOWED_PRIVATE_HOSTS/,
+      invalid,
+    );
+  }
+
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["0:0:0:0:0:0:0:0"]),
+    [{ host: "::", port: null, protocol: null }],
+  );
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["0:0:0:0:0:ffff:169.254.0.23"]),
+    [{ host: "::ffff:a9fe:17", port: null, protocol: null }],
+  );
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["[0000::0001]:1200"]),
+    [{ host: "::1", port: 1200, protocol: null }],
+  );
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["[::1]"]),
+    [{ host: "::1", port: null, protocol: null }],
+  );
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["2851995671"]),
+    [{ host: "169.254.0.23", port: null, protocol: null }],
+  );
+  // 显式端口必须保留精确约束。
+  assert.deepEqual(
+    parseAllowedPrivateHosts(["127.0.0.1:80"]),
+    [{ host: "127.0.0.1", port: 80, protocol: null }],
+  );
+
+  assert.equal(isAlwaysBlockedAddress("ff02::1"), true);
+  assert.equal(isAlwaysBlockedAddress("0:0:0:0:0:0:0:0"), true);
+  assert.equal(isAlwaysBlockedAddress("0:0:0:0:0:ffff:169.254.0.23"), true);
+  assert.equal(isPrivateAddress("0:0:0:0:0:0:0:1"), true);
+  // "1.2.3." 的末段为空，不能被 Number("") === 0 误判为公网。
+  assert.equal(isBlockedAddress("1.2.3."), true);
+  assert.equal(isBlockedAddress("010.0.0.1"), true);
+  assert.equal(isBlockedAddress("8.8.8.8"), false);
 });
 
 test("RSS 2.0 解析会剥离 HTML/脚本并提取媒体、话题与发布时间", () => {
@@ -328,6 +493,126 @@ test("同步服务跟随受控重定向，并在每一跳重新校验内网地�
   assert.equal(blocked.status, "error");
   assert.match(blocked.error, /内网地址/);
   assert.deepEqual(blockedFetches, ["https://feeds.example/start.xml"]);
+});
+
+test("公网订阅源重定向到内网白名单地址仍被拦截，内网源可正常同步", async () => {
+  const rss = `<rss><channel><item><title>内网源动态</title><guid>private-1</guid></item></channel></rss>`;
+
+  // 公网源 302 跳内网：即使内网主机在白名单内，也必须按空白名单重新校验。
+  const publicFetches = [];
+  const publicService = createIdolFeedSyncService({
+    store: {
+      async ingest() { throw new Error("不应入库"); },
+      async updateSourceStatus() { return true; },
+    },
+    config: {
+      idolFeedSyncTimeoutMs: 5000,
+      idolFeedAllowedPrivateHosts: ["127.0.0.1:1200"],
+    },
+    resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+    fetchImpl: async (url) => {
+      publicFetches.push(url);
+      return new Response("", {
+        status: 302,
+        headers: { location: "http://127.0.0.1:1200/feed.xml" },
+      });
+    },
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+  const blocked = await publicService.syncSource({
+    id: "source-public",
+    idolId: "sulong",
+    platform: "weibo",
+    format: "rss",
+    feedUrl: "https://feeds.example/start.xml",
+  });
+  assert.equal(blocked.status, "error");
+  assert.match(blocked.error, /内网/);
+  assert.deepEqual(publicFetches, ["https://feeds.example/start.xml"]);
+
+  // 初始订阅源本身命中白名单时，允许直接访问该内网地址并入库。
+  const internalFetches = [];
+  const ingested = [];
+  const internalService = createIdolFeedSyncService({
+    store: {
+      async ingest(items) {
+        ingested.push(...items);
+        return { inserted: items.length, updated: 0, skipped: 0 };
+      },
+      async updateSourceStatus() { return true; },
+    },
+    config: {
+      idolFeedSyncTimeoutMs: 5000,
+      idolFeedAllowedPrivateHosts: ["127.0.0.1:1200"],
+    },
+    fetchImpl: async (url) => {
+      internalFetches.push(url);
+      return new Response(rss, { status: 200 });
+    },
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+  const ok = await internalService.syncSource({
+    id: "source-internal",
+    idolId: "sulong",
+    platform: "weibo",
+    format: "rss",
+    feedUrl: "http://127.0.0.1:1200/feed.xml",
+  });
+  assert.equal(ok.status, "ok");
+  assert.equal(ok.upserted, 1);
+  assert.deepEqual(internalFetches, ["http://127.0.0.1:1200/feed.xml"]);
+  assert.equal(ingested.length, 1);
+  assert.equal(ingested[0].textContent, "内网源动态");
+});
+
+test("内网源经公网再跳回内网会被链式重定向拦截", async () => {
+  const fetched = [];
+  const service = createIdolFeedSyncService({
+    store: {
+      async ingest() { throw new Error("不应入库"); },
+      async updateSourceStatus() { return true; },
+    },
+    config: {
+      idolFeedSyncTimeoutMs: 5000,
+      idolFeedAllowedPrivateHosts: ["127.0.0.1:1200"],
+    },
+    resolver: async (hostname) => {
+      assert.equal(hostname, "feeds.example");
+      return [{ address: "8.8.8.8", family: 4 }];
+    },
+    fetchImpl: async (url) => {
+      fetched.push(url);
+      if (fetched.length === 1) {
+        return new Response("", {
+          status: 302,
+          headers: { location: "https://feeds.example/next.xml" },
+        });
+      }
+      return new Response("", {
+        status: 302,
+        headers: { location: "http://127.0.0.1:1200/final.xml" },
+      });
+    },
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+
+  const result = await service.syncSource({
+    id: "source-chain",
+    idolId: "sulong",
+    platform: "weibo",
+    format: "rss",
+    feedUrl: "http://127.0.0.1:1200/start.xml",
+  });
+  assert.equal(result.status, "error");
+  assert.match(result.error, /内网/);
+  // 第二跳已到公网，第三跳回内网必须被拦截，不能再发起请求。
+  assert.deepEqual(fetched, [
+    "http://127.0.0.1:1200/start.xml",
+    "https://feeds.example/next.xml",
+  ]);
 });
 
 test("视频媒体代理只重写封面，不改写播放页与 embedUrl", () => {

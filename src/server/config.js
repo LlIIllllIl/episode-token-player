@@ -2,6 +2,10 @@
 
 const fs = require("fs");
 const path = require("path");
+const {
+  isAlwaysBlockedAddress,
+  parseAllowedPrivateHostEntry,
+} = require("./services/idol-feed-sync");
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 // Responses API 工具：前两个由上游服务端执行；drama_search 是自定义 function，
@@ -44,6 +48,19 @@ function normalizeAiBaseUrl(value) {
   } catch {
     return rawValue;
   }
+}
+
+// 逗号分隔的内网 RSS 白名单；规范化去空格与重复项，具体格式在 assertConfig 中校验。
+function parseAllowedPrivateHostList(value) {
+  if (value === undefined || value === null || value === "") {
+    return [];
+  }
+  return [...new Set(
+    String(value)
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+  )];
 }
 
 function isValidAiBaseUrl(value) {
@@ -90,6 +107,7 @@ function loadConfig(env = process.env) {
     aiRateLimitWindowMs: Number(env.AI_RATE_LIMIT_WINDOW_MS || 60 * 1000),
     idolFeedIngestToken: String(env.IDOL_FEED_INGEST_TOKEN || "").trim(),
     idolFeedMediaProxyBase: String(env.IDOL_FEED_MEDIA_PROXY_BASE || "").trim(),
+    idolFeedAllowedPrivateHosts: parseAllowedPrivateHostList(env.IDOL_FEED_ALLOWED_PRIVATE_HOSTS),
     idolFeedSyncTimeoutMs: Number(env.IDOL_FEED_SYNC_TIMEOUT_MS || 15000),
     idolFeedSyncRateMax: Number(env.IDOL_FEED_SYNC_RATE_MAX || 6),
     idolFeedSyncRateWindowMs: Number(env.IDOL_FEED_SYNC_RATE_WINDOW_MS || 60 * 1000),
@@ -193,6 +211,26 @@ function assertConfig(config) {
       }
     } catch {
       throw new Error("启动失败：IDOL_FEED_MEDIA_PROXY_BASE 必须是不含凭据和片段的 http/https 地址");
+    }
+  }
+
+  // 内网 RSS 白名单必须逐项精确合法；元数据/链路本地地址永远不可放行。
+  const allowedPrivateHosts = Array.isArray(config.idolFeedAllowedPrivateHosts)
+    ? config.idolFeedAllowedPrivateHosts
+    : [];
+  for (const item of allowedPrivateHosts) {
+    let entry;
+    try {
+      entry = parseAllowedPrivateHostEntry(item);
+    } catch (error) {
+      throw new Error(
+        `启动失败：IDOL_FEED_ALLOWED_PRIVATE_HOSTS 配置无效（${error.message}）：${item}`,
+      );
+    }
+    if (isAlwaysBlockedAddress(entry.host)) {
+      throw new Error(
+        `启动失败：IDOL_FEED_ALLOWED_PRIVATE_HOSTS 不允许云元数据/链路本地地址：${item}`,
+      );
     }
   }
 

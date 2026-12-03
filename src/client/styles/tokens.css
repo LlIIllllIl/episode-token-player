@@ -47,7 +47,9 @@
   --z-sheet: 100;
   --z-modal: 150;
   --z-nested-modal: 180;
-  --z-toast: 220;
+  --z-confirm: 210;
+  /* 通知气泡必须高于全站抽屉、弹窗、灯箱与确认框。 */
+  --z-toast: 300;
 
   /* ---------- Motion ---------- */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);

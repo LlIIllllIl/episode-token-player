@@ -1,3 +1,4 @@
+import { createPortal } from "preact";
 import { AlertTriangle, Check, CircleAlert } from "lucide-preact";
 import { toasts } from "../../stores/ui";
 import type { StatusTone } from "../../types";
@@ -18,7 +19,7 @@ export function ToastHost() {
     return null;
   }
 
-  return (
+  const host = (
     <div class="toast-host" aria-live="polite" aria-atomic="false">
       {items.map((item) => (
         <div
@@ -34,4 +35,8 @@ export function ToastHost() {
       ))}
     </div>
   );
+
+  // .app-shell 的 isolation: isolate 会形成独立层叠上下文，若把 Toast 留在壳内，
+  // 无论 --z-toast 多大都会被挂到 document.body 的抽屉/灯箱遮盖。
+  return typeof document === "undefined" ? host : createPortal(host, document.body);
 }

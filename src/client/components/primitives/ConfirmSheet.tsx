@@ -9,7 +9,7 @@ export function ConfirmSheet() {
     <BottomSheet
       open={pending.open}
       title={pending.title || "请确认"}
-      tier="nested"
+      tier="confirm"
       onClose={() => resolveConfirm(false)}
       closeLabel="取消并关闭"
       footer={
