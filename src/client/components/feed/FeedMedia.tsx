@@ -25,6 +25,7 @@ export interface FeedMediaProps {
 
 const YOUTUBE_EMBED_PATTERN = /^https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\//i;
 const BILIBILI_EMBED_PATTERN = /^https:\/\/player\.bilibili\.com\/player\.html/i;
+const SAME_ORIGIN_VIDEO_PROXY_PATTERN = /^\/api\/idol-feed\/video-proxy\?[^\s<>"]+$/i;
 
 function safeEmbedUrl(value: unknown): string {
   const url = safeExternalUrl(value);
@@ -32,6 +33,17 @@ function safeEmbedUrl(value: unknown): string {
     return "";
   }
   return YOUTUBE_EMBED_PATTERN.test(url) || BILIBILI_EMBED_PATTERN.test(url) ? url : "";
+}
+
+function safeStreamUrl(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return "";
+  }
+  if (SAME_ORIGIN_VIDEO_PROXY_PATTERN.test(raw)) {
+    return raw;
+  }
+  return safeExternalUrl(raw);
 }
 
 function videoPlatform(media: FeedMediaItem, fallback: FeedPlatform): FeedPlatform {
@@ -71,13 +83,15 @@ export function FeedMedia({
   const isVideo = media.type === "video";
   const coverSrc = String(media.thumbUrl || (isVideo ? "" : media.url) || "").trim();
   const [failed, setFailed] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const [playing, setPlaying] = useState(autoPlayVideo);
   const keyedVideo = inlineVideo && Boolean(videoKey);
 
   useEffect(() => {
     setFailed(false);
+    setVideoError(false);
     setPlaying(autoPlayVideo);
-  }, [coverSrc, media.url, autoPlayVideo]);
+  }, [coverSrc, media.url, media.streamUrl, autoPlayVideo]);
 
   const classes = ["feed-media", className || ""].filter(Boolean).join(" ");
   const label = alt || media.alt || `${idolName} 的动态配图`;
@@ -130,7 +144,9 @@ export function FeedMedia({
 
   const embedUrl = safeEmbedUrl(media.embedUrl);
   const externalUrl = safeExternalUrl(media.url);
-  const canPlayInline = Boolean(embedUrl) || (media.provider === "direct" && Boolean(externalUrl));
+  const streamUrl = safeStreamUrl(media.streamUrl);
+  const playableVideoSrc = streamUrl || (media.provider === "direct" ? externalUrl : "");
+  const canPlayInline = Boolean(embedUrl) || Boolean(playableVideoSrc);
   const activeInline = keyedVideo && activeFeedVideoKey.value === videoKey;
   const showPlayer = canPlayInline && (autoPlayVideo || (keyedVideo ? activeInline : playing));
   const badgePlatform = videoPlatform(media, platform);
@@ -196,7 +212,7 @@ export function FeedMedia({
   if (showPlayer) {
     return (
       <span class={`${videoClasses} is-playing`}>
-        <span class="feed-video-frame">
+        <span class={`feed-video-frame${embedUrl ? "" : " is-native-video"}`}>
           {embedUrl ? (
             <iframe
               src={embedUrl}
@@ -206,13 +222,21 @@ export function FeedMedia({
               allowFullScreen
               referrerPolicy="strict-origin-when-cross-origin"
             />
+          ) : videoError ? (
+            <span class="feed-video-error" role="status">
+              <PlatformMark platform={badgePlatform} size={22} />
+              <strong>站内播放暂时不可用</strong>
+              <small>视频流可能已过期，可点击下方按钮前往原平台观看</small>
+            </span>
           ) : (
             <video
               controls
+              autoPlay
               playsInline
               preload="metadata"
-              src={externalUrl}
-              poster={media.thumbUrl || undefined}
+              src={playableVideoSrc}
+              poster={coverSrc && !failed ? coverSrc : undefined}
+              onError={() => setVideoError(true)}
             />
           )}
         </span>

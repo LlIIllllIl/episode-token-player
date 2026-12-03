@@ -8,6 +8,10 @@ const {
   createIdolFeedMediaProxyService,
   rewritePostMediaForProxy,
 } = require("../services/idol-feed-media-proxy");
+const {
+  attachVideoProxyToPost,
+  createIdolFeedVideoProxyService,
+} = require("../services/idol-feed-video-proxy");
 
 // 图片上传：单请求最多 6MB Base64(MAX_INPUT_IMAGE_TOTAL_CHARS) + 16KB 文本历史 + JSON 转义开销。
 const CHAT_REQUEST_MAX_BYTES = 7 * 1024 * 1024;
@@ -374,6 +378,7 @@ function createApiHandler({
   idolFeedStore,
   idolFeedSyncService,
   idolFeedMediaProxyService,
+  idolFeedVideoProxyService,
   authFailureLimit = {},
   now = Date.now,
 }) {
@@ -383,10 +388,24 @@ function createApiHandler({
     || (config.playerToken
       ? createIdolFeedMediaProxyService({ secret: config.playerToken })
       : null);
-  const rewriteFeedPost = (post) => rewritePostMediaForProxy(post, {
-    secret: config.playerToken,
-    mediaProxyBase: config.idolFeedMediaProxyBase,
-  });
+  const videoProxyService = idolFeedVideoProxyService
+    || (idolFeedStore && typeof idolFeedStore.getPost === "function" && config.playerToken
+      ? createIdolFeedVideoProxyService({
+        store: idolFeedStore,
+        secret: config.playerToken,
+        config,
+      })
+      : null);
+  const rewriteFeedPost = (post) => attachVideoProxyToPost(
+    rewritePostMediaForProxy(post, {
+      secret: config.playerToken,
+      mediaProxyBase: config.idolFeedMediaProxyBase,
+    }),
+    {
+      secret: config.playerToken,
+      enabled: Boolean(videoProxyService),
+    },
+  );
   const syncRateLimit = createSyncRateLimiter({
     windowMs: Number(config.idolFeedSyncRateWindowMs || 60_000),
     max: Number(config.idolFeedSyncRateMax || 6),
@@ -435,6 +454,34 @@ function createApiHandler({
       } catch (error) {
         console.error(`图片代理请求失败：${error?.message || "unknown error"}`);
         sendJson(res, 502, { ok: false, message: "图片代理暂时不可用" });
+      }
+      return;
+    }
+
+    // 微博视频代理同样在 Bearer 鉴权门之前：<video> 无法携带 Authorization，
+    // 改用按 postId 派生的独立 HMAC 签名校验并按需透传 Range 流。
+    if (parsed.pathname === "/api/idol-feed/video-proxy") {
+      if (!readMethod) {
+        sendMethodNotAllowed(res, ["GET", "HEAD"]);
+        return;
+      }
+      if (!videoProxyService) {
+        sendJson(res, 503, { ok: false, message: "视频代理暂未配置" });
+        return;
+      }
+      try {
+        await videoProxyService.stream({
+          postId: parsed.searchParams.get("postId") || "",
+          sig: parsed.searchParams.get("sig") || "",
+          method: req.method,
+          rangeHeader: req.headers.range || "",
+          res,
+        });
+      } catch (error) {
+        console.error(`视频代理请求失败：${error?.message || "unknown error"}`);
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          sendJson(res, 502, { ok: false, message: "视频代理暂时不可用" });
+        }
       }
       return;
     }

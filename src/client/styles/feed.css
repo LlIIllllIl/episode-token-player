@@ -876,6 +876,10 @@ button.feed-rich-tag:focus-visible {
   background: #050308;
 }
 
+.feed-video-frame.is-native-video {
+  aspect-ratio: auto;
+}
+
 .feed-video-frame iframe,
 .feed-video-frame video {
   display: block;
@@ -883,6 +887,36 @@ button.feed-rich-tag:focus-visible {
   height: 100%;
   border: 0;
   background: #050308;
+}
+
+.feed-video-frame.is-native-video video {
+  height: auto;
+  min-height: 200px;
+  max-height: 480px;
+  object-fit: contain;
+}
+
+.feed-video-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 200px;
+  padding: 20px;
+  text-align: center;
+  color: var(--ink-secondary);
+}
+
+.feed-video-error strong {
+  color: var(--ink-primary);
+  font-size: 14px;
+}
+
+.feed-video-error small {
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .feed-video-collapse {
@@ -1339,6 +1373,10 @@ button.feed-rich-tag:focus-visible {
 .feed-lightbox-stage .feed-video-frame iframe,
 .feed-lightbox-stage .feed-video-frame video {
   max-height: 52dvh;
+}
+
+.feed-lightbox-stage .feed-video-frame.is-native-video video {
+  max-height: calc(52dvh - 44px);
 }
 
 .feed-lightbox-stage .feed-video-external {

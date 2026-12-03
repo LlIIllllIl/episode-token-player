@@ -9,6 +9,7 @@ export type FeedVideoProvider = "youtube" | "bilibili" | "direct";
 export interface FeedMedia {
   type: FeedMediaType;
   url: string;
+  streamUrl?: string;
   thumbUrl?: string;
   provider?: FeedVideoProvider;
   videoId?: string;

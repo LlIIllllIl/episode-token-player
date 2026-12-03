@@ -457,3 +457,64 @@ test("动态列表与单条写入把受保护图床改写为签名代理地址",
     assert.match(item.authorAvatarUrl, /^\/api\/idol-feed\/media-proxy\?url=/);
   });
 });
+
+test("视频代理在 Bearer 鉴权之前放行 GET/HEAD 并透传 Range，微博 RSS 视频列表附带签名 streamUrl", async () => {
+  const calls = [];
+  const weiboVideoPost = {
+    ...POST,
+    platform: "weibo",
+    sourceKind: "rss",
+    sourceId: "src-wb",
+    media: [{
+      type: "video",
+      url: "https://video.weibo.com/show?fid=1034:5369279072370807",
+      thumbUrl: "https://tvax3.sinaimg.cn/orj480/cover.jpg",
+    }],
+  };
+  await withApiServer({
+    idolFeedStore: {
+      async list() {
+        return { items: [weiboVideoPost], nextCursor: null, totalStored: 1 };
+      },
+      async getPost() {
+        return weiboVideoPost;
+      },
+    },
+    idolFeedVideoProxyService: {
+      async stream({ postId, sig, method, rangeHeader, res }) {
+        calls.push({ postId, sig, method, rangeHeader });
+        res.writeHead(rangeHeader ? 206 : 200, {
+          "content-type": "video/mp4",
+          "accept-ranges": "bytes",
+        });
+        res.end(method === "HEAD" ? undefined : Buffer.from([1, 2, 3, 4]));
+      },
+    },
+  }, async (origin) => {
+    const feed = await fetch(`${origin}/api/idol-feed`, { headers: authHeaders() });
+    assert.equal(feed.status, 200);
+    const data = await feed.json();
+    const media = data.items[0].media[0];
+    assert.equal(media.url, "https://video.weibo.com/show?fid=1034:5369279072370807");
+    assert.match(media.thumbUrl, /^\/api\/idol-feed\/media-proxy\?url=/);
+    assert.match(media.streamUrl, /^\/api\/idol-feed\/video-proxy\?postId=[a-f0-9]{64}&sig=[a-f0-9]{32}$/);
+
+    const videoGet = await fetch(`${origin}${media.streamUrl}`, {
+      headers: { Range: "bytes=0-3" },
+    });
+    assert.equal(videoGet.status, 206, "视频代理不得要求 Bearer 鉴权");
+    assert.equal(videoGet.headers.get("content-type"), "video/mp4");
+    assert.deepEqual([...new Uint8Array(await videoGet.arrayBuffer())], [1, 2, 3, 4]);
+    assert.equal(calls[0].rangeHeader, "bytes=0-3");
+    assert.equal(calls[0].method, "GET");
+
+    const videoHead = await fetch(`${origin}${media.streamUrl}`, { method: "HEAD" });
+    assert.equal(videoHead.status, 200);
+    assert.equal((await videoHead.arrayBuffer()).byteLength, 0);
+    assert.equal(calls[1].method, "HEAD");
+
+    const videoPost = await fetch(`${origin}${media.streamUrl}`, { method: "POST" });
+    assert.equal(videoPost.status, 405);
+    assert.equal(videoPost.headers.get("allow"), "GET, HEAD");
+  });
+});

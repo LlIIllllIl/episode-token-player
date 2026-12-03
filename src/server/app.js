@@ -10,6 +10,7 @@ const { createChatUserMessageStore } = require("./services/chat-user-message-sto
 const { createIdolStore } = require("./services/idol-store");
 const { createIdolFeedStore } = require("./services/idol-feed-store");
 const { createIdolFeedMediaProxyService } = require("./services/idol-feed-media-proxy");
+const { createIdolFeedVideoProxyService } = require("./services/idol-feed-video-proxy");
 const { createIdolFeedSyncService } = require("./services/idol-feed-sync");
 const { createMysqlPool } = require("./services/mysql-pool");
 const { createRecentPlayStore } = require("./services/recent-play-store");
@@ -93,6 +94,14 @@ function createApp(config, dependencies = {}) {
     || (config.playerToken
       ? createIdolFeedMediaProxyService({ secret: config.playerToken })
       : null);
+  const idolFeedVideoProxyService = dependencies.idolFeedVideoProxyService
+    || (idolFeedStore && config.playerToken
+      ? createIdolFeedVideoProxyService({
+        store: idolFeedStore,
+        secret: config.playerToken,
+        config,
+      })
+      : null);
   const accessLogStore = hasAccessLogStore
     ? dependencies.accessLogStore
     : (needsDefaultAccessLogStore ? createAccessLogStore({ pool: mysqlPool }) : null);
@@ -111,6 +120,7 @@ function createApp(config, dependencies = {}) {
     idolFeedStore,
     idolFeedSyncService,
     idolFeedMediaProxyService,
+    idolFeedVideoProxyService,
   });
   const sendStatic = createStaticHandler(config);
 

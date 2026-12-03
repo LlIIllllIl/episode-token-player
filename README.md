@@ -21,7 +21,9 @@
   - 支持在前端手动发布单条动态；
   - 支持外部爬虫 / 自动化工具通过 Webhook 批量推送（`POST /api/idol-feed/ingest`，可配置独立 `IDOL_FEED_INGEST_TOKEN`）；
   - 支持配置 RSS / Atom / JSON Feed 订阅源自动同步（含 30 天图文动态窗口，支持通过内网白名单对接自建 RSSHub；删除订阅源时在同一 MySQL 事务内级联清理该源同步的动态）。
-- **内建防盗链图片代理**：`GET /api/idol-feed/media-proxy` 采用 HMAC-SHA256 确定性签名与严格图床域名白名单（微博、B 站、Instagram、X、YouTube 图床），在接口响应层透明重写外链图片地址而不篡改数据库原值，自动注入合法 `Referer` 与浏览器 `User-Agent`，彻底解决微博/B 站外链防盗链裂图问题。
+- **内建防盗链图床与微博视频代理**：
+  - `GET /api/idol-feed/media-proxy` 采用 HMAC-SHA256 确定性签名与严格图床域名白名单（微博、B 站、Instagram、X、YouTube 图床），在接口响应层透明重写外链图片地址而不篡改数据库原值，自动注入合法 `Referer` 与浏览器 `User-Agent`，彻底解决微博/B 站外链防盗链裂图问题。
+  - `GET /api/idol-feed/video-proxy` 针对微博 RSS 视频提供独立 HMAC 签名与按需流式 `Range` / `206` 代理：自动向对应订阅源刷新最新视频直链并做内存 TTL 缓存与并发去重，在站内原生 `<video>` 直接播放（不修改数据库原值，也保留原帖跳转兜底）。
 
 ### 3. 超话演唱会企划馆（`#/concert`）与我的片单册（`#/library`）
 - **演唱会互动企划**：演唱会/活动倒计时（支持自由增删、清空全部以及一键恢复默认）、互动荧光棒、全屏 LED 应援灯牌、3D 烫金电子票与海报图导出、每日星光签、歌词接龙，以及 **The Vault**（12 枚收藏星章）。
@@ -246,7 +248,7 @@ VALUES (
 
 **鉴权说明**：
 - `GET /api/health` 无需鉴权，用于容器/监控探活。
-- `GET /api/idol-feed/media-proxy` 无需 Bearer 口令（`<img>` 无法携带请求头），改由 URL 中的 `sig` 参数执行 HMAC-SHA256 签名校验。
+- `GET /api/idol-feed/media-proxy` 与 `GET /api/idol-feed/video-proxy` 无需 Bearer 口令（`<img>` / `<video>` 无法携带请求头），改由 URL 中的 `sig` 参数执行各自独立上下文的 HMAC-SHA256 签名校验。
 - `POST /api/idol-feed/ingest` 支持 `X-Ingest-Token`（优先校验 `IDOL_FEED_INGEST_TOKEN`）或主站 `Authorization: Bearer <PLAYER_TOKEN>`。
 - 其余全部 `/api/*` 接口均需携带 `Authorization: Bearer <PLAYER_TOKEN>`，且所有鉴权入口共享基于客户端 IP 的失败防爆破锁定机制。
 
@@ -275,8 +277,9 @@ GET /api/idols                                                           # 列�
 PUT /api/idols                                                           # 新增或更新偶像档案
 DELETE /api/idols/:id                                                    # 删除指定偶像
 
-GET /api/idol-feed?idolId=all&platform=all&limit=20                      # 分页读取动态流（支持 q / cursor，自动重写签名图片代理）
+GET /api/idol-feed?idolId=all&platform=all&limit=20                      # 分页读取动态流（支持 q / cursor，自动重写签名媒体代理）
 GET /api/idol-feed/media-proxy?url=图床URL&sig=签名                      # HMAC 签名防盗链图床代理（支持 GET / HEAD）
+GET /api/idol-feed/video-proxy?postId=动态ID&sig=签名                    # HMAC 签名微博视频流式 Range 代理（支持 GET / HEAD）
 POST /api/idol-feed/items                                                # 手动发布或更新单条动态
 DELETE /api/idol-feed/items/:id                                          # 删除单条动态
 POST /api/idol-feed/ingest                                               # Webhook 批量推送动态（单次最多 50 条）
