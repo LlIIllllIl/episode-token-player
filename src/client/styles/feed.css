@@ -675,6 +675,24 @@ button.feed-rich-tag:focus-visible {
   aspect-ratio: 4 / 3;
 }
 
+/* 加载失败占位卡没有 .feed-media-button 外壳，必须单独补齐画廊/网格尺寸约束，
+   否则多图全部失败时会被 flex 压成一排细条。 */
+.feed-media-grid.is-gallery > .feed-media.is-fallback {
+  flex: 0 0 74%;
+  aspect-ratio: 4 / 3;
+  scroll-snap-align: start;
+  min-width: 0;
+}
+
+.feed-media-grid.is-single > .feed-media.is-fallback {
+  aspect-ratio: 4 / 3;
+  max-height: 320px;
+}
+
+.feed-media-grid.is-grid > .feed-media.is-fallback {
+  aspect-ratio: 1 / 1;
+}
+
 .feed-media-grid .feed-media-button:hover .feed-media {
   transform: scale(1.025);
 }
@@ -712,12 +730,19 @@ button.feed-rich-tag:focus-visible {
 }
 
 .feed-media.is-fallback strong {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--font-display);
   font-size: 16px;
   color: var(--ink-primary);
 }
 
 .feed-media.is-fallback small {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
   color: var(--ink-muted);
   font-size: 11px;
 }

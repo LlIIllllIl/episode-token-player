@@ -346,9 +346,10 @@ function isAllowedPrivateFeedUrl(rawUrl, allowedPrivateHosts = []) {
   return matchesAllowedPrivateHost(url, entries);
 }
 
-function validateFeedUrl(rawUrl, { allowedPrivateHosts = [] } = {}) {
+function validateFeedUrl(rawUrl, { allowedPrivateHosts = [], maxLength = 1024 } = {}) {
   const raw = String(rawUrl || "").trim();
-  if (!raw || raw.length > 1024) {
+  // 订阅源默认 1024 上限；图片代理传 4096 以容纳 Instagram/Meta 带签名图床链接。
+  if (!raw || raw.length > maxLength) {
     throw validationError("订阅源地址无效");
   }
   let url;
@@ -385,9 +386,10 @@ function validateFeedUrl(rawUrl, { allowedPrivateHosts = [] } = {}) {
 async function resolveAndValidateFeedUrl(rawUrl, {
   resolver = dns.promises.lookup,
   allowedPrivateHosts = [],
+  maxLength = 1024,
 } = {}) {
   const entries = parseAllowedPrivateHosts(allowedPrivateHosts);
-  const url = validateFeedUrl(rawUrl, { allowedPrivateHosts: entries });
+  const url = validateFeedUrl(rawUrl, { allowedPrivateHosts: entries, maxLength });
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   if (isIpLiteral(hostname)) {
     return url;
@@ -661,22 +663,42 @@ function applyBilibiliVideo(item, contextText) {
   return { ...item, media: [video, ...directVideos].slice(0, MAX_MEDIA_ITEMS) };
 }
 
+// 与前端 feedRichText 的 TAG_PATTERN 对齐：支持微博双井号，排除标点与括号，
+// 可选的闭合 `#` 会被一并消耗，避免 `#MLB#` 的尾部井号触发二次误匹配。
+const HASHTAG_PATTERN = /#([^\s#，。！？；：、,.!?;:()（）\[\]【】「」《》"'`]{1,24})#?/g;
+const MARKDOWN_LINK_PATTERN = /\[([^\]\n]{1,200})\]\(([^)\s]{1,2048})\)/g;
+// 只吃 ASCII URL 字符，遇到中文标点/汉字立即停止，避免吞掉紧跟其后的 #话题#。
+const BARE_URL_PATTERN = /https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
+
+function isDirtyHashtag(tag) {
+  return !tag || tag.includes("://") || /^[\]()]/.test(tag);
+}
+
 function extractHashtags(text, categories) {
   const tags = [];
   const seen = new Set();
+  const push = (raw) => {
+    const cleaned = String(raw || "").replace(/^#/, "").trim();
+    if (isDirtyHashtag(cleaned)) {
+      return;
+    }
+    const tag = cleaned.slice(0, 40);
+    if (seen.has(tag)) {
+      return;
+    }
+    seen.add(tag);
+    tags.push(tag);
+  };
   for (const raw of categories || []) {
-    const tag = String(raw || "").replace(/^#/, "").trim().slice(0, 40);
-    if (tag && !seen.has(tag)) {
-      seen.add(tag);
-      tags.push(tag);
-    }
+    push(raw);
   }
-  for (const match of String(text || "").matchAll(/#([^\s#]{1,24})/g)) {
-    const tag = match[1];
-    if (!seen.has(tag)) {
-      seen.add(tag);
-      tags.push(tag);
-    }
+  // 先折叠 Markdown 链接为文案并剥离裸 URL：否则 `[#话题#](url)` 的 `](https://...)`
+  // 会被当成新话题起点，URL 里的 `#anchor` 也会被误识别。
+  const normalized = String(text || "")
+    .replace(MARKDOWN_LINK_PATTERN, "$1")
+    .replace(BARE_URL_PATTERN, " ");
+  for (const match of normalized.matchAll(HASHTAG_PATTERN)) {
+    push(match[1]);
   }
   return tags.slice(0, 30);
 }
@@ -1096,7 +1118,12 @@ function createIdolFeedSyncService({
         media: rewriteMediaProxy(item.media, mediaProxyBase),
       }));
       const result = items.length > 0
-        ? await store.ingest(items, { sourceKind: "rss", fetchedAt, skipExisting: true })
+        ? await store.ingest(items, {
+          sourceKind: "rss",
+          sourceId,
+          fetchedAt,
+          skipExisting: true,
+        })
         : { inserted: 0, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
       const duplicates = Number(result.duplicates || 0) + batchDuplicates;
       const failed = Number(result.failed || 0);

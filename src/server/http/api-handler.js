@@ -4,6 +4,10 @@ const { readJsonBody } = require("./json-body");
 const { sendJson } = require("./response");
 const { getClientIp } = require("./access-logger");
 const { getBearerToken, safeCompare } = require("../utils/auth");
+const {
+  createIdolFeedMediaProxyService,
+  rewritePostMediaForProxy,
+} = require("../services/idol-feed-media-proxy");
 
 // 图片上传：单请求最多 6MB Base64(MAX_INPUT_IMAGE_TOTAL_CHARS) + 16KB 文本历史 + JSON 转义开销。
 const CHAT_REQUEST_MAX_BYTES = 7 * 1024 * 1024;
@@ -369,10 +373,20 @@ function createApiHandler({
   idolStore,
   idolFeedStore,
   idolFeedSyncService,
+  idolFeedMediaProxyService,
   authFailureLimit = {},
   now = Date.now,
 }) {
   const authFailures = createAuthFailureTracker({ ...authFailureLimit, now });
+  // 图片代理走独立签名，不依赖 Bearer；无口令（单元测试）时不创建服务。
+  const mediaProxyService = idolFeedMediaProxyService
+    || (config.playerToken
+      ? createIdolFeedMediaProxyService({ secret: config.playerToken })
+      : null);
+  const rewriteFeedPost = (post) => rewritePostMediaForProxy(post, {
+    secret: config.playerToken,
+    mediaProxyBase: config.idolFeedMediaProxyBase,
+  });
   const syncRateLimit = createSyncRateLimiter({
     windowMs: Number(config.idolFeedSyncRateWindowMs || 60_000),
     max: Number(config.idolFeedSyncRateMax || 6),
@@ -392,6 +406,36 @@ function createApiHandler({
         return;
       }
       sendJson(res, 200, { ok: true, service: "episode-token-player" });
+      return;
+    }
+
+    // 图片代理必须在 Bearer 鉴权门之前：<img> 无法携带 Authorization，
+    // 改用签名校验；签名错误直接 403，不触发主站口令防爆破锁定。
+    if (parsed.pathname === "/api/idol-feed/media-proxy") {
+      if (!readMethod) {
+        sendMethodNotAllowed(res, ["GET", "HEAD"]);
+        return;
+      }
+      if (!mediaProxyService) {
+        sendJson(res, 503, { ok: false, message: "图片代理暂未配置" });
+        return;
+      }
+      try {
+        const result = await mediaProxyService.proxy({
+          url: parsed.searchParams.get("url") || "",
+          sig: parsed.searchParams.get("sig") || "",
+          method: req.method,
+        });
+        res.writeHead(result.status, result.headers);
+        if (req.method === "HEAD" || !result.body) {
+          res.end();
+        } else {
+          res.end(result.body);
+        }
+      } catch (error) {
+        console.error(`图片代理请求失败：${error?.message || "unknown error"}`);
+        sendJson(res, 502, { ok: false, message: "图片代理暂时不可用" });
+      }
       return;
     }
 
@@ -543,7 +587,13 @@ function createApiHandler({
           cursor: parsed.searchParams.get("cursor") || null,
           limit: Number.isSafeInteger(rawLimit) ? rawLimit : 20,
         });
-        sendJson(res, 200, { ok: true, ...result });
+        sendJson(res, 200, {
+          ok: true,
+          ...result,
+          items: Array.isArray(result?.items)
+            ? result.items.map(rewriteFeedPost)
+            : result?.items,
+        });
       } catch (error) {
         sendFeedError(res, error, "动态流");
       }
@@ -562,7 +612,7 @@ function createApiHandler({
       try {
         const input = await readJsonBody(req, { maxBytes: 256 * 1024 });
         const item = await idolFeedStore.upsertPost(input);
-        sendJson(res, 200, { ok: true, item });
+        sendJson(res, 200, { ok: true, item: rewriteFeedPost(item) });
       } catch (error) {
         sendFeedError(res, error, "动态流");
       }
@@ -662,12 +712,16 @@ function createApiHandler({
         return;
       }
       try {
-        const removed = await idolFeedStore.removeSource(id);
-        if (!removed) {
+        const result = await idolFeedStore.removeSource(id);
+        if (!result?.removed) {
           sendJson(res, 404, { ok: false, message: "订阅源不存在" });
           return;
         }
-        sendJson(res, 200, { ok: true, removed: true });
+        sendJson(res, 200, {
+          ok: true,
+          removed: true,
+          removedPosts: Number(result.removedPosts) || 0,
+        });
       } catch (error) {
         sendFeedError(res, error, "动态订阅");
       }

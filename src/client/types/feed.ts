@@ -36,6 +36,7 @@ export interface IdolFeedPost {
   repostCount: number | null;
   isPinned: boolean;
   sourceKind: "manual" | "webhook" | "rss";
+  sourceId?: string | null;
   publishedAt: number;
   fetchedAt: number;
   createdAt?: number;

@@ -1,0 +1,353 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {
+  createIdolFeedMediaProxyService,
+  isProxyableMediaUrl,
+  rewritePostMediaForProxy,
+  signMediaProxyUrl,
+  verifyMediaProxySignature,
+} = require("../src/server/services/idol-feed-media-proxy");
+
+const SECRET = "media-proxy-test-token";
+const WEIBO_IMAGE = "https://tvax2.sinaimg.cn/large/abc.jpg";
+const BILIBILI_IMAGE = "https://i0.hdslb.com/bfs/cover.jpg";
+
+const publicResolver = async () => [{ address: "8.8.8.8", family: 4 }];
+
+function imageResponse(bytes = [1, 2, 3], contentType = "image/jpeg") {
+  return new Response(Uint8Array.from(bytes), {
+    status: 200,
+    headers: { "content-type": contentType },
+  });
+}
+
+test("图片代理只放行白名单图床且大小写不敏感", () => {
+  assert.equal(isProxyableMediaUrl(WEIBO_IMAGE), true);
+  assert.equal(isProxyableMediaUrl("https://TVAX2.SINAIMG.CN/a.jpg"), true);
+  assert.equal(isProxyableMediaUrl(BILIBILI_IMAGE), true);
+  assert.equal(isProxyableMediaUrl("https://scontent.cdninstagram.com/a.jpg"), true);
+  assert.equal(isProxyableMediaUrl("https://pbs.twimg.com/media/a.jpg"), true);
+  assert.equal(isProxyableMediaUrl("https://i.ytimg.com/vi/a/hq.jpg"), true);
+
+  for (const unsafe of [
+    "https://evil.example/a.jpg",
+    "https://sinaimg.cn.evil.example/a.jpg",
+    "https://evilpbs.twimg.com/a.jpg",
+    "http://user:pass@tvax2.sinaimg.cn/a.jpg",
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "",
+    null,
+  ]) {
+    assert.equal(isProxyableMediaUrl(unsafe), false, String(unsafe));
+  }
+});
+
+test("图片代理签名确定、可校验，篡改地址或签名全部拒绝", () => {
+  const sig = signMediaProxyUrl(WEIBO_IMAGE, SECRET);
+  assert.match(sig, /^[a-f0-9]{32}$/);
+  assert.equal(signMediaProxyUrl(WEIBO_IMAGE, SECRET), sig, "同一地址必须得到稳定签名");
+  assert.notEqual(signMediaProxyUrl(BILIBILI_IMAGE, SECRET), sig);
+
+  assert.equal(verifyMediaProxySignature(WEIBO_IMAGE, sig, SECRET), true);
+  assert.equal(verifyMediaProxySignature(WEIBO_IMAGE, sig.toUpperCase(), SECRET), true);
+  assert.equal(verifyMediaProxySignature(`${WEIBO_IMAGE}?x=1`, sig, SECRET), false);
+  assert.equal(verifyMediaProxySignature(WEIBO_IMAGE, "0".repeat(32), SECRET), false);
+  assert.equal(verifyMediaProxySignature(WEIBO_IMAGE, "", SECRET), false);
+  assert.equal(verifyMediaProxySignature(WEIBO_IMAGE, sig, "other-secret"), false);
+  assert.equal(signMediaProxyUrl("https://evil.example/a.jpg", SECRET), "", "非白名单地址不生成签名");
+});
+
+test("图片代理按图床注入 Referer，并返回安全响应头", async () => {
+  const requests = [];
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      return imageResponse([9, 8, 7], "image/jpeg; charset=binary");
+    },
+  });
+
+  const weibo = await service.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(weibo.status, 200);
+  assert.equal(weibo.headers["content-type"], "image/jpeg");
+  assert.equal(weibo.headers["x-content-type-options"], "nosniff");
+  assert.match(weibo.headers["content-security-policy"], /default-src 'none'/);
+  assert.equal(weibo.headers["referrer-policy"], "no-referrer");
+  assert.equal(weibo.headers["cache-control"], "private, max-age=86400");
+  assert.deepEqual([...weibo.body], [9, 8, 7]);
+  assert.equal(requests[0].init.headers.referer, "https://weibo.com/");
+  assert.match(requests[0].init.headers["user-agent"], /Mozilla\/5\.0/);
+  assert.match(requests[0].init.headers.accept, /image\/avif/);
+  assert.equal(requests[0].init.redirect, "manual");
+
+  const bilibili = await service.proxy({
+    url: BILIBILI_IMAGE,
+    sig: signMediaProxyUrl(BILIBILI_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(bilibili.status, 200);
+  assert.equal(requests[1].init.headers.referer, "https://www.bilibili.com/");
+
+  const head = await service.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "HEAD",
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.body, null, "HEAD 不得写响应体");
+});
+
+test("图片代理拒绝非白名单地址、缺失签名与非法方法", async () => {
+  let fetched = 0;
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async () => {
+      fetched += 1;
+      return imageResponse();
+    },
+  });
+
+  const notAllowed = await service.proxy({ url: "https://evil.example/a.jpg", sig: "x", method: "GET" });
+  assert.equal(notAllowed.status, 400);
+
+  const missingSig = await service.proxy({ url: WEIBO_IMAGE, method: "GET" });
+  assert.equal(missingSig.status, 403);
+
+  const tampered = await service.proxy({
+    url: `${WEIBO_IMAGE}?x=1`,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(tampered.status, 403);
+
+  const wrongMethod = await service.proxy({ url: WEIBO_IMAGE, sig: "x", method: "POST" });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(fetched, 0, "校验失败时不得发起上游请求");
+});
+
+test("图片代理逐跳校验 SSRF，内网解析与重定向全部拦截", async () => {
+  let fetched = 0;
+  const internalService = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: async () => [{ address: "127.0.0.1", family: 4 }],
+    fetchImpl: async () => {
+      fetched += 1;
+      return imageResponse();
+    },
+  });
+  const internal = await internalService.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(internal.status, 400);
+  assert.equal(fetched, 0, "域名解析到内网时不得发起请求");
+
+  const redirects = [];
+  const redirectService = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async (url) => {
+      redirects.push(url);
+      if (redirects.length === 1) {
+        return new Response("", { status: 302, headers: { location: "http://127.0.0.1/admin.png" } });
+      }
+      return imageResponse();
+    },
+  });
+  const internalRedirect = await redirectService.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(internalRedirect.status, 400);
+  assert.equal(redirects.length, 1, "重定向到内网后不得继续请求");
+
+  const offlist = [];
+  const offlistService = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async (url) => {
+      offlist.push(url);
+      return new Response("", { status: 302, headers: { location: "https://evil.example/a.jpg" } });
+    },
+  });
+  const blockedRedirect = await offlistService.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(blockedRedirect.status, 400);
+  assert.equal(offlist.length, 1, "重定向到非白名单域名后不得继续请求");
+});
+
+test("图片代理拒绝 HTML / SVG、超大响应与上游 404", async () => {
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    maxBytes: 8,
+    fetchImpl: async (url) => {
+      if (url.includes("html")) {
+        return imageResponse([1], "text/html; charset=utf-8");
+      }
+      if (url.includes("svg")) {
+        return imageResponse([1], "image/svg+xml");
+      }
+      if (url.includes("missing")) {
+        return new Response("", { status: 404 });
+      }
+      if (url.includes("declared")) {
+        return {
+          status: 200,
+          ok: true,
+          headers: {
+            get(name) {
+              if (name === "content-type") return "image/png";
+              if (name === "content-length") return "999999";
+              return null;
+            },
+          },
+          body: null,
+        };
+      }
+      return new Response(Uint8Array.from({ length: 64 }, () => 1), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    },
+  });
+
+  const sign = (path) => {
+    const url = `https://tvax2.sinaimg.cn/${path}.jpg`;
+    return { url, sig: signMediaProxyUrl(url, SECRET), method: "GET" };
+  };
+
+  assert.equal((await service.proxy(sign("html"))).status, 502);
+  assert.equal((await service.proxy(sign("svg"))).status, 502);
+  assert.equal((await service.proxy(sign("missing"))).status, 404);
+  assert.equal((await service.proxy(sign("declared"))).status, 502);
+  assert.equal((await service.proxy(sign("oversized"))).status, 502);
+});
+
+test("图片代理拒绝超过 10MB 的声明长度", async () => {
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async () => ({
+      status: 200,
+      ok: true,
+      headers: {
+        get(name) {
+          if (name === "content-type") return "image/jpeg";
+          if (name === "content-length") return String(10 * 1024 * 1024 + 1);
+          return null;
+        },
+      },
+      body: null,
+    }),
+  });
+  const result = await service.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(result.status, 502);
+});
+
+test("rewritePostMediaForProxy 只重写受保护图片，不改视频播放地址", () => {
+  const videoUrl = "https://www.bilibili.com/video/BV1xx411c7mD";
+  const embedUrl = "https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&page=1";
+  const post = {
+    id: "p-1",
+    media: [
+      { type: "image", url: WEIBO_IMAGE, thumbUrl: "https://wx1.sinaimg.cn/thumb.jpg" },
+      {
+        type: "video",
+        provider: "bilibili",
+        videoId: "BV1xx411c7mD",
+        url: videoUrl,
+        embedUrl,
+        thumbUrl: BILIBILI_IMAGE,
+      },
+      { type: "image", url: "https://evil.example/not-allow.jpg" },
+    ],
+    authorAvatarUrl: "https://tvax1.sinaimg.cn/avatar.jpg",
+  };
+
+  const rewritten = rewritePostMediaForProxy(post, { secret: SECRET });
+  assert.notEqual(rewritten, post, "不得原地修改接口数据");
+  assert.equal(post.media[0].url, WEIBO_IMAGE, "原始对象保持未改写");
+
+  for (const value of [rewritten.media[0].url, rewritten.media[0].thumbUrl, rewritten.media[1].thumbUrl, rewritten.authorAvatarUrl]) {
+    assert.match(value, /^\/api\/idol-feed\/media-proxy\?url=/);
+    const parsed = new URL(value, "http://localhost");
+    assert.equal(parsed.pathname, "/api/idol-feed/media-proxy");
+    assert.equal(
+      verifyMediaProxySignature(parsed.searchParams.get("url"), parsed.searchParams.get("sig"), SECRET),
+      true,
+      "重写后的签名必须可通过校验",
+    );
+  }
+  assert.equal(rewritten.media[1].url, videoUrl, "视频播放页不得代理");
+  assert.equal(rewritten.media[1].embedUrl, embedUrl, "embedUrl 不得代理");
+  assert.equal(rewritten.media[2].url, "https://evil.example/not-allow.jpg", "非白名单图片保持原样");
+
+  const external = rewritePostMediaForProxy(post, {
+    secret: SECRET,
+    mediaProxyBase: "https://img-proxy.example.com/?url=",
+  });
+  assert.equal(external, post, "配置外部代理基址时不得覆盖");
+});
+
+test("超过 1024 字符的 Instagram 图床链接仍可正常代理", async () => {
+  const longUrl = `https://scontent.cdninstagram.com/v/${"x".repeat(1100)}.jpg`;
+  assert.ok(longUrl.length > 1024, "用例必须超过订阅源的 1024 字符上限");
+  assert.ok(longUrl.length < 4096);
+
+  const requests = [];
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      return imageResponse([4, 5, 6]);
+    },
+  });
+
+  const result = await service.proxy({
+    url: longUrl,
+    sig: signMediaProxyUrl(longUrl, SECRET),
+    method: "GET",
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual([...result.body], [4, 5, 6]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].init.headers.referer, undefined, "Instagram 图床不伪造 Referer");
+});
+
+test("图片代理错误响应同样带 nosniff 与 no-referrer 安全头", async () => {
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    fetchImpl: async () => imageResponse(),
+  });
+
+  for (const result of [
+    await service.proxy({ url: "https://evil.example/a.jpg", sig: "x", method: "GET" }),
+    await service.proxy({ url: WEIBO_IMAGE, method: "GET" }),
+    await service.proxy({ url: WEIBO_IMAGE, sig: "x", method: "POST" }),
+  ]) {
+    assert.ok(result.status >= 400);
+    assert.equal(result.headers["x-content-type-options"], "nosniff");
+    assert.equal(result.headers["referrer-policy"], "no-referrer");
+  }
+});

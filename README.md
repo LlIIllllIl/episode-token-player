@@ -1,447 +1,405 @@
-# 轻量鉴权搜索播放器
+# 星光放映室 · Episode Token Player
 
-服务器负责页面、鉴权、片库搜索和播放地址整理；视频流仍由浏览器直接请求第三方播放 URL。
-搜索会并行聚合所有启用的采集 API，详情和分页仅接受已配置片源的内部地址。
+一个带口令门禁保护的个人追剧、多偶像动态聚合与应援互动全栈 Web 应用。
 
-当前播放流程已经统一为：
+项目前端采用 **Preact 11 + Signals + TypeScript + Vite 8** 构建（移动端优先单栏手账视觉，播放页在桌面端自动拓宽），后端基于零框架的 **Node.js 原生 HTTP 服务 + MySQL** 实现。服务端负责口令鉴权、多片源并行聚合搜剧、数据持久化、动态订阅同步、防盗链图床签名代理与 AI 应援对话流式转发；**所有视频流均由浏览器直连播放，服务端不中转视频流量**。
+
+---
+
+## 核心功能
+
+### 1. 星光厅（`#/stage`）与星光剧场播放页（`#/play`）
+- **多源聚合搜剧**：并发查询已启用的采集片源并支持公开站补索引，按片源历史质量自动排序。
+- **片源动态管理**：内置片源管理面板，支持在线新增、编辑、排序、启停和删除采集源。
+- **自适应播放器**：使用原生 `<video>` 搭配按需懒加载的 `hls.js`（`1.6.16`）解析 HLS/m3u8 流，无法直连时自动降级到 iframe 线路兜底；支持自适应宽卡片选集、自动连播下一集、异常自动切源与客户端片源质量指标上报（`/api/source-metrics`）。
+- **播放断点持久化**：最近播放记录与精确到小数秒的播放进度（`progressSeconds` / `durationSeconds`）持久化在 MySQL，支持自动补齐缺失封面。
+
+### 2. 星光动态志（`#/feed`）
+- **多偶像 / 多平台聚合**：支持自定义偶像档案，聚合微博、B 站、YouTube、X、Instagram 5 个平台的动态；提供时间轴与画报双视图、按偶像/平台/关键词筛选，以及浏览器本地收藏。
+- **安全富文本与内联媒体**：动态正文、话题标签与链接均采用纯 DOM 构建（零 `innerHTML`）；YouTube 与 B 站链接支持单实例内联播放。
+- **多元采集方式**：
+  - 支持在前端手动发布单条动态；
+  - 支持外部爬虫 / 自动化工具通过 Webhook 批量推送（`POST /api/idol-feed/ingest`，可配置独立 `IDOL_FEED_INGEST_TOKEN`）；
+  - 支持配置 RSS / Atom / JSON Feed 订阅源自动同步（含 30 天图文动态窗口，支持通过内网白名单对接自建 RSSHub；删除订阅源时在同一 MySQL 事务内级联清理该源同步的动态）。
+- **内建防盗链图片代理**：`GET /api/idol-feed/media-proxy` 采用 HMAC-SHA256 确定性签名与严格图床域名白名单（微博、B 站、Instagram、X、YouTube 图床），在接口响应层透明重写外链图片地址而不篡改数据库原值，自动注入合法 `Referer` 与浏览器 `User-Agent`，彻底解决微博/B 站外链防盗链裂图问题。
+
+### 3. 超话演唱会企划馆（`#/concert`）与我的片单册（`#/library`）
+- **演唱会互动企划**：演唱会/活动倒计时（支持自由增删、清空全部以及一键恢复默认）、互动荧光棒、全屏 LED 应援灯牌、3D 烫金电子票与海报图导出、每日星光签、歌词接龙，以及 **The Vault**（12 枚收藏星章）。
+- **片单与手账管理**：集中管理继续观看、待看片单与动态收藏夹，支持本地手账和票根数据的 JSON 导入与导出。
+
+### 4. AI 应援搭子（素龙 & 胖宝）
+- **双模式对话**：支持与单角色对话或开启「双宝小剧场」，通过 SSE 流式返回回复与心跳保活。
+- **OpenAI Responses API 与工具调用**：对接 `POST {AI_BASE_URL}/responses`，默认启用 `web_search`（联网检索）、`image_generation`（画图）与 `drama_search`（站内搜剧，返回结果卡片并可一键跳回搜剧）。
+- **多模态与语音**：支持上传图片（客户端自动压缩至最长边 1568px / 1MB 以内）与基于浏览器 Web Speech API 的本地语音朗读。
+- **隐私边界**：对话上下文仅保存在浏览器内存中（刷新即清空）；后端仅将用户文本消息异步落库至 `chat_user_messages` 用于审计，不保存图片内容和模型回复。
+
+### 5. 主题系统与更新公告
+- **4 套 Era 主题**：内置**奶油手账**（`editorial`）、**樱粉漫画刊**（`romanova`）、**雾面黑胶**（`starlight`）、**午夜海盐**（`sanctuary`）四套完整配色与排版，支持纯净模式与主题控制台实时切换。
+- **版本更新公告**：支持在 MySQL `update_announcements` 表发布公告，用户验证口令后按公告 ID 自动提示一次。
+
+---
+
+## 技术栈与架构
+
+| 层级 | 技术选型 | 说明 |
+| --- | --- | --- |
+| 前端应用 | Preact 11、@preact/signals、TypeScript、Vite 8 | 构建产物输出至 `dist/client/`，移动端优先 460px 框架，播放页宽屏自适应 |
+| 图标与播放 | `lucide-preact`、原生 `<video>`、`hls.js` 1.6.16 | `hls.js` 动态按需加载，不阻塞首屏；异常自动切源或降级 iframe |
+| 后端服务 | Node.js（>= 18，CommonJS 原生 `http` 模块） | 零外部 Web 框架，内置静态资源缓存、SSE 流式转发与优雅关闭 |
+| 数据存储 | MySQL（`mysql2/promise` 连接池） | 启动时自动建表与幂等补列，关键结构升级使用 MySQL 命名锁防并发冲突 |
+| 前端回退 | `public/` 静态目录 | 存在 `dist/client/index.html` 时默认启用构建版；设 `FRONTEND_MODE=legacy` 可切回旧版 |
+
+---
+
+## 目录结构
 
 ```text
-鉴权 -> 待看清单 / 最近播放续播 / 搜索剧名 -> 选择播放源 -> 播放采集接口返回的地址 -> MySQL 同步
+.
+├── server.js                      # 服务入口：加载 .runtime.env、启动监听与优雅关闭
+├── vite.config.mts                # Vite 构建配置（输入 src/client，输出 dist/client）
+├── tsconfig.json                  # TypeScript 类型检查配置
+├── .runtime.env.example           # 运行时环境变量模板（真实配置保存为 .runtime.env）
+├── src/
+│   ├── client/                    # V3.5 Preact + TypeScript 前端源码
+│   │   ├── App.tsx                # 根组件、路由分发与懒加载弹窗/视图
+│   │   ├── components/            # 视图与弹窗组件（auth/stage/feed/concert/library/player/chat/layout/announcement/primitives）
+│   │   ├── config/                # Era 主题、偶像预设与应援内容配置
+│   │   ├── media/                 # HLS 配置、起播/寻址恢复、切源兜底与视频引擎
+│   │   ├── services/              # API 客户端、SSE、安全富文本、Markdown、图片压缩、本地语音、票根海报
+│   │   ├── stores/                # 基于 @preact/signals 的状态管理
+│   │   ├── styles/                # 设计令牌与分模块样式表
+│   │   └── types/ & utils/        # TypeScript 类型与通用工具
+│   └── server/                    # Node.js 后端源码
+│       ├── app.js                 # 服务装配、MySQL 初始化、静态与 API 路由分发
+│       ├── config.js              # 环境变量解析与严格启动校验
+│       ├── http/                  # API 路由处理器、静态资源服务、JSON 解析与访问日志
+│       ├── services/              # 片库检索、片源质量、动态流/同步/图床代理、AI 对话、各 MySQL Store
+│       └── utils/                 # 口令常时比对、详情地址规范化、HTML 解析与局域网地址探测
+├── public/                        # Legacy 经典版前端静态资源（FRONTEND_MODE=legacy 时启用）
+├── migrations/                    # 独立数据库迁移说明与 SQL 参考（如播放进度字段迁移）
+├── scripts/                       # 一键部署（deploy-txy.sh）、访问日志回填、进度迁移与验证脚本
+├── deploy/logrotate/              # 生产环境 access.log 日志轮转配置模板
+└── test/                          # 基于 node:test 的服务端、前端逻辑、安全与文档一致性测试套件
 ```
 
-浏览器端使用自托管 Vidstack 1.15.6 统一承载 MP4 与 HLS 播放，并复用项目内的 hls.js
-缓冲配置；采集接口返回非直链（既非 HLS 也非 MP4/WebM/MOV）时退回 iframe 播放。
-Vidstack 及其运行时依赖通过 import map 自托管，不依赖播放器 CDN。
+---
 
-同一服务实例使用一个 `PLAYER_TOKEN`，因此持有该口令的设备共享最近 10 部剧的
-播放进度和待看清单。待看条目按剧保存详情地址、剧名和展示元数据，不保存容易过期的视频直链。
-搜索结果和播放页都可以一键加入/移出待看，搜索页会显示可直接打开的待看清单。
-最近播放的单条移除、全部清空以及超过 10 条后的自动裁剪都采用软删除：记录保留在数据库中，
-`status` 更新为 `deleted` 并写入 `deleted_at`；再次播放同一部剧会恢复为 `active`。
+## 快速开始
 
-## MySQL 准备
+### 1. 环境要求
+- **Node.js**：>= 18（推荐 20 LTS 或更高版本）
+- **MySQL**：8.0 / 8.4（需支持 `JSON` 字段与 `utf8mb4`）
 
-应用启动时会自动创建 `recent_plays`、`watchlist_items`、`update_announcements`、
-`chat_user_messages` 和 `access_logs` 表，
-并为旧版 `recent_plays` 表补齐软删除字段和索引，但不会自动创建数据库或账号。
-首次部署先用管理员账号执行：
+### 2. 安装依赖
+
+```bash
+npm install
+```
+
+### 3. 准备 MySQL 数据库
+
+先在 MySQL 中创建数据库与专用账号：
 
 ```sql
-CREATE DATABASE episode_player CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'episode_player'@'127.0.0.1' IDENTIFIED BY '换成强密码';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER
-  ON episode_player.* TO 'episode_player'@'127.0.0.1';
+CREATE DATABASE IF NOT EXISTS episode_player
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_unicode_ci;
+
+CREATE USER IF NOT EXISTS 'episode_player'@'127.0.0.1'
+  IDENTIFIED BY '改成你的数据库强密码';
+
+GRANT ALL PRIVILEGES ON episode_player.* TO 'episode_player'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
 
-MySQL 在其他服务器时，把授权主机和 `MYSQL_HOST` 改成实际内网地址，并按部署要求
-开启 `MYSQL_SSL=1`。生产密码只放在权限为 `600` 的 `.runtime.env` 中。
+服务启动时会自动创建并维护以下 12 张核心数据表（已存在表自动幂等补列，无需手工初始化）：
 
-## 更新公告
+| 数据表 | 用途 |
+| --- | --- |
+| `recent_plays` | 最近播放记录与断点进度（支持软删除与剧名唯一索引） |
+| `watchlist_items` | 待看片单 |
+| `vod_api_sources` / `vod_api_registry_meta` | 采集片源配置与元数据 |
+| `source_quality_metrics` / `source_quality_sessions` | 片源播放成功率、起播耗时统计与去重会话 |
+| `idols` | 多偶像档案配置 |
+| `idol_feed_posts` / `idol_feed_sources` | 偶像动态条目与 RSS/Atom/JSON 订阅源（含 `source_id` 级联关联） |
+| `chat_user_messages` | AI 聊天用户文本审计记录 |
+| `update_announcements` | 前端版本更新公告 |
+| `access_logs` | HTTP 访问日志（与 `logs/access.log` 双写） |
 
-公告内容以 MySQL `update_announcements` 表为唯一数据源，直接用 SQL 维护：
-`is_active=1` 的最新一条会在用户鉴权成功后由 `/api/verify` 返回；浏览器 Cookie
-只记录本设备已读的公告编号，不保存公告正文。应用不会在启动时覆盖已发布内容。
+> 如果是从不含进度字段的早期历史库升级，可先参考 [migrations/README.md](migrations/README.md) 执行幂等迁移脚本 `node --env-file=.runtime.env scripts/migrate-playback-progress.js`。
 
-## 角色 AI 对话
+### 4. 配置 `.runtime.env`
 
-鉴权后点击搜索页顶部的素龙或胖宝，可以打开对应角色的 AI 对话框：
+复制模板文件并填入真实口令与数据库凭据：
 
-- 素龙使用受汪苏泷公开舞台形象启发的角色设定；
-- 胖宝使用受林俊杰公开舞台形象启发的角色设定；
-- 两者都是 AI 角色扮演，不是艺人本人，也不代表本人或其团队；
-- 两个角色的对话分别保存在页面内存中：关闭再打开对话框、切换角色都会保留（含生成的图片），刷新页面或关闭标签页即清空；
-- 浏览器只请求本服务的 `/api/chat`，不会接触 AI API Key。
-- 服务端会把每个通过校验和限流的请求中新追加的用户文本写入 MySQL
-  `chat_user_messages`，同时记录按可信代理规则解析的客户端 IP；不会保存 AI 输出，
-  也不会重复保存请求携带的历史消息。
-
-### 语音朗读
-
-每条 AI 回复下方有一个喇叭按钮，点击后用**浏览器内置的语音合成**朗读这条回复，
-再点一次停止。朗读完全在本地进行：不经过服务端、不消耗 AI token、不上传回答内容。
-
-实现位于 `public/assets/js/features/mascot-speech.js`，只使用
-`window.speechSynthesis`，不引入第三方 TTS 服务——上游 AI 中转站没有
-`/v1/audio/speech`，也没有音频模型，服务端合成走不通。
-
-三个已处理的平台差异：
-
-- **Chrome 长文本截断**：桌面 Chrome 对网络语音在约 15 秒后会静默截断且不发
-  `end` 事件。因此文本按句子切成不超过 120 字的片段逐条朗读，并在选音时优先
-  本地语音（`localService`）。
-- **语音列表异步加载**：Chromium 首次 `getVoices()` 返回空数组，代码在为空时监听
-  一次性 `voiceschanged`；Firefox 不触发该事件也不影响，朗读时还会再读一次。
-  没有可用语音时回落到 `lang = "zh-CN"`。
-- **iOS 用户手势限制**：iOS Safari 要求 `speak()` 处在用户手势调用栈内。朗读只由
-  按钮点击触发，不做自动朗读。
-
-朗读前会剥离 Markdown 语法（标题、粗体、行内代码、列表符号、链接 URL），
-代码块整段跳过。关闭对话框、清空对话或切换到另一个角色的对话时朗读立即停止，
-避免出现"声音还在、按钮已消失"的状态。
-
-后端调用 OpenAI **Responses API**：
-
-```text
-POST {AI_BASE_URL}/responses
-Authorization: Bearer <AI_API_KEY>
+```bash
+cp .runtime.env.example .runtime.env
 ```
 
-`AI_BASE_URL` 可以配置到版本前缀（例如 `https://api.example.com/v1`），也可以直接配置完整的
-`.../responses` 地址。模型由 `AI_MODEL` 指定。环境变量示例：
+`server.js` 启动时会自动以 `dotenv` 加载项目根目录的 `.runtime.env`（已存在的系统环境变量优先，不会被覆盖）。**切勿将 `.runtime.env` 提交到代码仓库**。
+
+最小可运行配置只需设置：
 
 ```dotenv
-AI_BASE_URL=https://api.example.com/v1
-AI_API_KEY=换成服务端密钥
-AI_MODEL=换成兼容服务提供的模型名
-AI_TIME_ZONE=Asia/Shanghai
-AI_TOOLS=web_search,image_generation,drama_search
-AI_REASONING_EFFORT=xhigh
-AI_REQUEST_TIMEOUT_MS=60000
-AI_HEARTBEAT_MS=15000
-AI_RATE_LIMIT_MAX=20
-AI_RATE_LIMIT_WINDOW_MS=60000
+PLAYER_TOKEN=改成高强度随机访问口令
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_USER=episode_player
+MYSQL_PASSWORD=改成你的数据库强密码
+MYSQL_DATABASE=episode_player
 ```
 
-每次请求都会把 `AI_TIME_ZONE`（默认 `Asia/Shanghai`）下的当前时间写进 `instructions`，模型因此能
-正确回答"今天几号"。
+### 5. 本地开发与构建启动
 
-`AI_TOOLS` 控制可用工具；前两个由**上游服务端执行**，`drama_search` 由**本服务本地执行**：
-
-- `web_search` — 联网检索，回答训练截止日期之后的事实（上游执行）
-- `image_generation` — 让角色画图，生成的图片直接显示在对话里（上游执行）
-- `drama_search` — 搜索本站影片库：用户问「有没有某部剧」时，AI 调用本地函数执行站内
-  搜索，结果以可点击卡片显示在对话里，点击卡片自动跳到搜索页执行完整搜索
-
-默认三个全开（`tool_choice: auto`，模型按需自行决定是否调用）；留空（`AI_TOOLS=`）关闭全部。
-前两个工具的代价是单次调用的 token 消耗和首字延迟明显增加，且能否生效取决于
-`AI_BASE_URL` 背后的账号类型。
-
-`AI_REASONING_EFFORT` 控制思考深度，取值 `none|minimal|low|medium|high|xhigh|max`，默认
-`xhigh`（思考更深但更慢更贵）；留空则不下发 `reasoning` 字段，交给上游用模型默认值。
-
-`AI_REQUEST_TIMEOUT_MS` 是**空闲超时**：上游连续这么久没有数据到达才中止请求；只要回答还在
-持续生成（包括思考阶段的心跳进度事件），就不会中断。`AI_HEARTBEAT_MS` 控制服务端在静默期向
-客户端发送 SSE 心跳注释行（`: ping`）的间隔，用于防止反向代理在思考静默期空闲断连，默认
-`15000`，设为 `0` 关闭；客户端按 SSE 规范忽略注释行，无需任何改动。
-
-**注意**：Responses 是 OpenAI 系专有协议。`AI_BASE_URL` 必须指向支持 `/v1/responses` 的端点
-（各类中转站通常支持）；DeepSeek、智谱、通义等厂商的官方 API 只提供 Chat Completions，不能直接
-指向它们。
-
-`AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 三项全部不填时，播放器可正常启动，`/api/verify` 会返回
-`aiChatEnabled: false`，点击头像只保留原有互动气泡，不会弹出对话框；只填写一部分会阻止服务
-启动，以免部署后静默失败。默认按客户端 IP 每分钟最多发起 20 次 AI 请求，可通过后两项限流
-变量调整。上游返回的错误正文不会写入日志，只记录 HTTP 状态码。真实密钥只放在权限为 `600`
-的 `.runtime.env` 中，不要写入前端文件或提交到 Git。
-
-## 本地启动
+**开发模式**（终端 1 启动后端，终端 2 启动 Vite 热更新开发服务器）：
 
 ```bash
-cd /path/to/episode-token-player
-PLAYER_TOKEN='改成你的访问口令' \
-MYSQL_USER='episode_player' \
-MYSQL_PASSWORD='换成强密码' \
-MYSQL_DATABASE='episode_player' \
-HOST=0.0.0.0 npm start
+npm start
+npm run dev:client
 ```
 
-首次初始化的默认采集片源使用直连。需要使用代理时，在网页“片源”面板切换
-该片源的传输模式，并配置可用的共享代理池。
-
-访问：
-
-```text
-http://127.0.0.1:3000
-# 手机/局域网设备访问启动日志里的局域网地址，例如：http://192.168.x.x:3000
-```
-
-检查代码结构和语法：
+**生产模式**（构建前端产物并由 Node.js 统一提供服务）：
 
 ```bash
-npm run check   # 语法检查（服务端 + 前端 + shell）
-npm test        # 单元/契约测试（node:test，无需数据库）
+npm run build
+npm start
 ```
 
-浏览器级验证脚本（`scripts/verify-*.mjs`）需要 Playwright。项目不内置该依赖，
-可用 `PLAYWRIGHT_MODULE` 指向任意已安装位置：
+默认监听 `http://0.0.0.0:3000`（可通过 `HOST` / `PORT` 调整）。
+
+### 6. 检查与测试
 
 ```bash
-PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node scripts/verify-episode-autoplay.mjs
-# 或先 npm i -D playwright && npx playwright install chromium，然后直接运行
+npm run check         # 依次执行服务端语法、legacy 前端语法、TypeScript 类型与 Shell 脚本检查
+npm test              # 运行全量 node:test 测试套件（含 API、安全、SSRF、前端逻辑与文档路由一致性校验）
 ```
 
-## 搜索播放流程
+也可按需执行单项检查：`npm run check:server`、`npm run check:client`、`npm run check:ts`、`npm run check:shell`。
 
-1. 输入 token 后进入搜索页 `#/search`。
-2. 在搜索页输入剧名并点击搜索结果卡片。
-3. 系统自动选择第一个可用播放源并进入播放页 `#/play`。
-4. 采集 API 结果直接导入接口返回的播放地址，M3U8 由 Vidstack / hls.js 播放。
-5. 切换选集时，直接使用该集的播放地址。
-6. 切换播放源时，会沿用当前集数。
-7. 播放进度写入 MySQL；其他设备回到搜索页即可看到更新。
+---
 
-说明：
+## 核心模块配置指南
 
-- 前端不会跳转到搜索站点详情页，避免打开广告页。
-- 点击搜索页的“片源”可新增、编辑、启停或删除采集 API；配置保存在 MySQL
-  `vod_api_sources` 表。
-- 启用的采集 API 按优先级稳定排序后并行搜索，结果按渠道保留并显示来源；单个渠道失败只跳过该渠道。
-- 聚合搜索结果使用统一分页链接；翻页时会并行请求所有渠道的对应页码，渠道详情地址仍按来源独立路由。
-- 每个采集 API 可独立选择直连或代理池；代理池还可独立开启出口竞速并设置间隔和出口数。
-- 禁用片源只是不再参与新搜索，已有详情链接仍可打开；删除片源才会移除其运行时路由。
-- 公开演员搜索按用户点击的页码加载并独立缓存，不会后台预取其他页面。
-- 采集 API 查不到结果时才回落到公开站（`DYTT_PUBLIC_SEARCH_ORIGIN`）补索引：公开站只提供
-  条目 ID 和剧名，封面、演员、简介和播放地址仍来自采集 API 的 `ac=detail`。公开站失败按
-  “本页无结果”降级处理并记录告警，不会让整个片源变成搜索失败。
-- 详情补全的批次并发执行（上限 3 批）；公开站失败产生的空结果不进入搜索缓存，公开站恢复后
-  同一个关键词可立即重试。
-- 搜索结果中的渠道标识仅用于展示和详情路由，不改变导入接口中播放源 `sourceId` 的语义。
-- 后端只解析页面和生成播放地址，不代理视频流。
-- 最终播放时，浏览器会直接请求第三方播放地址。
-- 后端带 TTL 缓存，重复解析同一集会直接命中缓存。
+### 多偶像动态流、自建 RSSHub 与防盗链图床代理
 
-## 访问日志
+1. **订阅源同步与 SSRF 防护**
+   - 订阅源支持标准 RSS 2.0、Atom 与 JSON Feed，单次同步默认抓取最近 30 天内的图文动态。
+   - 同步器内置严格的 SSRF 校验：默认拦截所有回环、私网与链路本地地址，并会对重定向链路逐跳复验 DNS 解析结果。
+   - 如需对接同机或内网自建的 RSSHub（例如监听在 `127.0.0.1:1200`），可在 `.runtime.env` 中显式配置白名单：
+     ```dotenv
+     IDOL_FEED_ALLOWED_PRIVATE_HOSTS=127.0.0.1:1200,localhost:1200
+     ```
+   - 无论如何配置白名单，云厂商元数据地址（如 `169.254.169.254`）、链路本地地址与多播地址均会被永久硬拦截。
+   - 删除订阅源（`DELETE /api/idol-feed/sources/:id`）时，后端会在同一数据库事务内同时清理该订阅源同步进来的全部动态，并返回 `removedPosts` 清理数量。
 
-服务会把播放器主入口和 API 访问同时写入 MySQL `access_logs` 表，并追加写入
-`logs/access.log`，文件中一行一条 JSON：
+2. **内建防盗链图片代理（开箱即用）**
+   - 微博（`sinaimg.cn` / `sinaimg.com`）、B 站（`hdslb.com` / `biliimg.com`）等图床对外部页面存在严格的 `Referer` 与 `User-Agent` 防盗链校验，浏览器直接加载外链会出现 403 裂图。
+   - 后端默认启用 `/api/idol-feed/media-proxy`：在 `GET /api/idol-feed` 与 `POST /api/idol-feed/items` 返回响应时，对命中白名单（`sinaimg.cn`、`sinaimg.com`、`hdslb.com`、`biliimg.com`、`cdninstagram.com`、`fbcdn.net`、`pbs.twimg.com`、`ytimg.com`）的图片地址自动附带基于 `PLAYER_TOKEN` 派生的 HMAC-SHA256 确定性签名，**不修改 MySQL 原始图片地址**，存量动态也会立即生效。
+   - 代理接口拒绝非图片响应、拒绝 `image/svg+xml`、限制单图最大 10MB、限制重定向次数并逐跳防 SSRF，且设置长效浏览器缓存。
+   - 若你部署了独立的外部图片反代，可设置 `IDOL_FEED_MEDIA_PROXY_BASE`（如 `https://img-proxy.example.com/?url=`）优先使用外部代理。
 
-```json
-{"time":"2026-07-06T12:00:00.000Z","ip":"192.168.1.23","method":"GET","path":"/api/search","params":{"wd":"剧名"},"statusCode":200,"durationMs":3,"closedEarly":false}
-```
+3. **外部 Webhook 推送**
+   - 外部采集脚本可调用 `POST /api/idol-feed/ingest` 批量推送（单次最多 50 条）。
+   - 建议单独配置 `IDOL_FEED_INGEST_TOKEN`，并通过 `X-Ingest-Token` 请求头鉴权；未配置时自动兼容复用 `PLAYER_TOKEN`。
 
-说明：
+### AI 应援搭子（OpenAI Responses API）
 
-- `time` 使用 ISO 时间；`ip` 默认取 TCP 连接地址。**只有当服务运行在反向代理之后**时才设置 `ACCESS_LOG_TRUSTED_PROXY_HOPS`（通常为 `1`，两层代理用 `2`），此时从 `X-Forwarded-For` 右起跳过相应跳数取真实客户端地址。该变量默认 `0`（不读转发头）：裸直连时转发头可由客户端随意伪造，采信它会让 AI 限流被轻易绕过。日志、聊天审计和 AI 限流共用同一解析器。
-- 只记录 `GET/HEAD /`、`GET/HEAD /index.html` 和所有 `/api/*`，不记录 JS、CSS、图片等静态资源请求。
-- 日志会记录查询参数到 `params`，但不会记录请求头；口令、Cookie、会话、API Key、签名等敏感参数会自动打码。
-- 数据库写入在响应结束后异步执行；写入失败只告警，不影响正常请求。
-- `access_logs.occurred_at` 保存毫秒时间戳，数据库日志不会自动删除。
-- 设置 `ACCESS_LOG_DB_ENABLED=0` 可只保留文件日志；设置 `ACCESS_LOG_ENABLED=0` 会同时关闭两种日志。
+- 同时设置 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 三项即可启用；三项全部留空则关闭 AI 功能；只填部分会拒绝启动。
+- `AI_BASE_URL` 可填到 `/v1` 或完整的 `/responses` 地址，后端统一请求 `POST {AI_BASE_URL}/responses`。
+- `AI_TOOLS` 默认启用 `web_search,image_generation,drama_search`，留空可关闭全部工具。
+- `AI_REASONING_EFFORT` 支持 `none | minimal | low | medium | high | xhigh | max`（默认 `xhigh`），显式设空则不下发 `reasoning` 参数。
+- `AI_REQUEST_TIMEOUT_MS` 为**空闲超时**（默认 60 秒）：只要上游持续输出数据就不会中断；同时由 `AI_HEARTBEAT_MS`（默认 15 秒）定时发送 SSE 心跳注释行，防止反向代理断连。
 
-文件日志默认只增不减，建议安装轮转配置（`copytruncate` 保证追加写入不因轮转中断）：
+### 发布版本更新公告
 
-```bash
-sudo install -m 644 deploy/logrotate/episode-token-player /etc/logrotate.d/episode-token-player
-```
-
-查看最近 100 条数据库日志：
+直接向 `update_announcements` 表插入一条 `is_active = 1` 的记录即可，前端在用户验证口令时读取最新一条并按 `id` 在本地去重提示：
 
 ```sql
-SELECT
-  id,
-  FROM_UNIXTIME(occurred_at / 1000) AS occurred_at,
-  ip,
-  method,
-  path,
-  params,
-  status_code,
-  duration_ms,
-  closed_early
-FROM access_logs
-ORDER BY occurred_at DESC, id DESC
-LIMIT 100;
+INSERT INTO update_announcements (id, label, title, summary, items, is_active, published_at, updated_at)
+VALUES (
+  '2026-12-03-feed-proxy',
+  '星光动态志升级',
+  '微博与 B 站图床现已支持防盗链自动代理',
+  '本次更新修复了动态流外链图床裂图、删源残留动态以及话题标签解析问题。',
+  JSON_ARRAY(
+    '新增签名图片代理，微博与 B 站原图可直接稳定加载',
+    '删除 RSS 订阅源时自动事务级联清理对应历史动态',
+    '优化移动端星光厅布局与弹窗反馈层级'
+  ),
+  1,
+  UNIX_TIMESTAMP() * 1000,
+  UNIX_TIMESTAMP() * 1000
+);
 ```
+
+### 访问日志与历史回填
+
+- 每次 HTTP 请求默认同时写入本地 JSONL 文件（`logs/access.log`）与 MySQL `access_logs` 表，可通过 `ACCESS_LOG_ENABLED` / `ACCESS_LOG_DB_ENABLED` 分别控制开关。
+- 如需把历史 `logs/access.log` 文件回填导入 MySQL：
+  ```bash
+  npm run access-logs:backfill
+  ```
+
+---
 
 ## API 概览
 
-```text
-GET /api/verify
-GET /api/health
-POST /api/chat
-GET /api/search?wd=剧名
-GET /api/search?wd=剧名&page=2&pageUrl=上一次响应中的分页链接
-GET /api/import?detailUrl=详情页URL&sourceId=播放源ID[&dramaName=剧名]
-GET /api/recent-plays
-PUT /api/recent-plays
-DELETE /api/recent-plays/:id
-DELETE /api/recent-plays
-GET /api/watchlist
-PUT /api/watchlist
-DELETE /api/watchlist/:id
-DELETE /api/watchlist
-GET /api/vod-sources
-PUT /api/vod-sources
-DELETE /api/vod-sources/:sourceId
-PUT /api/source-metrics
-GET /api/idols
-PUT /api/idols
-DELETE /api/idols/:id
-GET /api/idol-feed
-POST /api/idol-feed/items
-DELETE /api/idol-feed/items/:id
-POST /api/idol-feed/ingest
-GET /api/idol-feed/sources
-PUT /api/idol-feed/sources
-DELETE /api/idol-feed/sources/:id
-POST /api/idol-feed/sync
-```
-
-`/api/import` 返回剧集元数据、播放源清单和可直接播放的选集地址，是播放页
-唯一的数据入口。`/api/source-metrics` 由播放器上报单集播放成功/失败，用于按
-健康度重排播放源。
-
-`/api/search` 的聚合结果会为每条记录附带 `channelId`、`channelName` 和展示用
-`sourceName`；分页响应中的 `pageUrl` 可能是内部聚合地址，客户端应原样回传。
-
-`GET /api/recent-plays` 的每条记录包含 `cover` 字段（剧集封面 URL，可为空字符串；
-仅接受无凭据的 `http/https` 地址，最长 2048 字符）。`PUT /api/recent-plays` 可携带
-`cover`，空值不会覆盖数据库中的已有封面，服务端也会在读取时静默回填老记录。
-
-偶像动态流的平台枚举为 `instagram | x | weibo | youtube | bilibili`。媒体项
-`type` 支持 `image | video_cover | video`；视频媒体可携带 `provider`
-（`youtube | bilibili | direct`）、`videoId` 和白名单内的 `embedUrl`。
-YouTube 官方订阅源地址形如
-`https://www.youtube.com/feeds/videos.xml?channel_id=...`，格式可选 Atom 或由服务端
-根据响应体自动探测。图文平台（`instagram / x / weibo`）订阅源同步只抓取最近 30 天内发布的动态，`youtube / bilibili` 视频订阅源不受 30 天窗口限制；已入库的条目不会重复写入
-（`POST /api/idol-feed/sync` 的结果中 `skipped` 为跳过总数，`duplicates` 为重复条目数，
-`filteredOld` 为超出时间窗口的条目数）。
-
-所有 API 都需要请求头：
+**鉴权说明**：
+- `GET /api/health` 无需鉴权，用于容器/监控探活。
+- `GET /api/idol-feed/media-proxy` 无需 Bearer 口令（`<img>` 无法携带请求头），改由 URL 中的 `sig` 参数执行 HMAC-SHA256 签名校验。
+- `POST /api/idol-feed/ingest` 支持 `X-Ingest-Token`（优先校验 `IDOL_FEED_INGEST_TOKEN`）或主站 `Authorization: Bearer <PLAYER_TOKEN>`。
+- 其余全部 `/api/*` 接口均需携带 `Authorization: Bearer <PLAYER_TOKEN>`，且所有鉴权入口共享基于客户端 IP 的失败防爆破锁定机制。
 
 ```text
-Authorization: Bearer <PLAYER_TOKEN>
+GET /api/health                                                          # 服务健康检查（无需鉴权）
+GET /api/verify                                                          # 验证口令，返回当前更新公告与 AI 开关
+GET /api/search?wd=剧名[&page=1][&pageUrl=...]                           # 多片源并行聚合搜剧（含公开站补索引）
+GET /api/import?detailUrl=详情页URL&sourceId=片源ID[&dramaName=剧名]      # 解析剧集详情与全部播放线路
+
+GET /api/recent-plays                                                    # 读取最近播放与断点进度（自动补齐缺失封面）
+PUT /api/recent-plays                                                    # 新增或更新最近播放记录与秒级进度
+DELETE /api/recent-plays/:id                                             # 软删除单条最近播放记录
+DELETE /api/recent-plays                                                 # 清空全部最近播放记录
+
+GET /api/watchlist                                                       # 读取待看片单
+PUT /api/watchlist                                                       # 新增或更新待看片单
+DELETE /api/watchlist/:id                                                # 删除单条待看片单
+DELETE /api/watchlist                                                    # 清空待看片单
+
+GET /api/vod-sources                                                     # 列出全部采集片源配置
+PUT /api/vod-sources                                                     # 新增或更新采集片源
+DELETE /api/vod-sources/:sourceId                                        # 删除指定采集片源
+PUT /api/source-metrics                                                  # 上报客户端播放成功率与起播耗时等质量指标
+
+GET /api/idols                                                           # 列出偶像档案（可选 ?includeDisabled=1）
+PUT /api/idols                                                           # 新增或更新偶像档案
+DELETE /api/idols/:id                                                    # 删除指定偶像
+
+GET /api/idol-feed?idolId=all&platform=all&limit=20                      # 分页读取动态流（支持 q / cursor，自动重写签名图片代理）
+GET /api/idol-feed/media-proxy?url=图床URL&sig=签名                      # HMAC 签名防盗链图床代理（支持 GET / HEAD）
+POST /api/idol-feed/items                                                # 手动发布或更新单条动态
+DELETE /api/idol-feed/items/:id                                          # 删除单条动态
+POST /api/idol-feed/ingest                                               # Webhook 批量推送动态（单次最多 50 条）
+GET /api/idol-feed/sources                                               # 列出动态订阅源（RSS / Atom / JSON）
+PUT /api/idol-feed/sources                                               # 新增或更新动态订阅源
+DELETE /api/idol-feed/sources/:id                                        # 删除订阅源并事务级联清理对应动态
+POST /api/idol-feed/sync                                                 # 触发全量或指定 sourceId 的订阅源同步
+
+POST /api/chat                                                           # AI 应援搭子流式对话（text/event-stream）
 ```
 
-## 项目结构
+---
 
-```text
-episode-token-player/
-├── server.js                  # 服务启动入口，保持部署命令简单
-├── src/server/                # 后端源码
-│   ├── app.js                 # HTTP 服务组装
-│   ├── config.js              # 环境变量和路径配置
-│   ├── http/                  # API / 静态文件处理
-│   ├── services/              # 目标站解析、缓存、上游请求
-│   └── utils/                 # HTML、鉴权、局域网工具
-├── public/
-│   ├── index.html             # 纯挂载壳
-│   ├── assets/css/            # 分层样式：tokens / base / layout / search / player
-│   └── assets/js/             # 前端模块：core / services / templates / views
-└── package.json               # npm 脚本
-```
+## 环境变量说明
 
-前端使用原生 ES Modules，不需要打包器；鉴权、搜索页、播放页职责分离；后端使用
-Node.js 内置模块与 `mysql2` 连接池访问 MySQL。
+### 基础服务与鉴权
 
-## 环境变量
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PLAYER_TOKEN` | 无（**必填**） | 主站访问口令，同时作为内置图片代理签名派生密钥 |
+| `HOST` | `0.0.0.0` | HTTP 服务监听地址 |
+| `PORT` | `3000` | HTTP 服务监听端口 |
+| `NODE_ENV` | `development` | 运行环境标识（`development` / `production`） |
+| `FRONTEND_MODE` | 自动 | 默认优先托管 `dist/client/`；设为 `legacy` 切回 `public/` |
+| `SHUTDOWN_TIMEOUT_MS` | `10000` | 收到 `SIGINT` / `SIGTERM` 后优雅停机的最大等待时间（ms） |
 
-```text
-PLAYER_TOKEN              必填，访问口令
-NODE_ENV                  可选，本地默认 development；远端设为 production
-PORT                      可选，默认 3000
-HOST                      可选，默认 0.0.0.0
-ACCESS_LOG_ENABLED        可选，是否记录访问日志，默认 1
-ACCESS_LOG_DB_ENABLED     可选，是否同时写入 MySQL access_logs 表，默认 1
-ACCESS_LOG_FILE           可选，访问日志文件，默认 logs/access.log
-ACCESS_LOG_TRUSTED_PROXY_HOPS 可选，反向代理层数（0-10）；默认 0 表示裸直连、不读 X-Forwarded-For
-MYSQL_HOST                可选，MySQL 主机，默认 127.0.0.1
-MYSQL_PORT                可选，MySQL 端口，默认 3306
-MYSQL_USER                可选，MySQL 用户，默认 episode_player
-MYSQL_PASSWORD            可选，MySQL 密码，默认空
-MYSQL_DATABASE            可选，数据库名，默认 episode_player
-MYSQL_CONNECTION_LIMIT    可选，连接池上限，默认 5
-MYSQL_CONNECT_TIMEOUT_MS  可选，连接超时，默认 10000
-MYSQL_SSL                 可选，设为 1 时校验 TLS 证书，默认 0
-DYTT_API_BASE_URL         首次初始化默认片源使用，默认 https://caiji.dyttzyapi.com/api.php/provide/vod/
-DYTT_PUBLIC_SEARCH_ENABLED 首次初始化默认片源使用；默认 1，设为 0 可关闭
-DYTT_PUBLIC_SEARCH_ORIGIN 首次初始化默认片源使用，默认 https://dyttzyw.com
-DYTT_PUBLIC_SEARCH_CACHE_TTL_MS 可选，公开搜索缓存时间，默认 900000ms（15min）
-UPSTREAM_NODE_INSECURE_TLS 可选，Node 上游请求是否放宽 TLS 校验，默认 1
-UPSTREAM_REQUEST_TIMEOUT_MS 可选，Node 上游请求超时，默认 25000ms
-SEARCH_REQUEST_TIMEOUT_MS 可选，搜索请求超时，默认 12000ms
-DETAIL_REQUEST_TIMEOUT_MS 可选，详情/播放源目录请求超时，默认 12000ms
-SEARCH_CACHE_TTL_MS       可选，搜索结果缓存时间，默认 5 分钟
-DETAIL_CACHE_TTL_MS       可选，详情缓存时间，默认 5 分钟
-DETAIL_STALE_TTL_MS       可选，详情过期后允许先回旧值再后台刷新的窗口，默认 30 分钟；设为 0 关闭
-IDOL_FEED_ALLOWED_PRIVATE_HOSTS 可选，自建内网 RSS 主机白名单（逗号分隔，支持 host:port / host / http(s)://host:port）；默认空，严格拦截内网
-SHUTDOWN_TIMEOUT_MS       可选，优雅停机（SIGTERM 排空日志、关闭连接池）的超时上限，默认 5000ms
-```
+### MySQL 数据库
 
-`DYTT_*` 的地址与开关只在 VOD 配置表第一次初始化时写入默认片源。之后以搜索页
-“片源”面板中的 MySQL 配置为准，重启不会覆盖手动修改，也不会恢复已删除的默认片源。
-旧版 `vod_api_sources` 表中的传输策略列会保留以兼容已有数据库结构，但应用不再读取、
-写入用户可控策略或执行任何代理请求；如需物理删列，请在备份后单独安排数据库迁移。
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MYSQL_HOST` | `127.0.0.1` | MySQL 主机地址 |
+| `MYSQL_PORT` | `3306` | MySQL 端口 |
+| `MYSQL_USER` | `episode_player` | MySQL 用户名 |
+| `MYSQL_PASSWORD` | 空 | MySQL 密码 |
+| `MYSQL_DATABASE` | `episode_player` | 数据库名 |
+| `MYSQL_CONNECTION_LIMIT` | `5` | 连接池最大连接数 |
+| `MYSQL_CONNECT_TIMEOUT_MS` | `10000` | 建立连接超时（ms） |
+| `MYSQL_SSL` | `0` | 设为 `1` / `true` 启用 TLS 连接 |
 
-历史访问日志可先执行只读预演，再在服务停止写入日志期间正式回填：
+### AI 应援搭子
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `AI_BASE_URL` | 空 | OpenAI Responses API 基地址（填到 `/v1` 或 `/responses`） |
+| `AI_API_KEY` | 空 | 上游 API 密钥（仅后端持有） |
+| `AI_MODEL` | 空 | 模型名称（与上两项同填启用、同空关闭） |
+| `AI_TIME_ZONE` | `Asia/Shanghai` | 注入系统提示词的 IANA 时区 |
+| `AI_TOOLS` | `web_search,image_generation,drama_search` | 启用的工具列表，逗号分隔；显式留空关闭全部工具 |
+| `AI_REASONING_EFFORT` | `xhigh` | 思考深度：`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`，留空不下发 |
+| `AI_REQUEST_TIMEOUT_MS` | `60000` | 上游流式响应空闲超时（ms） |
+| `AI_HEARTBEAT_MS` | `15000` | SSE 心跳间隔（ms）；`0` 关闭 |
+| `AI_RATE_LIMIT_MAX` | `20` | 单 IP 窗口内最大请求数 |
+| `AI_RATE_LIMIT_WINDOW_MS` | `60000` | AI 限流窗口时长（ms） |
+
+### 动态流、订阅同步与图床代理
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `IDOL_FEED_INGEST_TOKEN` | 空 | Webhook 推送专用密钥（`X-Ingest-Token`）；留空复用 `PLAYER_TOKEN` |
+| `IDOL_FEED_MEDIA_PROXY_BASE` | 空 | 可选外部图片代理前缀；留空时自动使用内建 `/api/idol-feed/media-proxy` |
+| `IDOL_FEED_ALLOWED_PRIVATE_HOSTS` | 空 | 允许同步的内网 RSS 白名单（逗号分隔，如 `127.0.0.1:1200,localhost:1200`）；留空拦截全部私网 |
+| `IDOL_FEED_SYNC_TIMEOUT_MS` | `15000` | 订阅源单次拉取超时（ms） |
+| `IDOL_FEED_SYNC_RATE_MAX` | `6` | 单 IP 同步接口限流次数 |
+| `IDOL_FEED_SYNC_RATE_WINDOW_MS` | `60000` | 同步接口限流窗口时长（ms） |
+
+### 片库检索与上游请求
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DYTT_API_BASE_URL` | `https://caiji.dyttzyapi.com/api.php/provide/vod/` | 默认主采集源接口地址 |
+| `DYTT_PUBLIC_SEARCH_ENABLED` | `1` | 是否开启公开站补索引检索（`0` / `false` 关闭） |
+| `DYTT_PUBLIC_SEARCH_ORIGIN` | `https://dyttzyw.com` | 公开站补索引源站地址 |
+| `DYTT_PUBLIC_SEARCH_CACHE_TTL_MS` | `900000` | 公开站补索引缓存时间（ms，默认 15 分钟） |
+| `UPSTREAM_NODE_INSECURE_TLS` | `1` | 是否宽容采集站自签/过期证书（`0` / `false` 开启严格校验） |
+| `UPSTREAM_REQUEST_TIMEOUT_MS` | `25000` | 通用上游请求超时（ms） |
+| `SEARCH_REQUEST_TIMEOUT_MS` | `12000` | 搜剧请求超时（ms） |
+| `DETAIL_REQUEST_TIMEOUT_MS` | `12000` | 详情解析请求超时（ms） |
+| `SEARCH_CACHE_TTL_MS` | `300000` | 搜索结果内存缓存时长（ms，默认 5 分钟） |
+| `DETAIL_CACHE_TTL_MS` | `300000` | 剧集详情内存缓存时长（ms，默认 5 分钟） |
+| `DETAIL_STALE_TTL_MS` | `1800000` | 上游故障时的陈旧详情兜底窗口（ms，默认 30 分钟） |
+
+### 访问日志与反向代理信任
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ACCESS_LOG_ENABLED` | `1` | 是否写入本地 JSONL 访问日志文件 |
+| `ACCESS_LOG_DB_ENABLED` | `1` | 是否同步写入 MySQL `access_logs` 表 |
+| `ACCESS_LOG_FILE` | `logs/access.log` | 本地访问日志文件路径 |
+| `ACCESS_LOG_TRUSTED_PROXY_HOPS` | `0` | 反向代理层数（`0`–`10`）。裸直连保持 `0` 防止伪造 `X-Forwarded-For`；单层 Nginx/Caddy 设为 `1` |
+
+---
+
+## 生产部署与运维
+
+### 一键发布脚本
+
+项目提供 `scripts/deploy-txy.sh` 自动化发布脚本，完整执行以下 7 个步骤：
+1. 本地 `npm run check && npm run build && npm test`
+2. 远端整目录备份并按保留策略清理旧备份（默认保留最新 3 份）
+3. `rsync` 同步源码与 `dist/` 构建产物（严格排除远端 `.runtime.env`、日志与备份）
+4. 清理历史遗留代理单元（如有）
+5. 远端语法检查与构建产物存在性校验
+6. `systemctl restart episode-token-player.service` 重启服务
+7. 探测线上 `/api/health` 与 `/` 返回状态码
 
 ```bash
-node --env-file=.runtime.env scripts/backfill-access-logs.js --dry-run
-systemctl stop episode-token-player.service
-node --env-file=.runtime.env scripts/backfill-access-logs.js \
-  --apply --confirm-service-stopped
-systemctl start episode-token-player.service
+bash scripts/deploy-txy.sh             # 标准发布
+bash scripts/deploy-txy.sh --no-test   # 紧急跳过本地测试发布
 ```
 
-回填会按完整日志内容及出现次数核对数据库，只补录缺少的记录。任何无效 JSON
-或字段校验失败都会导致整批终止；正式回填使用事务和 MySQL 命名锁。
+可通过环境变量覆盖目标主机与目录：`DEPLOY_HOST`（默认 `txy`）、`DEPLOY_DIR`（默认 `/opt/episode-token-player`）、`DEPLOY_SERVICE`（默认 `episode-token-player.service`）、`DEPLOY_BACKUP_KEEP`（默认 `3`）。
 
-采集片源请求统一使用 Node 裸直连。请求只保留必要的超时和响应解析，搜索、详情与播放源目录按各自的缓存配置运行。
-
-## 反向代理示例（Nginx / Caddy）
-
-### Nginx
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # SSE（AI 对话）必需：默认的 proxy_read_timeout 60s 会在思考静默期掐断流。
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_buffering off;
-        proxy_read_timeout 300s;
-    }
-}
-```
-
-### Caddy
-
-Caddy 默认配置对 SSE 开箱即用：响应 `Content-Type: text/event-stream` 时自动禁用缓冲、
-逐写即时冲刷；`read_timeout`/`stream_timeout` 默认无超时，思考静默期不会断连。
-`reverse_proxy` 也会自动带上 `X-Forwarded-For`/`X-Forwarded-Proto`，无需额外头配置：
-
-```caddyfile
-your-domain.com {
-    reverse_proxy 127.0.0.1:3000
-}
-```
-
-可选：显式声明低延迟模式（禁用一切响应缓冲），语义上更稳：
-
-```caddyfile
-your-domain.com {
-    reverse_proxy 127.0.0.1:3000 {
-        flush_interval -1
-    }
-}
-```
-
-注意：不要给 Caddy 设置全局 `servers { timeouts { write … } }` 或 `stream_timeout`——
-它们作用于 TCP/流层面，会掐断长时间持续输出的 SSE 响应；保持默认（无超时）即可。
-
-## systemd 示例
+### systemd 服务参考
 
 ```ini
 [Unit]
 Description=Episode Token Player
+After=network-online.target mysql.service
 Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=/opt/episode-token-player
-Environment=PORT=3000
-Environment=HOST=0.0.0.0
-Environment=NODE_ENV=production
 EnvironmentFile=/opt/episode-token-player/.runtime.env
 ExecStart=/usr/bin/node /opt/episode-token-player/server.js
 Restart=always
@@ -451,8 +409,42 @@ RestartSec=3
 WantedBy=multi-user.target
 ```
 
-## 重要说明
+### Nginx 反向代理要点（SSE 必备）
 
-- 这个方案不会代理视频，所以不消耗你服务器的视频流量。
-- 用户通过鉴权后，浏览器里仍然能看到最终播放地址。
-- 如果要彻底限制视频传播，需要视频源本身支持签名 URL、防盗链或过期链接。
+若前端经由 Nginx 对外提供 HTTPS，请务必在 `.runtime.env` 中设置 `ACCESS_LOG_TRUSTED_PROXY_HOPS=1`，并为 `/api/chat` 关闭缓冲以保证流式输出实时到达：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+location = /api/chat {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 300s;
+    add_header X-Accel-Buffering no;
+}
+```
+
+### 日志轮转
+
+可将 `deploy/logrotate/episode-token-player` 复制到 `/etc/logrotate.d/episode-token-player`，按日轮转 `logs/access.log` 并控制磁盘占用。
+
+---
+
+## 注意事项
+
+- **不要提交敏感凭据**：`PLAYER_TOKEN`、`MYSQL_PASSWORD`、`AI_API_KEY`、`IDOL_FEED_INGEST_TOKEN` 等只保存在 `.runtime.env` 或宿主机环境变量中。
+- **HTTPS 与播放混合内容**：站点建议通过 HTTPS 访问；若个别第三方采集片源返回 `http://` 视频流，现代浏览器可能因混合内容策略阻止加载，此时播放器会自动尝试切换到其他 HTTPS 线路或降级兜底线路。
+- **本地数据与云端数据边界**：播放记录、待看片单、片源列表、偶像档案、动态流、更新公告与访问日志存储在 MySQL；主题偏好、动态收藏、演唱会倒计时、应援手账与 The Vault 星章保存在浏览器 `localStorage`（支持在片单册中导入/导出备份）。

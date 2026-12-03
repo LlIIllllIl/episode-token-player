@@ -360,9 +360,20 @@ export async function saveFeedSource(input: FeedSourceInput): Promise<IdolFeedSo
 
 export async function removeFeedSource(id: string): Promise<boolean> {
   try {
-    await apiRequest(`/api/idol-feed/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const data = await apiRequest<{ removedPosts?: number }>(
+      `/api/idol-feed/sources/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
     feedSources.value = feedSources.value.filter((source) => source.id !== id);
-    showToast("订阅源已删除", "ok");
+    const removedPosts = Number(data?.removedPosts) || 0;
+    showToast(
+      removedPosts > 0
+        ? `订阅源已删除，同时清理 ${removedPosts} 条动态`
+        : "订阅源已删除",
+      "ok",
+    );
+    // 后端已级联删除动态，刷新时间线避免残留已删内容。
+    await loadFeed();
     return true;
   } catch (error) {
     showToast(error instanceof Error ? error.message : "删除订阅源失败", "warn");

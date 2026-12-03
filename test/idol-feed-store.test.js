@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
+  computePostId,
   createIdolFeedStore,
   decodeCursor,
   encodeCursor,
@@ -30,6 +31,7 @@ function postRow(overrides = {}) {
     repostCount: null,
     isPinned: 0,
     sourceKind: "manual",
+    sourceId: null,
     publishedAt: NOW,
     fetchedAt: NOW,
     createdAt: NOW,
@@ -64,6 +66,10 @@ function createFakePool({
       if (/INSERT (?:IGNORE )?INTO idol_feed_posts/.test(sql)) {
         const affectedRows = insertResults[Math.min(insertIndex, insertResults.length - 1)];
         insertIndex += 1;
+        // INSERT IGNORE 命中已有行时不会改写原记录，模拟真实 MySQL 语义。
+        if (affectedRows === 0 && posts.has(params[0])) {
+          return [{ affectedRows }, []];
+        }
         const row = postRow({
           id: params[0],
           idolId: params[1],
@@ -82,10 +88,11 @@ function createFakePool({
           repostCount: params[14],
           isPinned: params[15],
           sourceKind: params[16],
-          publishedAt: params[17],
-          fetchedAt: params[18],
-          createdAt: params[19],
-          updatedAt: params[20],
+          sourceId: params[17],
+          publishedAt: params[18],
+          fetchedAt: params[19],
+          createdAt: params[20],
+          updatedAt: params[21],
         });
         posts.set(row.id, row);
         return [{ affectedRows }, []];
@@ -135,6 +142,25 @@ function createFakePool({
         row.lastError = params[2];
         row.updatedAt = params[3];
         return [{ affectedRows: 1 }, []];
+      }
+      if (/UPDATE idol_feed_posts SET source_id = \?/.test(sql)) {
+        const row = posts.get(params[1]);
+        // 只认领迁移前由 RSS 写入的无归属动态，手动/Webhook 动态必须保持原样。
+        if (!row || row.sourceId || !/source_kind = 'rss'/.test(sql) || row.sourceKind !== "rss") {
+          return [{ affectedRows: 0 }, []];
+        }
+        row.sourceId = params[0];
+        return [{ affectedRows: 1 }, []];
+      }
+      if (/DELETE FROM idol_feed_posts WHERE source_id = \?/.test(sql)) {
+        let affectedRows = 0;
+        for (const [id, row] of posts) {
+          if (row.sourceId === params[0]) {
+            posts.delete(id);
+            affectedRows += 1;
+          }
+        }
+        return [{ affectedRows }, []];
       }
       if (/DELETE FROM idol_feed_posts/.test(sql)) {
         return [{ affectedRows: posts.delete(params[0]) ? 1 : 0 }, []];
@@ -397,6 +423,48 @@ test("skipExisting 批量入库不改写已有动态，重复条目计入 duplic
   }
 });
 
+test("订阅源同步的动态记录归属，删除订阅源时级联清理内容", async () => {
+  const fake = createFakePool({ rows: [], count: 0, insertResults: [1] });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const result = await store.ingest([
+    { idolId: "sulong", platform: "weibo", textContent: "订阅动态", externalPostId: "wb-1" },
+  ], { sourceKind: "rss", sourceId: "source-1", skipExisting: true });
+  assert.equal(result.inserted, 1);
+
+  const insertCall = fake.calls.find((call) => /INSERT IGNORE INTO idol_feed_posts/.test(call.sql || ""));
+  assert.equal(insertCall.params[17], "source-1", "source_id 必须随动态一起写入");
+  assert.equal(fake.posts.size, 1);
+
+  await store.upsertSource({
+    id: "source-1",
+    idolId: "sulong",
+    platform: "weibo",
+    name: "官方 RSS",
+    feedUrl: "https://feeds.example/rss.xml",
+    format: "rss",
+  });
+
+  assert.deepEqual(await store.removeSource("source-1"), { removed: true, removedPosts: 1 });
+  assert.equal(fake.posts.size, 0, "删除订阅源必须同步删除它写入的动态");
+  assert.equal(fake.sources.has("source-1"), false);
+});
+
+test("迁移前的旧动态在再次同步时补记订阅源归属", async () => {
+  const legacyId = computePostId("sulong", "weibo", "wb-legacy");
+  const fake = createFakePool({
+    rows: [postRow({ id: legacyId, platform: "weibo", externalPostId: "wb-legacy", sourceKind: "rss", sourceId: null })],
+    insertResults: [0],
+  });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const result = await store.ingest([
+    { idolId: "sulong", platform: "weibo", textContent: "旧动态", externalPostId: "wb-legacy" },
+  ], { sourceKind: "rss", sourceId: "source-1", skipExisting: true });
+  assert.equal(result.duplicates, 1);
+  assert.equal(fake.posts.get(legacyId).sourceId, "source-1", "命中旧动态时应补记归属");
+});
+
 test("订阅源仓库按白名单放行内网 RSS，未命中仍拒绝", async () => {
   const fake = createFakePool();
   const store = createIdolFeedStore({
@@ -477,5 +545,49 @@ test("订阅源配置执行 SSRF 校验并支持状态写回", async () => {
     lastError: "",
   }), true);
   assert.equal(fake.sources.get("source-1").lastStatus, "ok");
-  assert.equal(await store.removeSource("source-1"), true);
+  assert.deepEqual(await store.removeSource("source-1"), { removed: true, removedPosts: 0 });
+  assert.deepEqual(await store.removeSource("source-1"), { removed: false, removedPosts: 0 });
+});
+
+test("读取动态时过滤历史库中损坏的话题标签", async () => {
+  const fake = createFakePool({
+    rows: [postRow({
+      hashtagsJson: JSON.stringify([
+        "罗曼城",
+        "](https://m.weibo.cn/sea",
+        "https://m.weibo.cn/search",
+        "(坏标签",
+        "#十万伏特",
+      ]),
+    })],
+  });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const page = await store.list({});
+  assert.deepEqual(page.items[0].hashtags, ["罗曼城", "#十万伏特"]);
+});
+
+test("旧动态认领只作用于 RSS 动态，不会误认领手动或 Webhook 动态", async () => {
+  const manualId = computePostId("sulong", "weibo", "wb-manual");
+  const fake = createFakePool({
+    rows: [postRow({
+      id: manualId,
+      platform: "weibo",
+      externalPostId: "wb-manual",
+      sourceKind: "manual",
+      sourceId: null,
+    })],
+    insertResults: [0],
+  });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const result = await store.ingest([
+    { idolId: "sulong", platform: "weibo", textContent: "手动动态", externalPostId: "wb-manual" },
+  ], { sourceKind: "rss", sourceId: "source-1", skipExisting: true });
+
+  assert.equal(result.duplicates, 1);
+  assert.equal(fake.posts.get(manualId).sourceId, null, "非 RSS 动态不得被订阅源认领");
+  const claimCall = fake.calls.find((call) => /UPDATE idol_feed_posts SET source_id = \?/.test(call.sql || ""));
+  assert.ok(claimCall);
+  assert.match(claimCall.sql, /source_kind = 'rss'/);
 });

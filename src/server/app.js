@@ -9,6 +9,7 @@ const { createAnnouncementStore } = require("./services/announcement-store");
 const { createChatUserMessageStore } = require("./services/chat-user-message-store");
 const { createIdolStore } = require("./services/idol-store");
 const { createIdolFeedStore } = require("./services/idol-feed-store");
+const { createIdolFeedMediaProxyService } = require("./services/idol-feed-media-proxy");
 const { createIdolFeedSyncService } = require("./services/idol-feed-sync");
 const { createMysqlPool } = require("./services/mysql-pool");
 const { createRecentPlayStore } = require("./services/recent-play-store");
@@ -87,6 +88,11 @@ function createApp(config, dependencies = {}) {
     }) : null);
   const idolFeedSyncService = dependencies.idolFeedSyncService
     || (idolFeedStore ? createIdolFeedSyncService({ store: idolFeedStore, config }) : null);
+  // 图床防盗链需要服务端代取；签名密钥从 PLAYER_TOKEN 派生，不把口令写进图片 URL。
+  const idolFeedMediaProxyService = dependencies.idolFeedMediaProxyService
+    || (config.playerToken
+      ? createIdolFeedMediaProxyService({ secret: config.playerToken })
+      : null);
   const accessLogStore = hasAccessLogStore
     ? dependencies.accessLogStore
     : (needsDefaultAccessLogStore ? createAccessLogStore({ pool: mysqlPool }) : null);
@@ -104,6 +110,7 @@ function createApp(config, dependencies = {}) {
     idolStore,
     idolFeedStore,
     idolFeedSyncService,
+    idolFeedMediaProxyService,
   });
   const sendStatic = createStaticHandler(config);
 

@@ -360,7 +360,7 @@ export function FeedManageSheet({ open, onClose }: FeedManageSheetProps) {
   const handleDeleteSource = async (id: string, name: string) => {
     const confirmed = await confirmAction({
       title: "删除订阅源",
-      message: `删除「${name}」后不会再同步它的动态。`,
+      message: `删除「${name}」后会同时清理由它同步进来的动态，且无法恢复。`,
       confirmLabel: "删除",
       danger: true,
     });

@@ -257,6 +257,11 @@ function normalizePostInput(input, { now = Date.now, defaultSourceKind = "manual
     throw validationError("动态来源类型不正确");
   }
 
+  const sourceIdRaw = String(input.sourceId || "").trim().toLowerCase();
+  if (sourceIdRaw && !SOURCE_ID_PATTERN.test(sourceIdRaw)) {
+    throw validationError("动态所属订阅源标识不正确");
+  }
+
   return {
     id: computePostId(idolId, platform, externalPostId),
     idolId,
@@ -275,6 +280,7 @@ function normalizePostInput(input, { now = Date.now, defaultSourceKind = "manual
     repostCount: optionalCount(input.repostCount, "转发数"),
     isPinned: Boolean(input.isPinned),
     sourceKind: sourceKindRaw,
+    sourceId: sourceIdRaw || null,
     publishedAt,
     fetchedAt: input.fetchedAt === undefined || input.fetchedAt === null
       ? Number(now())
@@ -296,6 +302,21 @@ function parseJson(value, fallback) {
   }
 }
 
+// 历史脏数据兜底：早期解析器会把 Markdown 链接尾巴 `](https://...)` 当成话题，
+// 这里在读取时静默过滤，无需手动删库即可从界面消失。
+function mapStoredHashtags(value) {
+  const list = parseJson(value, []);
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list.filter((tag) => (
+    typeof tag === "string"
+    && tag
+    && !tag.includes("://")
+    && !/^[\]()]/.test(tag)
+  ));
+}
+
 function mapPostRow(row) {
   return {
     id: String(row.id),
@@ -307,7 +328,7 @@ function mapPostRow(row) {
     authorAvatarUrl: String(row.authorAvatarUrl || ""),
     textContent: String(row.textContent || ""),
     media: parseJson(row.mediaJson, []),
-    hashtags: parseJson(row.hashtagsJson, []),
+    hashtags: mapStoredHashtags(row.hashtagsJson),
     originalUrl: String(row.originalUrl || ""),
     locationLabel: String(row.locationLabel || ""),
     likeCount: row.likeCount === null || row.likeCount === undefined ? null : Number(row.likeCount),
@@ -315,6 +336,7 @@ function mapPostRow(row) {
     repostCount: row.repostCount === null || row.repostCount === undefined ? null : Number(row.repostCount),
     isPinned: Number(row.isPinned) === 1 || row.isPinned === true,
     sourceKind: String(row.sourceKind || "manual"),
+    sourceId: row.sourceId ? String(row.sourceId) : null,
     publishedAt: Number(row.publishedAt || 0),
     fetchedAt: Number(row.fetchedAt || 0),
     createdAt: Number(row.createdAt || 0),
@@ -359,6 +381,7 @@ const POST_COLUMNS = `
   repost_count AS repostCount,
   is_pinned AS isPinned,
   source_kind AS sourceKind,
+  source_id AS sourceId,
   published_at AS publishedAt,
   fetched_at AS fetchedAt,
   created_at AS createdAt,
@@ -445,6 +468,8 @@ function createIdolFeedStore({
         repost_count INT UNSIGNED DEFAULT NULL,
         is_pinned TINYINT(1) NOT NULL DEFAULT 0,
         source_kind ENUM('manual', 'webhook', 'rss') NOT NULL DEFAULT 'manual',
+        -- 记录动态由哪个订阅源首次写入，删除订阅源时据此级联清理内容。
+        source_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
         published_at BIGINT UNSIGNED NOT NULL,
         fetched_at BIGINT UNSIGNED NOT NULL,
         created_at BIGINT UNSIGNED NOT NULL,
@@ -452,7 +477,8 @@ function createIdolFeedStore({
         PRIMARY KEY (id),
         UNIQUE KEY idol_feed_dedup_uq (idol_id, platform, external_post_id),
         KEY idol_feed_timeline_idx (is_pinned, published_at, id),
-        KEY idol_feed_idol_platform_idx (idol_id, platform, published_at)
+        KEY idol_feed_idol_platform_idx (idol_id, platform, published_at),
+        KEY idol_feed_source_idx (source_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
     await pool.query(`
@@ -508,6 +534,27 @@ function createIdolFeedStore({
       // 迁移是尽力而为：权限不足或元数据不可读时保留旧 ENUM，不阻断启动。
       console.warn(`动态平台 ENUM 自动迁移跳过：${error?.message || error || "未知错误"}`);
     }
+
+    // 存量表补 source_id：老数据保持 NULL，订阅源下次同步时会把命中的旧动态认领回该源。
+    try {
+      const [rows] = await pool.query(
+        `SELECT COLUMN_NAME AS columnName
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'idol_feed_posts'
+          AND COLUMN_NAME = 'source_id'`,
+      );
+      if (Array.isArray(rows) && rows.length === 0) {
+        await pool.query(
+          `ALTER TABLE idol_feed_posts
+          ADD COLUMN source_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL AFTER source_kind,
+          ADD KEY idol_feed_source_idx (source_id)`,
+        );
+      }
+    } catch (error) {
+      // 权限不足时保留旧表结构，删除订阅源只会清理新写入的动态。
+      console.warn(`动态订阅源归属列自动迁移跳过：${error?.message || error || "未知错误"}`);
+    }
   }
 
   async function insertPost(executor, item, createdAt) {
@@ -516,8 +563,8 @@ function createIdolFeedStore({
         id, idol_id, platform, external_post_id, author_handle, author_name,
         author_avatar_url, text_content, media_json, hashtags_json, original_url,
         location_label, like_count, comment_count, repost_count, is_pinned,
-        source_kind, published_at, fetched_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        source_kind, source_id, published_at, fetched_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         author_handle = VALUES(author_handle),
         author_name = VALUES(author_name),
@@ -553,6 +600,7 @@ function createIdolFeedStore({
         item.repostCount,
         item.isPinned ? 1 : 0,
         item.sourceKind,
+        item.sourceId || null,
         item.publishedAt,
         item.fetchedAt,
         createdAt,
@@ -655,18 +703,27 @@ function createIdolFeedStore({
     return saved;
   }
 
-  async function ingest(items, { sourceKind = "rss", fetchedAt = now(), skipExisting = false } = {}) {
+  async function ingest(items, {
+    sourceKind = "rss",
+    sourceId = "",
+    fetchedAt = now(),
+    skipExisting = false,
+  } = {}) {
     if (!Array.isArray(items)) {
       throw validationError("批量动态必须是数组");
     }
     if (items.length > MAX_INGEST_ITEMS) {
       throw validationError(`单次最多写入 ${MAX_INGEST_ITEMS} 条动态`);
     }
+    const normalizedSourceId = String(sourceId || "").trim().toLowerCase();
+    if (normalizedSourceId && !SOURCE_ID_PATTERN.test(normalizedSourceId)) {
+      throw validationError("动态所属订阅源标识不正确");
+    }
     const insertColumnsSql = `id, idol_id, platform, external_post_id, author_handle, author_name,
             author_avatar_url, text_content, media_json, hashtags_json, original_url,
             location_label, like_count, comment_count, repost_count, is_pinned,
-            source_kind, published_at, fetched_at, created_at, updated_at`;
-    const insertValuesSql = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            source_kind, source_id, published_at, fetched_at, created_at, updated_at`;
+    const insertValuesSql = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     // skipExisting 用于订阅源同步：INSERT IGNORE 命中主键/唯一键时返回 affectedRows = 0，
     // 在 mysql2 默认 CLIENT_FOUND_ROWS 下也不会把重复动态误算为新增。
     const insertSql = skipExisting
@@ -705,6 +762,7 @@ function createIdolFeedStore({
           defaultSourceKind: sourceKind,
         });
         normalized.sourceKind = sourceKind;
+        normalized.sourceId = normalizedSourceId || normalized.sourceId;
         normalized.fetchedAt = Number(fetchedAt);
         normalized.updatedAt = Number(now());
         const [result] = await pool.execute(
@@ -727,6 +785,7 @@ function createIdolFeedStore({
             normalized.repostCount,
             normalized.isPinned ? 1 : 0,
             normalized.sourceKind,
+            normalized.sourceId || null,
             normalized.publishedAt,
             normalized.fetchedAt,
             normalized.updatedAt,
@@ -738,6 +797,17 @@ function createIdolFeedStore({
           updated += 1;
         } else if (affected === 0) {
           duplicates += 1;
+          // 迁移前入库的旧动态没有归属，命中后认领给当前订阅源，保证删除订阅源能级联清理。
+          if (normalized.sourceId) {
+            try {
+              await pool.execute(
+                "UPDATE idol_feed_posts SET source_id = ? WHERE id = ? AND source_id IS NULL AND source_kind = 'rss'",
+                [normalized.sourceId, normalized.id],
+              );
+            } catch {
+              // 认领失败只影响历史数据清理，不阻断本次同步。
+            }
+          }
         } else {
           inserted += 1;
         }
@@ -864,8 +934,46 @@ function createIdolFeedStore({
     if (!SOURCE_ID_PATTERN.test(key)) {
       throw validationError("订阅源标识无效");
     }
-    const [result] = await pool.execute("DELETE FROM idol_feed_sources WHERE id = ?", [key]);
-    return Number(result?.affectedRows || 0) > 0;
+    const existing = await getSource(key);
+    if (!existing) {
+      return { removed: false, removedPosts: 0 };
+    }
+    // 删除订阅源时级联清理由它写入的动态；事务保证不会出现“源删了、内容还在”的半完成状态。
+    const connection = typeof pool.getConnection === "function" ? await pool.getConnection() : null;
+    const executor = connection || pool;
+    try {
+      if (connection) {
+        await connection.beginTransaction();
+      }
+      const [postResult] = await executor.execute(
+        "DELETE FROM idol_feed_posts WHERE source_id = ?",
+        [key],
+      );
+      const [sourceResult] = await executor.execute(
+        "DELETE FROM idol_feed_sources WHERE id = ?",
+        [key],
+      );
+      if (connection) {
+        await connection.commit();
+      }
+      return {
+        removed: Number(sourceResult?.affectedRows || 0) > 0,
+        removedPosts: Number(postResult?.affectedRows || 0),
+      };
+    } catch (error) {
+      if (connection) {
+        try {
+          await connection.rollback();
+        } catch {
+          // 回滚失败时保留原始错误，避免掩盖根因。
+        }
+      }
+      throw error;
+    } finally {
+      if (connection) {
+        connection.release?.();
+      }
+    }
   }
 
   async function updateSourceStatus(id, { lastSyncedAt, lastStatus, lastError } = {}) {

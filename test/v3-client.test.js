@@ -1172,3 +1172,27 @@ test("v3 巡演倒计时：所有内置与自定义卡片均支持删除、持�
   assert.match(componentSource, /class="milestone-remove"/, "每张倒计时卡片都应渲染删除按钮");
   assert.match(componentSource, /restoreDefaultMilestones\(\)/, "删除内置项后应提供恢复默认入口");
 });
+
+test("v3 动态流：多图失败占位卡保持画廊宽度与比例，不被压成细条", () => {
+  const feedCss = fs.readFileSync(path.join(CLIENT_ROOT, "styles/feed.css"), "utf8");
+  const gallery = feedCss.match(
+    /\.feed-media-grid\.is-gallery\s*>\s*\.feed-media\.is-fallback\s*\{([^}]*)\}/,
+  );
+  assert.ok(gallery, "画廊失败占位卡必须有自己的尺寸规则");
+  assert.match(gallery[1], /flex:\s*0 0 74%/);
+  assert.match(gallery[1], /aspect-ratio:\s*4\s*\/\s*3/);
+  assert.match(gallery[1], /scroll-snap-align:\s*start/);
+  assert.match(gallery[1], /min-width:\s*0/);
+
+  const single = feedCss.match(
+    /\.feed-media-grid\.is-single\s*>\s*\.feed-media\.is-fallback\s*\{([^}]*)\}/,
+  );
+  assert.ok(single, "单图失败占位卡必须保持 4:3");
+  assert.match(single[1], /aspect-ratio:\s*4\s*\/\s*3/);
+
+  const grid = feedCss.match(
+    /\.feed-media-grid\.is-grid\s*>\s*\.feed-media\.is-fallback\s*\{([^}]*)\}/,
+  );
+  assert.ok(grid, "网格失败占位卡必须保持 1:1");
+  assert.match(grid[1], /aspect-ratio:\s*1\s*\/\s*1/);
+});

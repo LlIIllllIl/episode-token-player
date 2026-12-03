@@ -703,6 +703,7 @@ test("同步服务写入清洗后的动态、回写状态并重写图片代理",
   assert.equal(ingested[0].items[0].platform, "weibo");
   assert.match(ingested[0].items[0].media[0].url, /img-proxy\.example\.com/);
   assert.equal(ingested[0].options.sourceKind, "rss");
+  assert.equal(ingested[0].options.sourceId, "source-1", "同步必须把动态归属写回订阅源");
   assert.equal(ingested[0].options.skipExisting, true, "订阅源同步必须跳过已入库动态");
   assert.equal(statuses[0].status.lastStatus, "ok");
 });
@@ -1039,4 +1040,48 @@ test("缺少 guid/link 的动态使用内容指纹生成稳定编号", () => {
   const [a, b] = parseFeedDocument(json, "json", { now: () => NOW });
   assert.match(a.externalPostId, /^json-/);
   assert.notEqual(a.externalPostId, b.externalPostId, "同一批次的无编号条目不能互相覆盖");
+});
+
+test("微博双井号话题不会把 Markdown 链接尾巴误解析成脏标签", () => {
+  const rss = `<rss><channel><item>
+    <title>话题动态</title>
+    <guid>wb-tag-1</guid>
+    <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>
+    <description><![CDATA[
+      <p><a href="https://m.weibo.cn/search?containerid=100103type%3D1%26q%3DMLB">#MLB由我燃场限时空间#</a> 今晚舞台见</p>
+    ]]></description>
+  </item></channel></rss>`;
+
+  const [item] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  assert.deepEqual(item.hashtags, ["MLB由我燃场限时空间"]);
+  assert.equal(
+    item.hashtags.some((tag) => tag.includes("://") || /^[\]()]/.test(tag)),
+    false,
+    "不得解析出 ](https://m.weibo.cn/sea 这类脏标签",
+  );
+});
+
+test("裸 URL 中的 #anchor 不会被误提取为话题", () => {
+  const rss = `<rss><channel><item>
+    <title>裸链动态</title>
+    <guid>wb-tag-2</guid>
+    <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>
+    <description><![CDATA[<p>详情见 https://example.com/page#section 与 #正常话题#</p>]]></description>
+  </item></channel></rss>`;
+
+  const [item] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  assert.deepEqual(item.hashtags, ["正常话题"]);
+});
+
+test("裸链紧贴中文标点时会停止扫描，后续 #话题# 不被吞掉", () => {
+  const rss = `<rss><channel><item>
+    <title>裸链紧贴话题</title>
+    <guid>wb-tag-3</guid>
+    <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>
+    <description><![CDATA[<p>看https://example.com/a#b，一起看#罗曼城#</p>]]></description>
+  </item></channel></rss>`;
+
+  const [item] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  assert.deepEqual(item.hashtags, ["罗曼城"]);
+  assert.equal(item.hashtags.includes("b，一起看"), false, "URL 锚点不得吞掉后续中文与话题");
 });

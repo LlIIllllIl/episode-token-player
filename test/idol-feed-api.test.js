@@ -74,7 +74,7 @@ function createDeps() {
       },
       async removeSource(id) {
         calls.push(["source:remove", id]);
-        return true;
+        return { removed: true, removedPosts: 3 };
       },
     },
     idolFeedSyncService: {
@@ -271,6 +271,7 @@ test("订阅源管理与同步触发受频率限制", async () => {
       headers: authHeaders(),
     });
     assert.equal(remove.status, 200);
+    assert.deepEqual(await remove.json(), { ok: true, removed: true, removedPosts: 3 });
 
     const first = await fetch(`${origin}/api/idol-feed/sync`, {
       method: "POST",
@@ -369,5 +370,90 @@ test("Ingest 支持独立 Token 的 Bearer 通道且不影响普通接口鉴权"
       body,
     });
     assert.equal(wrongBearer.status, 401);
+  });
+});
+
+test("图片代理在 Bearer 鉴权之前按签名放行 GET/HEAD，其他方法返回 405", async () => {
+  const calls = [];
+  const proxyUrl = `${"https://tvax2.sinaimg.cn/a.jpg"}`;
+  await withApiServer({
+    idolFeedMediaProxyService: {
+      async proxy(input) {
+        calls.push(input);
+        return {
+          status: 200,
+          headers: { "content-type": "image/png" },
+          body: Buffer.from([1, 2, 3]),
+        };
+      },
+    },
+  }, async (origin) => {
+    const requestUrl = `${origin}/api/idol-feed/media-proxy?url=${encodeURIComponent(proxyUrl)}&sig=abc`;
+
+    const get = await fetch(requestUrl);
+    assert.equal(get.status, 200, "图片代理不得要求 Bearer 鉴权");
+    assert.equal(get.headers.get("content-type"), "image/png");
+    assert.deepEqual([...new Uint8Array(await get.arrayBuffer())], [1, 2, 3]);
+    assert.deepEqual(calls[0], { url: proxyUrl, sig: "abc", method: "GET" });
+
+    const head = await fetch(requestUrl, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal((await head.arrayBuffer()).byteLength, 0, "HEAD 不得返回响应体");
+    assert.equal(calls[1].method, "HEAD");
+
+    const post = await fetch(requestUrl, { method: "POST" });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get("allow"), "GET, HEAD");
+    assert.equal(calls.length, 2, "非 GET/HEAD 不得调用代理服务");
+  });
+});
+
+test("动态列表与单条写入把受保护图床改写为签名代理地址", async () => {
+  const proxiedPost = {
+    ...POST,
+    media: [{
+      type: "image",
+      url: "https://tvax2.sinaimg.cn/a.jpg",
+      thumbUrl: "https://wx1.sinaimg.cn/thumb.jpg",
+    }],
+    authorAvatarUrl: "https://tvax1.sinaimg.cn/avatar.jpg",
+  };
+  await withApiServer({
+    idolFeedStore: {
+      async list() {
+        return { items: [proxiedPost], nextCursor: null, totalStored: 1 };
+      },
+      async upsertPost(input) {
+        return { ...proxiedPost, ...input };
+      },
+    },
+  }, async (origin) => {
+    const feed = await fetch(`${origin}/api/idol-feed`, { headers: authHeaders() });
+    assert.equal(feed.status, 200);
+    const data = await feed.json();
+    for (const value of [
+      data.items[0].media[0].url,
+      data.items[0].media[0].thumbUrl,
+      data.items[0].authorAvatarUrl,
+    ]) {
+      assert.match(value, /^\/api\/idol-feed\/media-proxy\?url=/);
+      const parsed = new URL(value, origin);
+      assert.equal(parsed.pathname, "/api/idol-feed/media-proxy");
+      assert.match(parsed.searchParams.get("sig"), /^[a-f0-9]{32}$/);
+    }
+    assert.equal(
+      new URL(data.items[0].media[0].url, origin).searchParams.get("url"),
+      "https://tvax2.sinaimg.cn/a.jpg",
+    );
+
+    const created = await fetch(`${origin}/api/idol-feed/items`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ idolId: "sulong", platform: "x", textContent: "新动态" }),
+    });
+    assert.equal(created.status, 200);
+    const item = (await created.json()).item;
+    assert.match(item.media[0].url, /^\/api\/idol-feed\/media-proxy\?url=/);
+    assert.match(item.authorAvatarUrl, /^\/api\/idol-feed\/media-proxy\?url=/);
   });
 });
