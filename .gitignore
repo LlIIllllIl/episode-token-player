@@ -1,9 +1,12 @@
 .DS_Store
 node_modules/
 dist/
+coverage/
 __pycache__/
 *.pyc
 .env
+.env.*
+!.runtime.env.example
 .runtime.env
 .upstream-proxy.json
 .upstream-proxy.json.*
@@ -13,6 +16,13 @@ tmp/
 output/
 backups/
 scripts/__pycache__/
+scripts/deploy-txy.sh
+
+# Local editor and AI assistant state
+.claude/
+.deja/
+.vscode/
+.idea/
 
 # macOS resource fork sidecar files
 ._*

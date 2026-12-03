@@ -79,7 +79,7 @@
 │       └── utils/                 # 口令常时比对、详情地址规范化、HTML 解析与局域网地址探测
 ├── public/                        # Legacy 经典版前端静态资源（FRONTEND_MODE=legacy 时启用）
 ├── migrations/                    # 独立数据库迁移说明与 SQL 参考（如播放进度字段迁移）
-├── scripts/                       # 一键部署（deploy-txy.sh）、访问日志回填、进度迁移与验证脚本
+├── scripts/                       # 访问日志回填、进度迁移与验证脚本
 ├── deploy/logrotate/              # 生产环境 access.log 日志轮转配置模板
 └── test/                          # 基于 node:test 的服务端、前端逻辑、安全与文档一致性测试套件
 ```
@@ -374,23 +374,24 @@ POST /api/chat                                                           # AI �
 
 ## 生产部署与运维
 
-### 一键发布脚本
+### 构建与同步发布
 
-项目提供 `scripts/deploy-txy.sh` 自动化发布脚本，完整执行以下 7 个步骤：
-1. 本地 `npm run check && npm run build && npm test`
-2. 远端整目录备份并按保留策略清理旧备份（默认保留最新 3 份）
-3. `rsync` 同步源码与 `dist/` 构建产物（严格排除远端 `.runtime.env`、日志与备份）
-4. 清理历史遗留代理单元（如有）
-5. 远端语法检查与构建产物存在性校验
-6. `systemctl restart episode-token-player.service` 重启服务
-7. 探测线上 `/api/health` 与 `/` 返回状态码
+在本地或 CI 环境执行校验与构建，再将源码与 `dist/client/` 产物同步至服务器（同步时请排除服务器本地的 `.runtime.env`、`logs/`、`node_modules/` 与备份目录）：
 
 ```bash
-bash scripts/deploy-txy.sh             # 标准发布
-bash scripts/deploy-txy.sh --no-test   # 紧急跳过本地测试发布
+npm run check && npm run build && npm test
 ```
 
-可通过环境变量覆盖目标主机与目录：`DEPLOY_HOST`（默认 `txy`）、`DEPLOY_DIR`（默认 `/opt/episode-token-player`）、`DEPLOY_SERVICE`（默认 `episode-token-player.service`）、`DEPLOY_BACKUP_KEEP`（默认 `3`）。
+在服务器安装生产依赖并重启服务：
+
+```bash
+npm ci --omit=dev
+systemctl restart episode-token-player.service
+systemctl is-active episode-token-player.service
+curl -s http://127.0.0.1:3000/api/health
+```
+
+> 如需个人一键发布脚本，可在本地维护 `scripts/deploy-txy.sh`（已纳入 `.gitignore`，不会提交到仓库）。
 
 ### systemd 服务参考
 
