@@ -1325,6 +1325,11 @@ button.feed-rich-tag:focus-visible {
   max-height: 52dvh;
 }
 
+.feed-lightbox-stage .feed-video-cover {
+  max-height: calc(52dvh - 44px);
+  border-radius: 0;
+}
+
 .feed-lightbox-stage .feed-video-frame {
   max-height: 52dvh;
   border-radius: 0;

@@ -1,7 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { validateFeedUrl } = require("./idol-feed-sync");
+const { isDecorativeIconUrl, validateFeedUrl } = require("./idol-feed-sync");
 
 const PLATFORMS = Object.freeze(["instagram", "x", "weibo", "youtube", "bilibili"]);
 const MEDIA_TYPES = Object.freeze(["image", "video_cover", "video"]);
@@ -317,6 +317,24 @@ function mapStoredHashtags(value) {
   ));
 }
 
+// 过滤历史库里曾误抓的微博小图标/表情链接（如摄像机图标 timeline_card_small_video_default.png），
+// 避免在重新同步修复之前把小图标放大当主图展示。
+function mapStoredMedia(value) {
+  const list = parseJson(value, []);
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list.filter((item) => {
+    if (!item || typeof item !== "object") {
+      return false;
+    }
+    if (item.type !== "video" && isDecorativeIconUrl(item.url)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 function mapPostRow(row) {
   return {
     id: String(row.id),
@@ -327,7 +345,7 @@ function mapPostRow(row) {
     authorName: String(row.authorName || ""),
     authorAvatarUrl: String(row.authorAvatarUrl || ""),
     textContent: String(row.textContent || ""),
-    media: parseJson(row.mediaJson, []),
+    media: mapStoredMedia(row.mediaJson),
     hashtags: mapStoredHashtags(row.hashtagsJson),
     originalUrl: String(row.originalUrl || ""),
     locationLabel: String(row.locationLabel || ""),
@@ -806,6 +824,38 @@ function createIdolFeedStore({
               );
             } catch {
               // 认领失败只影响历史数据清理，不阻断本次同步。
+            }
+          }
+          // 修复历史上因未解析 <video> 而只存下微博小图标或空媒体的 RSS 视频动态。
+          if (
+            normalized.sourceKind === "rss"
+            && normalized.media.some((item) => item.type === "video")
+          ) {
+            try {
+              const [repairResult] = await pool.execute(
+                `UPDATE idol_feed_posts
+                SET text_content = ?, media_json = ?, updated_at = ?
+                WHERE id = ?
+                  AND source_kind = 'rss'
+                  AND (
+                    media_json = JSON_ARRAY()
+                    OR CAST(media_json AS CHAR) LIKE '%timeline_card_small_%'
+                    OR CAST(media_json AS CHAR) LIKE '%face.t.sinajs.cn%'
+                    OR CAST(media_json AS CHAR) LIKE '%/emoticon/%'
+                  )`,
+                [
+                  normalized.textContent,
+                  JSON.stringify(normalized.media),
+                  normalized.updatedAt,
+                  normalized.id,
+                ],
+              );
+              if (Number(repairResult?.affectedRows || 0) > 0) {
+                updated += 1;
+                duplicates = Math.max(0, duplicates - 1);
+              }
+            } catch {
+              // 历史视频媒体修复失败不阻断本次同步。
             }
           }
         } else {

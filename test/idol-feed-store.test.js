@@ -152,6 +152,23 @@ function createFakePool({
         row.sourceId = params[0];
         return [{ affectedRows: 1 }, []];
       }
+      if (/UPDATE idol_feed_posts\s+SET text_content = \?, media_json = \?/.test(sql)) {
+        const row = posts.get(params[3]);
+        const mediaText = typeof row?.mediaJson === "string"
+          ? row.mediaJson
+          : JSON.stringify(row?.mediaJson ?? []);
+        const isBrokenMedia = mediaText === "[]"
+          || mediaText.includes("timeline_card_small_")
+          || mediaText.includes("face.t.sinajs.cn")
+          || mediaText.includes("/emoticon/");
+        if (!row || row.sourceKind !== "rss" || !isBrokenMedia) {
+          return [{ affectedRows: 0 }, []];
+        }
+        row.textContent = params[0];
+        row.mediaJson = params[1];
+        row.updatedAt = params[2];
+        return [{ affectedRows: 1 }, []];
+      }
       if (/DELETE FROM idol_feed_posts WHERE source_id = \?/.test(sql)) {
         let affectedRows = 0;
         for (const [id, row] of posts) {
@@ -590,4 +607,62 @@ test("旧动态认领只作用于 RSS 动态，不会误认领手动或 Webhook 
   const claimCall = fake.calls.find((call) => /UPDATE idol_feed_posts SET source_id = \?/.test(call.sql || ""));
   assert.ok(claimCall);
   assert.match(claimCall.sql, /source_kind = 'rss'/);
+});
+
+test("读取动态时过滤历史误抓的微博小图标，重同步自动修复历史 RSS 视频动态", async () => {
+  const postId = computePostId("sulong", "weibo", "https://weibo.com/1625646585/Rt9jkhNoA");
+  const brokenRow = postRow({
+    id: postId,
+    platform: "weibo",
+    externalPostId: "https://weibo.com/1625646585/Rt9jkhNoA",
+    sourceKind: "rss",
+    sourceId: "source-wb",
+    textContent: "明日档案 15\n\n视频无法显示，请前往微博视频观看。",
+    mediaJson: JSON.stringify([
+      { type: "image", url: "https://h5.sinaimg.cn/upload/2015/09/25/3/timeline_card_small_video_default.png" },
+      { type: "image", url: "https://face.t.sinajs.cn/t4/appstyle/expression/ext/normal/a1/smile.png" },
+    ]),
+  });
+  const fake = createFakePool({ rows: [brokenRow], insertResults: [0, 0] });
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  // 修复前读取即应隐藏小图标，避免放大显示。
+  const before = await store.list({});
+  assert.deepEqual(before.items[0].media, []);
+
+  // 再次同步时命中已存在的坏视频动态，自动修复正文与视频封面，并计入 updated。
+  const repaired = await store.ingest([{
+    idolId: "sulong",
+    platform: "weibo",
+    externalPostId: "https://weibo.com/1625646585/Rt9jkhNoA",
+    textContent: "明日档案 15",
+    media: [{
+      type: "video",
+      url: "https://video.weibo.com/show?fid=1034:5369279072370807",
+      thumbUrl: "https://tvax3.sinaimg.cn/orj480/001M12Wdly1ijeuc4oo8zj60u0140hay02.jpg",
+    }],
+  }], { sourceKind: "rss", sourceId: "source-wb", skipExisting: true });
+  assert.equal(repaired.updated, 1);
+  assert.equal(repaired.duplicates, 0);
+  assert.equal(fake.posts.get(postId).textContent, "明日档案 15");
+  assert.deepEqual(JSON.parse(fake.posts.get(postId).mediaJson), [{
+    type: "video",
+    url: "https://video.weibo.com/show?fid=1034:5369279072370807",
+    thumbUrl: "https://tvax3.sinaimg.cn/orj480/001M12Wdly1ijeuc4oo8zj60u0140hay02.jpg",
+  }]);
+
+  // 已修复的动态再次同步不会重复改写，回归 duplicates。
+  const repeat = await store.ingest([{
+    idolId: "sulong",
+    platform: "weibo",
+    externalPostId: "https://weibo.com/1625646585/Rt9jkhNoA",
+    textContent: "明日档案 15",
+    media: [{
+      type: "video",
+      url: "https://video.weibo.com/show?fid=1034:5369279072370807",
+      thumbUrl: "https://tvax3.sinaimg.cn/orj480/001M12Wdly1ijeuc4oo8zj60u0140hay02.jpg",
+    }],
+  }], { sourceKind: "rss", sourceId: "source-wb", skipExisting: true });
+  assert.equal(repeat.updated, 0);
+  assert.equal(repeat.duplicates, 1);
 });

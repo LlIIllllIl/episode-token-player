@@ -1085,3 +1085,74 @@ test("裸链紧贴中文标点时会停止扫描，后续 #话题# 不被吞掉"
   assert.deepEqual(item.hashtags, ["罗曼城"]);
   assert.equal(item.hashtags.includes("b，一起看"), false, "URL 锚点不得吞掉后续中文与话题");
 });
+
+test("RSSHub 微博视频提取真实 poster 封面与视频页链接，过滤摄像机小图标并剥离 video 兜底文案", () => {
+  const rss = `<rss version="2.0"><channel><item>
+    <title>明日档案 15</title>
+    <link>https://weibo.com/1625646585/Rt9jkhNoA</link>
+    <guid isPermaLink="false">https://weibo.com/1625646585/Rt9jkhNoA</guid>
+    <pubDate>Thu, 26 Nov 2026 04:00:01 GMT</pubDate>
+    <description>明日档案 15&lt;br&gt;杭州 六天都见&lt;br&gt;&lt;a href=&quot;https://video.weibo.com/show?fid=1034:5369279072370807&quot;&gt;&lt;span class=&quot;url-icon&quot;&gt;&lt;img style=&quot;width: 1rem;height: 1rem&quot; src=&quot;https://h5.sinaimg.cn/upload/2015/09/25/3/timeline_card_small_video_default.png&quot; referrerpolicy=&quot;no-referrer&quot;&gt;&lt;/span&gt;&lt;span class=&quot;surl-text&quot;&gt;汪苏泷的微博视频&lt;/span&gt;&lt;/a&gt;&lt;video controls=&quot;controls&quot; poster=&quot;https://tvax3.sinaimg.cn/orj480/001M12Wdly1ijeuc4oo8zj60u0140hay02.jpg&quot; style=&quot;width: 100%&quot;&gt;&lt;source src=&quot;https://f.video.weibocdn.com/o0/0xp7XTMmlx08CEvYGbEI01041200gTp60E010.mp4?label=mp4_720p&amp;amp;Expires=1796299745&amp;amp;ssig=abc&quot;&gt;&lt;p&gt;视频无法显示，请前往&lt;a href=&quot;https://video.weibo.com/show?fid=1034%3A5369279072370807&amp;amp;launchid=10000360-page_H5&quot;&gt;微博视频&lt;/a&gt;观看。&lt;/p&gt;&lt;/video&gt;</description>
+  </item></channel></rss>`;
+
+  const [item] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  assert.equal(item.media.length, 1);
+  assert.deepEqual(item.media[0], {
+    type: "video",
+    url: "https://video.weibo.com/show?fid=1034%3A5369279072370807&launchid=10000360-page_H5",
+    thumbUrl: "https://tvax3.sinaimg.cn/orj480/001M12Wdly1ijeuc4oo8zj60u0140hay02.jpg",
+  });
+  assert.equal(item.media[0].provider, undefined, "会过期且校验 Referer 的微博视频直链不能按 direct 直播入库");
+  assert.doesNotMatch(item.textContent, /视频无法显示/);
+  assert.match(item.textContent, /明日档案 15/);
+});
+
+test("普通 HTML video 与 JSON Feed content_html 支持直连视频与 poster 去重，同时过滤装饰小图标", () => {
+  const rss = `<rss version="2.0"><channel><item>
+    <title>直连视频</title>
+    <guid>direct-vid-1</guid>
+    <link>https://example.com/posts/1</link>
+    <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>
+    <description><![CDATA[
+      <p>彩排花絮
+        <span class="url-icon"><img src="https://h5.sinaimg.cn/upload/2015/09/25/3/timeline_card_small_web_default.png" /></span>
+        <img src="https://face.t.sinajs.cn/t4/appstyle/expression/ext/normal/a1/smile.png" />
+        <img width="16" height="16" src="https://cdn.example.com/tiny-icon.png" />
+      </p>
+      <video poster="https://cdn.example.com/poster.jpg">
+        <source src="https://cdn.example.com/clip.mp4" type="video/mp4" />
+      </video>
+      <img src="https://cdn.example.com/poster.jpg" />
+      <img width="1080" height="1440" src="https://tvax2.sinaimg.cn/mw2000/real-photo.jpg" />
+    ]]></description>
+  </item></channel></rss>`;
+
+  const [item] = parseFeedDocument(rss, "rss", { now: () => NOW });
+  assert.deepEqual(item.media, [
+    {
+      type: "video",
+      provider: "direct",
+      url: "https://cdn.example.com/clip.mp4",
+      thumbUrl: "https://cdn.example.com/poster.jpg",
+    },
+    {
+      type: "image",
+      url: "https://tvax2.sinaimg.cn/mw2000/real-photo.jpg",
+    },
+  ]);
+
+  const json = JSON.stringify({
+    items: [{
+      id: "json-weibo-video",
+      url: "https://weibo.com/1625646585/Rt9jkhNoA",
+      date_published: "2026-12-01T12:00:00Z",
+      content_html: '<p>现场视频</p><video poster="https://tvax3.sinaimg.cn/orj480/cover.jpg"><source src="https://f.video.weibocdn.com/o0/a.mp4?Expires=1&ssig=x"></video>',
+    }],
+  });
+  const [jsonItem] = parseFeedDocument(json, "json", { now: () => NOW });
+  assert.deepEqual(jsonItem.media, [{
+    type: "video",
+    url: "https://weibo.com/1625646585/Rt9jkhNoA",
+    thumbUrl: "https://tvax3.sinaimg.cn/orj480/cover.jpg",
+  }]);
+});

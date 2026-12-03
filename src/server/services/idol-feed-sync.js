@@ -492,6 +492,9 @@ function stripHtml(input) {
   const withoutCode = String(input || "")
     .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    // <video>/<audio> 内部通常是“视频无法显示，请前往…”兜底提示，不能混入动态正文。
+    .replace(/<video\b[\s\S]*?<\/video>/gi, " ")
+    .replace(/<audio\b[\s\S]*?<\/audio>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ");
 
   const withLinks = withoutCode.replace(
@@ -535,20 +538,211 @@ function extractAllTags(block, tagName) {
   return out;
 }
 
-function extractAttributeUrls(block) {
+function decodeHtmlAttr(attrs, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = String(attrs || "").match(
+    new RegExp(`\\b${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"),
+  );
+  return match ? decodeEntities(match[1] ?? match[2] ?? "").trim() : "";
+}
+
+// 识别微博等平台正文里的内联装饰图标/表情（如摄像机小图标 timeline_card_small_video_default.png），
+// 避免被误抓成动态主图放大展示。
+function isDecorativeIconUrl(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) {
+    return false;
+  }
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const pathname = url.pathname.toLowerCase();
+  if (host === "face.t.sinajs.cn") {
+    return true;
+  }
+  if (host === "img.t.sinajs.cn" && pathname.includes("/expression/")) {
+    return true;
+  }
+  if (
+    host === "h5.sinaimg.cn"
+    && (
+      pathname.includes("timeline_card_small_")
+      || pathname.includes("/emoticon/")
+      || pathname.includes("/face/")
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isDecorativeImgTag(attrs, srcUrl) {
+  if (isDecorativeIconUrl(srcUrl)) {
+    return true;
+  }
+  const style = decodeHtmlAttr(attrs, "style");
+  if (
+    style
+    && /\bwidth\s*:\s*(?:0?\.\d+|1(?:\.0+)?)r?em\b/i.test(style)
+    && /\bheight\s*:\s*(?:0?\.\d+|1(?:\.0+)?)r?em\b/i.test(style)
+  ) {
+    return true;
+  }
+  const width = Number(decodeHtmlAttr(attrs, "width"));
+  const height = Number(decodeHtmlAttr(attrs, "height"));
+  if (
+    Number.isFinite(width) && width > 0 && width <= 32
+    && Number.isFinite(height) && height > 0 && height <= 32
+  ) {
+    return true;
+  }
+  return false;
+}
+
+// 微博等平台的视频直链带有 Referer 防盗链与约 1 小时 Expires 签名，不能作为永久直播源入库。
+function isEphemeralOrProtectedVideoUrl(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) {
+    return false;
+  }
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (
+    host === "weibocdn.com" || host.endsWith(".weibocdn.com")
+    || host === "miaopai.com" || host.endsWith(".miaopai.com")
+    || host === "sinaimg.cn" || host.endsWith(".sinaimg.cn")
+    || host === "sinaimg.com" || host.endsWith(".sinaimg.com")
+    || host === "weibo.com" || host.endsWith(".weibo.com")
+    || host === "weibo.cn" || host.endsWith(".weibo.cn")
+  ) {
+    return true;
+  }
+  return url.searchParams.has("Expires") && url.searchParams.has("ssig");
+}
+
+function extractXmlMediaUrls(block) {
   const urls = [];
   const patterns = [
-    /<media:content\b[^>]*\burl="([^"]+)"/gi,
-    /<media:thumbnail\b[^>]*\burl="([^"]+)"/gi,
-    /<enclosure\b[^>]*\burl="([^"]+)"/gi,
+    /<media:content\b[^>]*\burl=(?:"([^"]+)"|'([^']+)')/gi,
+    /<media:thumbnail\b[^>]*\burl=(?:"([^"]+)"|'([^']+)')/gi,
+    /<enclosure\b[^>]*\burl=(?:"([^"]+)"|'([^']+)')/gi,
   ];
   for (const pattern of patterns) {
     for (const match of String(block || "").matchAll(pattern)) {
-      urls.push(decodeEntities(match[1]));
+      urls.push(decodeEntities(match[1] ?? match[2] ?? ""));
     }
   }
-  for (const match of String(block || "").matchAll(/<img\b[^>]*\bsrc="([^"]+)"/gi)) {
-    urls.push(decodeEntities(match[1]));
+  return urls;
+}
+
+function extractWeiboVideoPageUrl(html) {
+  for (const match of String(html || "").matchAll(/<a\b([^>]*)>/gi)) {
+    const href = safeMediaUrl(decodeHtmlAttr(match[1], "href"));
+    if (!href) {
+      continue;
+    }
+    try {
+      const url = new URL(href);
+      const host = url.hostname.toLowerCase().replace(/\.$/, "");
+      if (host === "video.weibo.com" || (host === "m.weibo.cn" && url.pathname.startsWith("/s/video/"))) {
+        return href;
+      }
+    } catch {
+      // 忽略无效链接。
+    }
+  }
+  return "";
+}
+
+function extractHtmlVideos(html, { fallbackUrl = "" } = {}) {
+  const sourceHtml = String(html || "");
+  const fallback = safeMediaUrl(fallbackUrl);
+  const pageWeiboVideoUrl = extractWeiboVideoPageUrl(sourceHtml);
+  const videos = [];
+
+  for (const match of sourceHtml.matchAll(/<video\b([^>]*)>([\s\S]*?)<\/video>|<video\b([^>]*)\/?>/gi)) {
+    const attrs = match[1] ?? match[3] ?? "";
+    const inner = match[2] ?? "";
+    const rawPoster = safeMediaUrl(decodeHtmlAttr(attrs, "poster"));
+    const poster = rawPoster && !isDecorativeIconUrl(rawPoster) ? rawPoster : "";
+
+    const sourceCandidates = [];
+    const directAttrSrc = safeMediaUrl(decodeHtmlAttr(attrs, "src"));
+    if (directAttrSrc) {
+      sourceCandidates.push({ url: directAttrSrc, type: "" });
+    }
+    for (const srcMatch of inner.matchAll(/<source\b([^>]*)>/gi)) {
+      const srcUrl = safeMediaUrl(decodeHtmlAttr(srcMatch[1], "src"));
+      if (srcUrl) {
+        sourceCandidates.push({
+          url: srcUrl,
+          type: decodeHtmlAttr(srcMatch[1], "type").toLowerCase(),
+        });
+      }
+    }
+
+    let innerLink = "";
+    for (const anchorMatch of inner.matchAll(/<a\b([^>]*)>/gi)) {
+      const href = safeMediaUrl(decodeHtmlAttr(anchorMatch[1], "href"));
+      if (href) {
+        innerLink = href;
+        break;
+      }
+    }
+
+    const playable = sourceCandidates.find(
+      (candidate) => (
+        !isEphemeralOrProtectedVideoUrl(candidate.url)
+        && (mediaType(candidate.url) === "video" || candidate.type.startsWith("video/"))
+      ),
+    );
+
+    if (playable) {
+      const item = { type: "video", provider: "direct", url: playable.url };
+      if (poster) {
+        item.thumbUrl = poster;
+      }
+      videos.push(item);
+      continue;
+    }
+
+    const watchUrl = innerLink || pageWeiboVideoUrl || fallback;
+    if (watchUrl) {
+      const item = { type: "video", url: watchUrl };
+      if (poster) {
+        item.thumbUrl = poster;
+      }
+      videos.push(item);
+    } else if (poster) {
+      videos.push({ type: "image", url: poster });
+    }
+  }
+
+  return videos;
+}
+
+function extractHtmlImages(html) {
+  // 先剔除链接小图标容器和 <video> 兜底块，再扫描正文配图。
+  const cleaned = String(html || "")
+    .replace(/<span\b[^>]*\bclass\s*=\s*(?:"[^"]*\burl-icon\b[^"]*"|'[^']*\burl-icon\b[^']*')[^>]*>[\s\S]*?<\/span>/gi, " ")
+    .replace(/<video\b[\s\S]*?<\/video>/gi, " ");
+  const urls = [];
+  for (const match of cleaned.matchAll(/<img\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    const url = safeMediaUrl(decodeHtmlAttr(attrs, "src"));
+    if (!url || isDecorativeImgTag(attrs, url)) {
+      continue;
+    }
+    urls.push(url);
   }
   return urls;
 }
@@ -569,19 +763,49 @@ function safeMediaUrl(raw) {
 }
 
 function mediaType(url) {
-  return /\.(mp4|webm)(\?|$)/i.test(url) ? "video" : "image";
+  return /\.(mp4|webm|m4v)(\?|$)/i.test(url) ? "video" : "image";
 }
 
-function buildMedia(urls) {
+function buildMedia(urls, { videos = [] } = {}) {
   const seen = new Set();
+  const videoThumbs = new Set();
   const media = [];
-  for (const raw of urls) {
-    const url = safeMediaUrl(raw);
+
+  for (const rawVideo of videos) {
+    if (!rawVideo || typeof rawVideo !== "object") {
+      continue;
+    }
+    const url = safeMediaUrl(rawVideo.url);
     if (!url || seen.has(url)) {
       continue;
     }
     seen.add(url);
+    const entry = { ...rawVideo, url };
+    if (entry.thumbUrl) {
+      const thumbUrl = safeMediaUrl(entry.thumbUrl);
+      if (thumbUrl && !isDecorativeIconUrl(thumbUrl)) {
+        entry.thumbUrl = thumbUrl;
+        videoThumbs.add(thumbUrl);
+      } else {
+        delete entry.thumbUrl;
+      }
+    }
+    media.push(entry);
+    if (media.length >= MAX_MEDIA_ITEMS) {
+      return media;
+    }
+  }
+
+  for (const raw of urls) {
+    const url = safeMediaUrl(raw);
+    if (!url || seen.has(url) || videoThumbs.has(url) || isDecorativeIconUrl(url)) {
+      continue;
+    }
     const type = mediaType(url);
+    if (type === "video" && isEphemeralOrProtectedVideoUrl(url)) {
+      continue;
+    }
+    seen.add(url);
     media.push(type === "video" ? { type, provider: "direct", url } : { type, url });
     if (media.length >= MAX_MEDIA_ITEMS) {
       break;
@@ -591,13 +815,7 @@ function buildMedia(urls) {
 }
 
 function extractFirstImageUrl(html) {
-  for (const match of String(html || "").matchAll(/<img\b[^>]*\bsrc="([^"]+)"/gi)) {
-    const url = safeMediaUrl(decodeEntities(match[1]));
-    if (url) {
-      return url;
-    }
-  }
-  return "";
+  return extractHtmlImages(html)[0] || "";
 }
 
 function extractYoutubeVideoId(block, link) {
@@ -748,6 +966,7 @@ function parseRss(xml, { now = Date.now } = {}) {
     const block = match[1];
     const description = extractTag(block, "description");
     const content = extractTag(block, "content:encoded") || extractTag(block, "content");
+    const htmlBody = [content, description].filter(Boolean).join("\n");
     const text = stripHtml(content || description);
     const linkTag = extractTag(block, "link");
     const guid = extractTag(block, "guid");
@@ -762,7 +981,10 @@ function parseRss(xml, { now = Date.now } = {}) {
     const item = {
       externalPostId: guid || linkTag || contentExternalId("rss", title, text, publishedTimestamp),
       textContent: text || title,
-      media: buildMedia([...extractAttributeUrls(block), ...extractAttributeUrls(description)]),
+      media: buildMedia(
+        [...extractXmlMediaUrls(block), ...extractHtmlImages(htmlBody)],
+        { videos: extractHtmlVideos(htmlBody, { fallbackUrl: linkTag }) },
+      ),
       hashtags: extractHashtags(text, extractAllTags(block, "category")),
       originalUrl: linkTag || "",
       authorName: stripHtml(extractTag(block, "dc:creator") || extractTag(block, "author")),
@@ -772,7 +994,7 @@ function parseRss(xml, { now = Date.now } = {}) {
     if (youtubeId) {
       const videoUrl = linkTag || `https://www.youtube.com/watch?v=${youtubeId}`;
       const thumbUrl = extractMediaThumbnail(block)
-        || extractFirstImageUrl(description)
+        || extractFirstImageUrl(htmlBody)
         || `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`;
       const directVideos = item.media.filter((media) => media.type === "video" && media.provider === "direct");
       items.push({
@@ -836,7 +1058,10 @@ function parseAtom(xml, { now = Date.now } = {}) {
     const item = {
       externalPostId: id || link || contentExternalId("atom", title, text, publishedTimestamp),
       textContent: text || title,
-      media: buildMedia([...extractAttributeUrls(block), ...extractAttributeUrls(content)]),
+      media: buildMedia(
+        [...extractXmlMediaUrls(block), ...extractHtmlImages(content)],
+        { videos: extractHtmlVideos(content, { fallbackUrl: link }) },
+      ),
       hashtags: extractHashtags(text, extractAllTags(block, "category")),
       originalUrl: link,
       authorName: extractAtomAuthorName(block),
@@ -858,12 +1083,14 @@ function parseJsonFeed(payload, { now = Date.now } = {}) {
   }
   const list = Array.isArray(data?.items) ? data.items : [];
   return list.map((item) => {
-    const text = stripHtml(item?.content_text || item?.content_html || item?.summary || "");
+    const htmlBody = String(item?.content_html || "");
+    const text = stripHtml(item?.content_text || htmlBody || item?.summary || "");
     const attachmentUrls = Array.isArray(item?.attachments)
       ? item.attachments.map((attachment) => attachment?.url).filter(Boolean)
       : [];
     const publishedTimestamp = timestampOrZero(item?.date_published || item?.date_modified);
     const publishedAt = publishedTimestamp || Number(now());
+    const originalUrl = String(item?.url || "");
     const parsed = {
       externalPostId: String(
         item?.id
@@ -871,15 +1098,18 @@ function parseJsonFeed(payload, { now = Date.now } = {}) {
         || contentExternalId("json", item?.title || "", text, publishedTimestamp),
       ).slice(0, 160),
       textContent: text || stripHtml(item?.title || ""),
-      media: buildMedia([...(item?.image ? [item.image] : []), ...attachmentUrls]),
+      media: buildMedia(
+        [...(item?.image ? [item.image] : []), ...attachmentUrls, ...extractHtmlImages(htmlBody)],
+        { videos: extractHtmlVideos(htmlBody, { fallbackUrl: originalUrl }) },
+      ),
       hashtags: extractHashtags(text, Array.isArray(item?.tags) ? item.tags : []),
-      originalUrl: String(item?.url || ""),
+      originalUrl,
       authorName: stripHtml(data?.author?.name || ""),
       publishedAt,
     };
     return applyBilibiliVideo(
       parsed,
-      `${item?.url || ""}\n${item?.content_html || ""}\n${item?.summary || ""}\n${item?.content_text || ""}`,
+      `${originalUrl}\n${htmlBody}\n${item?.summary || ""}\n${item?.content_text || ""}`,
     );
   });
 }
@@ -1221,6 +1451,7 @@ module.exports = {
   isAllowedPrivateFeedUrl,
   isAlwaysBlockedAddress,
   isBlockedAddress,
+  isDecorativeIconUrl,
   isPrivateAddress,
   parseAllowedPrivateHostEntry,
   parseAllowedPrivateHosts,

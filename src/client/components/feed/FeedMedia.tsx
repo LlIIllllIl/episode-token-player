@@ -41,12 +41,15 @@ function videoPlatform(media: FeedMediaItem, fallback: FeedPlatform): FeedPlatfo
   return fallback;
 }
 
-function providerLabel(provider: FeedVideoProvider | undefined): string {
+function providerLabel(provider: FeedVideoProvider | undefined, fallbackPlatform?: FeedPlatform): string {
   if (provider === "youtube") {
     return "YouTube";
   }
   if (provider === "bilibili") {
     return "B站";
+  }
+  if (fallbackPlatform === "weibo") {
+    return "微博";
   }
   return "视频";
 }
@@ -166,7 +169,9 @@ export function FeedMedia({
     ? "去 YouTube 观看"
     : media.provider === "bilibili"
       ? "去 B站观看"
-      : "打开视频";
+      : badgePlatform === "weibo"
+        ? "去微博观看"
+        : "打开视频";
   const externalLink = externalUrl ? (
     <a
       class="feed-video-external"
@@ -267,7 +272,7 @@ export function FeedMedia({
           href={externalUrl}
           target="_blank"
           rel="noopener noreferrer nofollow"
-          aria-label={`去 ${providerLabel(media.provider)} 观看 ${label}`}
+          aria-label={`去 ${providerLabel(media.provider, badgePlatform)} 观看 ${label}`}
         >
           {coverContent}
         </a>

@@ -23,7 +23,9 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
     ? "去 YouTube 观看"
     : cover?.provider === "bilibili"
       ? "去 B站观看"
-      : "打开视频";
+      : post.platform === "weibo"
+        ? "去微博观看"
+        : "打开视频";
 
   return (
     <article
