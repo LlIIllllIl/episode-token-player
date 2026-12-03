@@ -429,7 +429,7 @@ journalctl -u episode-feed-sync.service -n 50 --no-pager
 systemctl list-timers episode-feed-sync.timer
 ```
 
-需要调整频率时修改 `.timer` 的 `OnCalendar`（例如 `OnCalendar=*:0/30` 表示每 30 分钟）。同步接口默认限流为每 IP 每分钟 6 次，小时级调度不会触发限流。
+需要调整频率时修改 `.timer` 的 `OnCalendar`（例如 `OnCalendar=*:0/30` 表示每 30 分钟）。同步接口默认限流为每 IP 每分钟 6 次，小时级调度不会触发限流。若服务器上的 `node` 不在默认 `PATH` 中，请通过 systemd drop-in（如 `/etc/systemd/system/episode-feed-sync.service.d/10-node.conf`）设置 `Environment=NODE_BIN=...` 或 `PATH`，避免直接修改仓库模板。
 
 ### Nginx 反向代理要点（SSE 必备）
 

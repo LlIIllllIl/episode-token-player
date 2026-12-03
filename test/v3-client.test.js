@@ -7,7 +7,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
 const CLIENT_ROOT = path.join(ROOT, "src/client");
@@ -538,6 +540,116 @@ test("v3 订阅源：保存失败时返回后端原因供表单内联展示", as
   }
 });
 
+test("v3 订阅源：更新已有源时按 id 原地替换，新增源追加到末尾", async () => {
+  const originalFetch = globalThis.fetch;
+  const respond = (payload) => ({
+    ok: true,
+    status: 200,
+    headers: { get() { return null; } },
+    async text() { return JSON.stringify(payload); },
+  });
+  const baseSource = (id, name) => ({
+    id,
+    idolId: "sulong",
+    platform: "weibo",
+    name,
+    feedUrl: `https://feeds.example/${id}.xml`,
+    format: "rss",
+    enabled: true,
+    lastSyncedAt: null,
+    lastStatus: "idle",
+    lastError: "",
+  });
+
+  try {
+    feedStore.feedSources.value = [
+      baseSource("a", "源 A"),
+      baseSource("b", "源 B"),
+      baseSource("c", "源 C"),
+    ];
+    globalThis.fetch = async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (String(url) === "/api/idol-feed/sources") {
+        const id = body.id || "d";
+        return respond({ item: { ...baseSource(id, body.name || id), ...body } });
+      }
+      return respond({ ok: true });
+    };
+
+    const updated = await feedStore.saveFeedSourceWithError({
+      id: "b",
+      idolId: "sulong",
+      platform: "weibo",
+      name: "源 B 改名",
+      feedUrl: "https://feeds.example/b.xml",
+      format: "rss",
+      enabled: true,
+    });
+    assert.equal(updated.source?.name, "源 B 改名");
+    assert.deepEqual(
+      feedStore.feedSources.value.map((source) => source.id),
+      ["a", "b", "c"],
+      "编辑已有源必须原地替换，不能把行移到列表末尾",
+    );
+    assert.equal(feedStore.feedSources.value[1].name, "源 B 改名");
+
+    const created = await feedStore.saveFeedSourceWithError({
+      idolId: "sulong",
+      platform: "weibo",
+      name: "源 D",
+      feedUrl: "https://feeds.example/d.xml",
+      format: "rss",
+      enabled: true,
+    });
+    assert.equal(created.source?.id, "d");
+    assert.deepEqual(
+      feedStore.feedSources.value.map((source) => source.id),
+      ["a", "b", "c", "d"],
+      "新增源只能追加到列表末尾",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    feedStore.resetFeed();
+  }
+});
+
+test("v3 收藏动态：保留订阅源 id 与名称，展示名优先使用订阅源配置", () => {
+  resetJournal();
+  feedStore.resetFeed();
+  const rssPost = post({
+    id: "saved-rss-1",
+    sourceKind: "rss",
+    sourceId: "src-9",
+    sourceName: "汪苏泷 · 微博 RSS",
+  });
+
+  const state = journalStore.normalizeJournalState({
+    savedFeedPosts: [{ ...rssPost, savedAt: Date.now() }],
+  });
+  assert.equal(state.savedFeedPosts.length, 1);
+  assert.equal(state.savedFeedPosts[0].sourceId, "src-9");
+  assert.equal(state.savedFeedPosts[0].sourceName, "汪苏泷 · 微博 RSS");
+
+  assert.equal(feedStore.toggleFeedSaved(rssPost), true);
+  assert.equal(journalStore.savedFeedPosts.value[0].sourceId, "src-9");
+  assert.equal(journalStore.savedFeedPosts.value[0].sourceName, "汪苏泷 · 微博 RSS");
+  assert.equal(
+    feedStore.feedPostDisplayName(journalStore.savedFeedPosts.value[0]),
+    "汪苏泷 · 微博 RSS",
+    "收藏卡片应展示订阅源名称而非偶像名",
+  );
+
+  const tabSource = fs.readFileSync(
+    path.join(CLIENT_ROOT, "components/library/SavedFeedTab.tsx"),
+    "utf8",
+  );
+  assert.match(tabSource, /feedPostDisplayName\(post\)/, "收藏卡片必须统一使用 feedPostDisplayName");
+  assert.doesNotMatch(tabSource, /findIdol\(post\.idolId\)/, "不得再直接回退到偶像名");
+
+  resetJournal();
+  feedStore.resetFeed();
+});
+
 test("v3 订阅源：Feed 地址输入不再使用 type=url，新增保存后自动单源同步", () => {
   const source = fs.readFileSync(
     path.join(CLIENT_ROOT, "components/feed/FeedManageSheet.tsx"),
@@ -550,11 +662,145 @@ test("v3 订阅源：Feed 地址输入不再使用 type=url，新增保存后自
   );
   assert.match(source, /inputMode="url"/, "Feed 地址需保留移动端 url 键盘");
   assert.match(source, /syncFeedSources\(saved\.id\)/, "新增订阅源保存后必须自动同步该源");
+  assert.match(source, /saved\.enabled === true/, "已停用的订阅源保存后不得被动触发同步");
+  assert.match(source, /existing\.format !== saved\.format/, "格式变化也应触发单源同步");
+  assert.match(source, /disabled=\{Boolean\(editingSourceId\)\}/, "编辑态需锁定偶像与平台下拉");
+  assert.match(source, /切换偶像或平台请删除后重建/, "编辑态需提示删除后重建");
+  assert.match(source, /请先启用订阅源再同步/, "停用源的刷新按钮需给出禁用原因");
   assert.match(source, /SOURCE_PLATFORM_LABELS/, "未填名称时应按偶像名 · 平台标签补全");
   assert.match(source, /必须以 http:\/\/ 或 https:\/\/ 开头/, "提交前需给出协议校验提示");
   const toggleHandler = source.match(/const handleToggleSource = [\s\S]*?\n  \};/);
   assert.ok(toggleHandler, "应能定位启停订阅源的处理函数");
   assert.doesNotMatch(toggleHandler[0], /syncFeedSources/, "启停订阅源不得触发同步");
+
+  const singleSyncHandler = source.match(/const handleSyncSource = [\s\S]*?\n  \};/);
+  assert.ok(singleSyncHandler, "每个订阅源应提供独立的刷新处理函数");
+  assert.match(singleSyncHandler[0], /syncFeedSources\(id\)/, "单源刷新只能同步当前订阅源");
+  assert.match(source, /aria-label=\{`刷新订阅源 \$\{source\.name\}`\}/, "刷新按钮需带可访问名称");
+  assert.match(source, /class="feed-manage-form feed-source-form"/, "添加 / 编辑表单应置顶并使用独立样式");
+  assert.match(source, /handleAddSource/, "添加入口应固定在列表上方");
+});
+
+test("sync-idol-feed.sh：中文 Token 走 curl 配置且同步失败时非零退出", () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "etp-feed-sync-"));
+  const binDir = path.join(tempRoot, "bin");
+  const captureFile = path.join(tempRoot, "curl-stdin.txt");
+  const curlPath = path.join(binDir, "curl");
+  fs.mkdirSync(binDir);
+  fs.writeFileSync(
+    curlPath,
+    `#!/bin/sh
+cat > "${captureFile}"
+printf '%s' "\${FAKE_CURL_RESPONSE}"
+exit "\${FAKE_CURL_STATUS:-0}"
+`,
+  );
+  fs.chmodSync(curlPath, 0o755);
+
+  const runScript = (response, status = 0) => spawnSync(
+    "bash",
+    [path.join(ROOT, "scripts/sync-idol-feed.sh")],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        APP_DIR: tempRoot,
+        ENV_FILE: path.join(tempRoot, ".runtime.env"),
+        PLAYER_TOKEN: "中文 token",
+        HOST: "::1",
+        PORT: "18082",
+        NODE_BIN: process.execPath,
+        PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
+        FAKE_CURL_RESPONSE: response,
+        FAKE_CURL_STATUS: String(status),
+      },
+    },
+  );
+
+  try {
+    const ok = runScript(JSON.stringify({
+      ok: true,
+      results: [{ sourceId: "src-1", status: "ok", fetched: 1, upserted: 1 }],
+    }));
+    assert.equal(ok.status, 0, ok.stderr);
+    const config = fs.readFileSync(captureFile, "utf8");
+    assert.match(
+      config,
+      /Authorization: Bearer %E4%B8%AD%E6%96%87%20token/,
+      "中文 Token 必须按 encodeURIComponent 规则编码",
+    );
+    assert.match(
+      config,
+      /url = "http:\/\/\[::1\]:18082\/api\/idol-feed\/sync"/,
+      "裸 IPv6 地址必须自动加方括号",
+    );
+    assert.match(ok.stdout, /"status":"ok"/, "接口响应 JSON 应打印到标准输出");
+
+    // 环境变量未注入时（本地手动执行），必须通过 node + dotenv 读取 .runtime.env。
+    const envFile = path.join(tempRoot, ".runtime.env");
+    fs.writeFileSync(envFile, "PLAYER_TOKEN=本地 token\nHOST=::1\nPORT=18082\n");
+    const fromFileEnv = {
+      ...process.env,
+      APP_DIR: ROOT,
+      ENV_FILE: envFile,
+      NODE_BIN: process.execPath,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
+      FAKE_CURL_RESPONSE: JSON.stringify({ ok: true, results: [] }),
+      FAKE_CURL_STATUS: "0",
+    };
+    delete fromFileEnv.PLAYER_TOKEN;
+    delete fromFileEnv.HOST;
+    delete fromFileEnv.PORT;
+    const fromFile = spawnSync(
+      "bash",
+      [path.join(ROOT, "scripts/sync-idol-feed.sh")],
+      { encoding: "utf8", env: fromFileEnv },
+    );
+    assert.equal(fromFile.status, 0, fromFile.stderr);
+    const fileConfig = fs.readFileSync(captureFile, "utf8");
+    assert.match(
+      fileConfig,
+      /Authorization: Bearer %E6%9C%AC%E5%9C%B0%20token/,
+      ".runtime.env 中的中文 Token 也必须编码后写入 curl 配置",
+    );
+    assert.match(fileConfig, /^url = /, "curl 配置流必须从 url 开始");
+    assert.doesNotMatch(
+      fileConfig,
+      /injected env|dotenv/,
+      "dotenv 的提示信息不得混入 curl 配置流",
+    );
+
+    const failed = runScript(JSON.stringify({
+      ok: true,
+      results: [{ sourceId: "src-1", status: "error", error: "HTTP 502" }],
+    }));
+    assert.notEqual(failed.status, 0, "任一订阅源同步失败时必须非零退出");
+    assert.match(failed.stderr, /src-1/);
+    assert.match(failed.stderr, /HTTP 502/);
+
+    // 缺少 PLAYER_TOKEN 时必须在调用 curl 之前以退出码 1 失败。
+    fs.rmSync(captureFile, { force: true });
+    const missingTokenEnv = {
+      ...process.env,
+      APP_DIR: tempRoot,
+      ENV_FILE: path.join(tempRoot, "missing.env"),
+      NODE_BIN: process.execPath,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
+      FAKE_CURL_RESPONSE: "",
+      FAKE_CURL_STATUS: "0",
+    };
+    delete missingTokenEnv.PLAYER_TOKEN;
+    const missingToken = spawnSync(
+      "bash",
+      [path.join(ROOT, "scripts/sync-idol-feed.sh")],
+      { encoding: "utf8", env: missingTokenEnv },
+    );
+    assert.equal(missingToken.status, 1, "缺少 Token 时必须直接以 1 退出");
+    assert.match(missingToken.stderr, /PLAYER_TOKEN 未配置/);
+    assert.equal(fs.existsSync(captureFile), false, "配置生成失败时不得调用 curl");
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test("v3 EraConsole：游客隐藏管理入口，登录后恢复全部能力", () => {

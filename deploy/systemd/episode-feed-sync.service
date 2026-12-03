@@ -6,6 +6,7 @@ After=network-online.target episode-token-player.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/episode-token-player
+EnvironmentFile=/opt/episode-token-player/.runtime.env
 ExecStart=/usr/bin/env bash /opt/episode-token-player/scripts/sync-idol-feed.sh
 TimeoutStartSec=360
 NoNewPrivileges=true

@@ -312,10 +312,14 @@ function normalizeSavedFeedPosts(raw: unknown, now = Date.now()): SavedFeedPost[
       : [];
     const publishedAt = timestamp(entry.publishedAt, now);
     const fetchedAt = timestamp(entry.fetchedAt, publishedAt);
+    const sourceId = cleanText(entry.sourceId, 64);
+    const sourceName = cleanText(entry.sourceName, 120);
     const post: SavedFeedPost = {
       id,
       idolId,
       platform,
+      sourceId: sourceId || null,
+      sourceName: sourceName || undefined,
       externalPostId: cleanText(entry.externalPostId, 160) || id,
       authorHandle: cleanText(entry.authorHandle, 80),
       authorName: cleanText(entry.authorName, 80),

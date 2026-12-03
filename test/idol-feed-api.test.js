@@ -122,6 +122,7 @@ test("多偶像与动态接口全部要求鉴权", async () => {
       ["PUT", "/api/idols"],
       ["DELETE", `/api/idols/${IDOL.id}`],
       ["GET", "/api/idol-feed"],
+      ["POST", "/api/idol-feed/items"],
       ["DELETE", `/api/idol-feed/items/${POST.id}`],
       ["POST", "/api/idol-feed/ingest"],
       ["GET", "/api/idol-feed/sources"],
@@ -133,6 +134,26 @@ test("多偶像与动态接口全部要求鉴权", async () => {
       const response = await fetch(`${origin}${path}`, { method });
       assert.equal(response.status, 401, `${method} ${path}`);
     }
+  });
+});
+
+test("发布动态接口已移除，POST /api/idol-feed/items 返回 404", async () => {
+  const deps = createDeps();
+  await withApiServer(deps, async (origin) => {
+    const response = await fetch(`${origin}/api/idol-feed/items`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ items: [] }),
+    });
+    assert.equal(response.status, 404);
+    const data = await response.json();
+    assert.equal(data.ok, false);
+    assert.equal(data.message, "接口不存在");
+    assert.equal(
+      deps.calls.some(([name]) => name === "feed:ingest"),
+      false,
+      "已移除的发布接口不应再写入动态",
+    );
   });
 });
 

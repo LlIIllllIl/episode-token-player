@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { ExternalLink, Heart, Trash2 } from "lucide-preact";
-import { findIdol } from "../../stores/idols";
+import { feedPostDisplayName } from "../../stores/feed";
 import { removeSavedFeedPost, savedFeedPosts } from "../../stores/journal";
 import { setRoute } from "../../stores/router";
 import { formatRelativeTime } from "../../utils/time";
@@ -43,7 +43,7 @@ export function SavedFeedTab() {
       ) : (
         <div class="saved-feed-list">
           {posts.map((post) => {
-            const idol = findIdol(post.idolId);
+            const displayName = feedPostDisplayName(post);
             const expanded = expandedId === post.id;
             const originalUrl = safeExternalUrl(post.originalUrl);
             return (
@@ -53,7 +53,7 @@ export function SavedFeedTab() {
                     <PlatformMark platform={post.platform} size={16} />
                   </span>
                   <span class="saved-feed-author">
-                    <strong>{idol?.name || post.authorName || post.authorHandle}</strong>
+                    <strong>{displayName}</strong>
                     <small>
                       {platformLabel(post.platform)} · 收藏于 {formatRelativeTime(post.savedAt)}
                     </small>
@@ -61,7 +61,7 @@ export function SavedFeedTab() {
                   <button
                     type="button"
                     class="icon-btn saved-feed-remove"
-                    aria-label={`取消收藏 ${idol?.name || post.authorName || "这条动态"}`}
+                    aria-label={`取消收藏 ${displayName}`}
                     onClick={() => removeSavedFeedPost(post.id)}
                   >
                     <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -85,7 +85,7 @@ export function SavedFeedTab() {
                         <FeedMedia
                           media={media}
                           platform={post.platform}
-                          idolName={idol?.name || post.authorName || "偶像"}
+                          idolName={displayName}
                           inlineVideo
                         />
                       </span>

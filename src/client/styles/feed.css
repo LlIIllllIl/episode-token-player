@@ -1588,6 +1588,11 @@ button.feed-rich-tag:focus-visible {
   font-size: 12px;
 }
 
+.feed-manage-sources {
+  display: grid;
+  gap: 12px;
+}
+
 .feed-manage-toolbar {
   display: flex;
   align-items: center;
@@ -1601,8 +1606,23 @@ button.feed-rich-tag:focus-visible {
   font-size: var(--text-caption);
 }
 
+.feed-manage-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .feed-manage-toolbar .btn {
   min-height: var(--touch-target);
+}
+
+/* 添加 / 编辑表单置顶显示，避免长列表把入口挤到最底部。 */
+.feed-source-form {
+  padding: 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-surface-2) 58%, transparent);
 }
 
 .feed-manage-empty {
@@ -1622,9 +1642,9 @@ button.feed-rich-tag:focus-visible {
 
 .feed-source-item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  padding: 10px;
+  padding: 8px 10px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-surface-2) 52%, transparent);
@@ -1638,41 +1658,100 @@ button.feed-rich-tag:focus-visible {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 1px;
+  gap: 2px;
 }
 
-.feed-source-copy strong {
+.feed-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
 }
 
-.feed-source-copy small {
+.feed-source-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink-muted);
   font-size: 10.5px;
 }
 
-.feed-source-url {
+.feed-source-state.is-ok {
+  color: var(--status-ok);
+}
+
+.feed-source-state.is-error {
+  color: var(--status-danger);
+}
+
+.feed-source-state.is-idle {
+  color: var(--ink-muted);
+}
+
+.feed-source-error {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-secondary);
-  font-family: var(--font-mono);
+  color: var(--status-danger);
   font-size: 10px;
-}
-
-.feed-source-status {
-  color: var(--ink-muted);
 }
 
 .feed-source-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 0;
   flex: 0 0 auto;
 }
 
 .feed-source-actions .icon-btn {
   width: var(--touch-target);
   height: var(--touch-target);
+}
+
+.feed-source-refresh:disabled {
+  opacity: 0.5;
+}
+
+.feed-source-actions .icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.feed-switch input:disabled + span {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.feed-source-refresh .is-spinning {
+  display: inline-flex;
+  animation: feed-spin 900ms linear infinite;
+}
+
+/* 窄屏下操作区换到第二行，保证名称、状态与错误信息不被四个 44px 按钮挤没。 */
+@media (max-width: 420px) {
+  .feed-source-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 4px;
+  }
+
+  .feed-source-copy {
+    flex: 1 1 100%;
+  }
+
+  .feed-source-name,
+  .feed-source-meta,
+  .feed-source-error {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .feed-source-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-top: 2px;
+  }
 }
 
 .feed-switch {
@@ -1858,7 +1937,8 @@ button.feed-rich-tag:focus-visible {
   .feed-media,
   .feed-view-toggle button,
   .feed-lightbox-panel,
-  .feed-refresh-btn .is-spinning {
+  .feed-refresh-btn .is-spinning,
+  .feed-source-refresh .is-spinning {
     animation: none !important;
     transition: none !important;
   }

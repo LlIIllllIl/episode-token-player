@@ -125,6 +125,14 @@ function createFakePool({
         sources.set(row.id, row);
         return [{ affectedRows: 1 }, []];
       }
+      if (/SELECT[\s\S]*FROM idol_feed_sources\s+WHERE idol_id = \? AND platform = \? AND feed_url = \?/.test(sql)) {
+        const row = [...sources.values()].find(
+          (source) => source.idolId === params[0]
+            && source.platform === params[1]
+            && source.feedUrl === params[2],
+        );
+        return [row ? [row] : [], []];
+      }
       if (/SELECT[\s\S]*FROM idol_feed_sources WHERE id = \?/.test(sql)) {
         const row = sources.get(params[0]);
         return [row ? [row] : [], []];
@@ -347,6 +355,16 @@ test("动态仓库初始化两张表并按偶像、平台、关键词与游标�
   assert.match(listCall.sql, /idol_id = \?/);
   assert.match(listCall.sql, /platform = \?/);
   assert.match(listCall.sql, /text_content LIKE/);
+  assert.match(
+    listCall.sql,
+    /source_id IN \(SELECT id FROM idol_feed_sources WHERE name LIKE \?/,
+    "关键词搜索必须覆盖订阅源配置名称",
+  );
+  assert.equal(
+    listCall.params.filter((value) => value === "%罗曼城%").length,
+    4,
+    "正文、作者、话题与订阅源名称应各绑定一次关键词",
+  );
   assert.match(listCall.sql, /is_pinned < \?/);
   assert.match(listCall.sql, /LIMIT 51\b/, "多取一条判断 hasMore");
   assert.doesNotMatch(listCall.sql, /LIMIT \?/, "LIMIT 必须内联整数，避免 mysql2 将参数编码为 DOUBLE");
@@ -464,27 +482,133 @@ test("订阅源同步的动态记录归属，删除订阅源时级联清理内�
   const fake = createFakePool({ rows: [], count: 0, insertResults: [1] });
   const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
 
-  const result = await store.ingest([
-    { idolId: "sulong", platform: "weibo", textContent: "订阅动态", externalPostId: "wb-1" },
-  ], { sourceKind: "rss", sourceId: "source-1", skipExisting: true });
-  assert.equal(result.inserted, 1);
-
-  const insertCall = fake.calls.find((call) => /INSERT IGNORE INTO idol_feed_posts/.test(call.sql || ""));
-  assert.equal(insertCall.params[17], "source-1", "source_id 必须随动态一起写入");
-  assert.equal(fake.posts.size, 1);
-
-  await store.upsertSource({
-    id: "source-1",
+  const source = await store.upsertSource({
     idolId: "sulong",
     platform: "weibo",
     name: "官方 RSS",
     feedUrl: "https://feeds.example/rss.xml",
     format: "rss",
   });
+  assert.match(source.id, /^[a-f0-9]{32}$/, "新建订阅源必须使用随机主键");
 
-  assert.deepEqual(await store.removeSource("source-1"), { removed: true, removedPosts: 1 });
+  const result = await store.ingest([
+    { idolId: "sulong", platform: "weibo", textContent: "订阅动态", externalPostId: "wb-1" },
+  ], { sourceKind: "rss", sourceId: source.id, skipExisting: true });
+  assert.equal(result.inserted, 1);
+
+  const insertCall = fake.calls.find((call) => /INSERT IGNORE INTO idol_feed_posts/.test(call.sql || ""));
+  assert.equal(insertCall.params[17], source.id, "source_id 必须随动态一起写入");
+  assert.equal(fake.posts.size, 1);
+
+  assert.deepEqual(await store.removeSource(source.id), { removed: true, removedPosts: 1 });
   assert.equal(fake.posts.size, 0, "删除订阅源必须同步删除它写入的动态");
-  assert.equal(fake.sources.has("source-1"), false);
+  assert.equal(fake.sources.has(source.id), false);
+});
+
+test("订阅源编辑保持主键稳定，拒绝重复地址与偶像/平台变更", async () => {
+  const fake = createFakePool();
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const created = await store.upsertSource({
+    idolId: "sulong",
+    platform: "weibo",
+    name: "官方 RSS",
+    feedUrl: "https://feeds.example/a.xml",
+    format: "rss",
+  });
+  assert.match(created.id, /^[a-f0-9]{32}$/);
+
+  await assert.rejects(
+    () => store.upsertSource({
+      idolId: "sulong",
+      platform: "weibo",
+      name: "重复地址",
+      feedUrl: "https://feeds.example/a.xml",
+      format: "rss",
+    }),
+    /已存在相同订阅地址/,
+    "同一偶像与平台下重复的新源必须被拒绝，不能静默覆写",
+  );
+
+  await assert.rejects(
+    () => store.upsertSource({
+      id: "missing-source",
+      idolId: "sulong",
+      platform: "weibo",
+      name: "不存在",
+      feedUrl: "https://feeds.example/missing.xml",
+      format: "rss",
+    }),
+    (error) => error.statusCode === 404 && /不存在/.test(error.message),
+    "显式传入的 id 必须已存在",
+  );
+
+  const renamed = await store.upsertSource({
+    id: created.id,
+    idolId: "sulong",
+    platform: "weibo",
+    name: "改名后的源",
+    feedUrl: "https://feeds.example/b.xml",
+    format: "atom",
+  });
+  assert.equal(renamed.id, created.id, "编辑不得更换主键");
+  assert.equal(renamed.name, "改名后的源");
+  assert.equal(renamed.feedUrl, "https://feeds.example/b.xml");
+  assert.equal(renamed.format, "atom");
+
+  await assert.rejects(
+    () => store.upsertSource({
+      id: created.id,
+      idolId: "another-idol",
+      platform: "weibo",
+      name: "改偶像",
+      feedUrl: "https://feeds.example/b.xml",
+      format: "atom",
+    }),
+    /切换偶像/,
+  );
+  await assert.rejects(
+    () => store.upsertSource({
+      id: created.id,
+      idolId: "sulong",
+      platform: "x",
+      name: "改平台",
+      feedUrl: "https://feeds.example/b.xml",
+      format: "atom",
+    }),
+    /切换平台/,
+  );
+
+  const other = await store.upsertSource({
+    idolId: "sulong",
+    platform: "weibo",
+    name: "另一个源",
+    feedUrl: "https://feeds.example/c.xml",
+    format: "rss",
+  });
+  await assert.rejects(
+    () => store.upsertSource({
+      id: created.id,
+      idolId: "sulong",
+      platform: "weibo",
+      name: "冲突地址",
+      feedUrl: other.feedUrl,
+      format: "atom",
+    }),
+    /已被其他订阅源使用/,
+  );
+
+  // 原源改走新地址后，旧地址可以被新源复用，且不会覆盖原源。
+  const reused = await store.upsertSource({
+    idolId: "sulong",
+    platform: "weibo",
+    name: "旧地址新源",
+    feedUrl: "https://feeds.example/a.xml",
+    format: "rss",
+  });
+  assert.notEqual(reused.id, created.id);
+  assert.equal(fake.sources.get(created.id).feedUrl, "https://feeds.example/b.xml");
+  assert.equal(fake.sources.get(reused.id).feedUrl, "https://feeds.example/a.xml");
 });
 
 test("迁移前的旧动态在再次同步时补记订阅源归属", async () => {

@@ -47,6 +47,11 @@ export function IdolFeedView() {
   const hasMore = feedHasMore.value;
   const message = feedMessage.value;
   const [manageOpen, setManageOpen] = useState(false);
+  const [manageAction, setManageAction] = useState<"add-source" | null>(null);
+  const openManage = (action: "add-source" | null = null) => {
+    setManageAction(action);
+    setManageOpen(true);
+  };
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -124,7 +129,7 @@ export function IdolFeedView() {
             class="icon-btn is-bordered"
             aria-label="动态与偶像管理"
             title="动态与偶像管理"
-            onClick={() => setManageOpen(true)}
+            onClick={() => openManage()}
           >
             <Settings2 size={19} strokeWidth={1.5} aria-hidden="true" />
           </button>
@@ -159,7 +164,11 @@ export function IdolFeedView() {
                 清除筛选
               </button>
             )}
-            <button type="button" class="btn btn-primary" onClick={() => setManageOpen(true)}>
+            <button
+              type="button"
+              class="btn btn-primary"
+              onClick={() => openManage(emptyLibrary ? "add-source" : null)}
+            >
               {emptyLibrary
                 ? <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
                 : <Settings2 size={15} strokeWidth={1.5} aria-hidden="true" />}
@@ -204,7 +213,14 @@ export function IdolFeedView() {
         </div>
       ) : null}
 
-      <FeedManageSheet open={manageOpen} onClose={() => setManageOpen(false)} />
+      <FeedManageSheet
+        open={manageOpen}
+        initialAction={manageAction}
+        onClose={() => {
+          setManageOpen(false);
+          setManageAction(null);
+        }}
+      />
       {lightbox ? (
         <MediaLightbox
           post={lightbox.post}

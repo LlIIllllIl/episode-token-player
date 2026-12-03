@@ -21,6 +21,12 @@ function validationError(message) {
   return error;
 }
 
+function notFoundError(message) {
+  const error = new Error(message);
+  error.statusCode = 404;
+  return error;
+}
+
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -860,12 +866,18 @@ function createIdolFeedStore({
     return (rows || []).map(mapSourceRow);
   }
 
-  function defaultSourceId(source) {
-    return crypto
-      .createHash("sha256")
-      .update(`${source.idolId}:${source.platform}:${source.feedUrl}`)
-      .digest("hex")
-      .slice(0, 32);
+  function defaultSourceId() {
+    // 订阅源主键使用不可预测的随机值，避免由业务字段推导后被外部枚举或覆盖。
+    return crypto.randomBytes(16).toString("hex");
+  }
+
+  async function findSourceByTuple(idolId, platform, feedUrl) {
+    const [rows] = await pool.execute(
+      `SELECT ${SOURCE_COLUMNS} FROM idol_feed_sources
+      WHERE idol_id = ? AND platform = ? AND feed_url = ? LIMIT 1`,
+      [idolId, platform, feedUrl],
+    );
+    return rows?.[0] ? mapSourceRow(rows[0]) : null;
   }
 
   async function upsertSource(input) {
@@ -880,20 +892,54 @@ function createIdolFeedStore({
     const name = cleanRequiredString(input.name, "订阅源名称", 120);
     // 默认仍拦截全部内网地址；只有显式白名单内的主机允许保存。
     const url = validateFeedUrl(input.feedUrl, { allowedPrivateHosts });
+    const feedUrl = url.toString();
     const format = String(input.format || "rss").trim().toLowerCase();
     if (!FORMATS.includes(format)) {
       throw validationError("订阅源格式只能是 rss、atom 或 json");
     }
-    let id = String(input.id || "").trim().toLowerCase();
-    if (id && !SOURCE_ID_PATTERN.test(id)) {
+    const explicitId = String(input.id || "").trim().toLowerCase();
+    if (explicitId && !SOURCE_ID_PATTERN.test(explicitId)) {
       throw validationError("订阅源标识格式不正确");
     }
-    if (!id) {
-      id = (generateSourceId || defaultSourceId)({ idolId, platform, feedUrl: url.toString() });
+    const existing = explicitId ? await getSource(explicitId) : null;
+    if (explicitId && !existing) {
+      throw notFoundError("订阅源不存在，无法编辑");
     }
-    const enabled = input.enabled === undefined ? true : Boolean(input.enabled);
+    if (existing) {
+      // 偶像与平台决定动态归属，编辑时禁止改动，避免历史内容被错误迁移。
+      if (existing.idolId !== idolId) {
+        throw validationError("切换偶像请删除订阅源后重建");
+      }
+      if (existing.platform !== platform) {
+        throw validationError("切换平台请删除订阅源后重建");
+      }
+    }
+    const conflicting = await findSourceByTuple(idolId, platform, feedUrl);
+    if (conflicting && conflicting.id !== explicitId) {
+      throw validationError(
+        existing
+          ? "该订阅地址已被其他订阅源使用"
+          : "该偶像与平台下已存在相同订阅地址",
+      );
+    }
+    let id = explicitId;
+    if (!id) {
+      let attempts = 0;
+      do {
+        id = (generateSourceId || defaultSourceId)({ idolId, platform, feedUrl });
+        attempts += 1;
+        if (attempts > 5) {
+          throw new Error("订阅源标识生成冲突");
+        }
+        if (!SOURCE_ID_PATTERN.test(id)) {
+          throw new Error("订阅源标识生成失败");
+        }
+      } while (await getSource(id));
+    }
+    const enabled = input.enabled === undefined
+      ? (existing ? existing.enabled : true)
+      : Boolean(input.enabled);
     const timestamp = Number(now());
-    const existing = await getSource(id);
     const createdAt = existing?.createdAt || timestamp;
 
     await pool.execute(

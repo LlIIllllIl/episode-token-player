@@ -337,10 +337,11 @@ export async function saveFeedSourceWithError(input: FeedSourceInput): Promise<F
       method: "PUT",
       body: input,
     });
-    feedSources.value = [
-      ...feedSources.value.filter((source) => source.id !== data.item.id),
-      data.item,
-    ];
+    // 编辑已有订阅源时原地替换，避免列表顺序跳到最后一行；只有新增源才追加。
+    const sourceExists = feedSources.value.some((source) => source.id === data.item.id);
+    feedSources.value = sourceExists
+      ? feedSources.value.map((source) => (source.id === data.item.id ? data.item : source))
+      : [...feedSources.value, data.item];
     // 订阅源改名后立即刷新已加载动态的展示名，无需等下一次整页拉取。
     feedPosts.value = feedPosts.value.map((post) => (
       post.sourceId === data.item.id ? { ...post, sourceName: data.item.name } : post

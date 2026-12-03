@@ -674,6 +674,12 @@ function createApiHandler({
       return;
     }
 
+    // 发布动态接口已移除：显式返回 404，避免 POST 落入全局 405 兜底。
+    if (parsed.pathname === "/api/idol-feed/items") {
+      sendJson(res, 404, { ok: false, message: "接口不存在" });
+      return;
+    }
+
     if (parsed.pathname === "/api/idol-feed/ingest") {
       if (!idolFeedStore) {
         sendJson(res, 503, { ok: false, message: "动态流服务暂时不可用" });
