@@ -1,6 +1,23 @@
 #!/usr/bin/env node
 "use strict";
 
+const fs = require("node:fs");
+const path = require("node:path");
+
+// 本地开发读取项目根目录的 .runtime.env；systemd/容器注入的同名变量优先。
+// 远端若暂未安装 dotenv，则安全回退到 Node 内置 loadEnvFile 或沿用 systemd EnvironmentFile。
+const runtimeEnvPath = path.join(__dirname, ".runtime.env");
+try {
+  require("dotenv").config({ path: runtimeEnvPath, quiet: true });
+} catch (error) {
+  if (error?.code !== "MODULE_NOT_FOUND") {
+    throw error;
+  }
+  if (!process.env.PLAYER_TOKEN && typeof process.loadEnvFile === "function" && fs.existsSync(runtimeEnvPath)) {
+    process.loadEnvFile(runtimeEnvPath);
+  }
+}
+
 const { createApp, startServer } = require("./src/server/app");
 const { assertConfig, loadConfig } = require("./src/server/config");
 
