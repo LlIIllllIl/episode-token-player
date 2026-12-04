@@ -16,7 +16,7 @@
 
 ### 2. 星光动态志（`#/feed`）
 - **多偶像 / 多平台聚合**：支持自定义偶像档案，聚合微博、B 站、YouTube、X、Instagram 5 个平台的动态；提供时间轴与画报双视图、按偶像/平台/关键词筛选，以及浏览器本地收藏。
-- **安全富文本与内联媒体**：动态正文、话题标签与链接均采用纯 DOM 构建（零 `innerHTML`）；YouTube 与 B 站链接支持单实例内联播放。
+- **安全富文本与内联媒体**：动态正文、话题标签与链接均采用纯 DOM 构建（零 `innerHTML`）；YouTube、B 站链接及微博 RSS 签名代理视频均支持单实例内联播放。
 - **多元采集方式**：
   - 支持外部爬虫 / 自动化工具通过 Webhook 批量推送（`POST /api/idol-feed/ingest`，可配置独立 `IDOL_FEED_INGEST_TOKEN`）；
   - 支持新增、编辑、启停与删除 RSS / Atom / JSON Feed 订阅源并自动同步（含 30 天图文动态窗口，支持通过内网白名单对接自建 RSSHub；删除订阅源时在同一 MySQL 事务内级联清理该源同步的动态）；
@@ -64,23 +64,23 @@
 ├── src/
 │   ├── client/                    # V3.5 Preact + TypeScript 前端源码
 │   │   ├── App.tsx                # 根组件、路由分发与懒加载弹窗/视图
-│   │   ├── components/            # 视图与弹窗组件（auth/stage/feed/concert/library/player/chat/layout/announcement/primitives）
+│   │   ├── components/            # 视图与弹窗组件（auth/stage/feed/concert/library/player/chat/layout/announcement/primitives/icons）
 │   │   ├── config/                # Era 主题、偶像预设与应援内容配置
 │   │   ├── media/                 # HLS 配置、起播/寻址恢复、切源兜底与视频引擎
 │   │   ├── services/              # API 客户端、SSE、安全富文本、Markdown、图片压缩、本地语音、票根海报
 │   │   ├── stores/                # 基于 @preact/signals 的状态管理
-│   │   ├── styles/                # 设计令牌与分模块样式表
+│   │   ├── styles/                # Era / 恒暗舞台设计令牌与按路由懒加载拆包的样式表
 │   │   └── types/ & utils/        # TypeScript 类型与通用工具
 │   └── server/                    # Node.js 后端源码
 │       ├── app.js                 # 服务装配、MySQL 初始化、静态与 API 路由分发
 │       ├── config.js              # 环境变量解析与严格启动校验
 │       ├── http/                  # API 路由处理器、静态资源服务、JSON 解析与访问日志
-│       ├── services/              # 片库检索、片源质量、动态流/同步/图床代理、AI 对话、各 MySQL Store
+│       ├── services/              # 片库检索、片源质量、动态流/同步/图床与微博视频代理、AI 对话、各 MySQL Store
 │       └── utils/                 # 口令常时比对、详情地址规范化、HTML 解析与局域网地址探测
 ├── public/                        # Legacy 经典版前端静态资源（FRONTEND_MODE=legacy 时启用）
 ├── migrations/                    # 独立数据库迁移说明与 SQL 参考（如播放进度字段迁移）
-├── scripts/                       # 访问日志回填、进度迁移与验证脚本
-├── deploy/logrotate/              # 生产环境 access.log 日志轮转配置模板
+├── scripts/                       # 订阅源定时同步（sync-idol-feed.sh）、日志回填、进度迁移与验证脚本
+├── deploy/                        # 生产运维配置模板（logrotate/ 日志轮转、systemd/ 定时同步服务）
 └── test/                          # 基于 node:test 的服务端、前端逻辑、安全与文档一致性测试套件
 ```
 
@@ -138,7 +138,7 @@ FLUSH PRIVILEGES;
 cp .runtime.env.example .runtime.env
 ```
 
-`server.js` 启动时会自动以 `dotenv` 加载项目根目录的 `.runtime.env`（已存在的系统环境变量优先，不会被覆盖）。**切勿将 `.runtime.env` 提交到代码仓库**。
+`server.js` 启动时优先通过 `dotenv` 加载项目根目录的 `.runtime.env`（已存在的系统环境变量优先，不会被覆盖）；若远端环境暂未安装 `dotenv`，在 Node.js 20.12+/22 下会自动回退到内置 `process.loadEnvFile` 或直接沿用 systemd `EnvironmentFile`。**切勿将 `.runtime.env` 提交到代码仓库**。
 
 最小可运行配置只需设置：
 
@@ -153,10 +153,10 @@ MYSQL_DATABASE=episode_player
 
 ### 5. 本地开发与构建启动
 
-**开发模式**（终端 1 启动后端，终端 2 启动 Vite 热更新开发服务器）：
+**开发模式**（终端 1 启动后端并匹配 `vite.config.mts` 中 `/api` 代理端口 `4174`，终端 2 启动 Vite 热更新开发服务器）：
 
 ```bash
-npm start
+PORT=4174 npm start
 npm run dev:client
 ```
 
@@ -376,7 +376,7 @@ POST /api/chat                                                           # AI �
 
 ### 构建与同步发布
 
-在本地或 CI 环境执行校验与构建，再将源码与 `dist/client/` 产物同步至服务器（同步时请排除服务器本地的 `.runtime.env`、`logs/`、`node_modules/` 与备份目录）：
+在本地或 CI 环境执行校验与构建，再将源码与 `dist/client/` 产物同步至服务器（同步时请排除服务器本地的 `.runtime.env`、`logs/`、`node_modules/` 与备份目录；若 `package.json` 依赖有增删，同步后务必在远端执行 `npm ci --omit=dev`）：
 
 ```bash
 npm run check && npm run build && npm test
