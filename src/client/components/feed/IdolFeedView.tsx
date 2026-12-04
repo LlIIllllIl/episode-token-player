@@ -18,6 +18,7 @@ import {
   feedViewMode,
   loadFeed,
   loadMoreFeed,
+  refreshFeed,
   setFeedIdolFilter,
   setFeedPlatformFilter,
   setFeedQuery,
@@ -134,9 +135,18 @@ export function IdolFeedView() {
 
       <div class="feed-content">
         {message.text ? (
-          <p class={`feed-message is-${message.tone || "warn"}`} role="status">
-            {message.text}
-          </p>
+          <div class={`feed-message is-${message.tone || "warn"}`} role="status">
+            <span>{message.text}</span>
+            {!loading ? (
+              <button
+                type="button"
+                class="section-link feed-message-retry"
+                onClick={() => refreshFeed()}
+              >
+                重试
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         {loading && !loaded ? (

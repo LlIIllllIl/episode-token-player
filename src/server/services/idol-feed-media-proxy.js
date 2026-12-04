@@ -10,8 +10,12 @@ const MEDIA_PROXY_PATH = "/api/idol-feed/media-proxy";
 const SIGNING_CONTEXT = "idol-feed-media-proxy-v1";
 const SIGNATURE_LENGTH = 32;
 const MAX_REDIRECTS = 5;
-const DEFAULT_TIMEOUT_MS = 12000;
+const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_CONCURRENT_FETCHES = 8;
+const DEFAULT_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const DEFAULT_CACHE_MAX_ENTRY_BYTES = 1536 * 1024;
+const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
 // 浏览器 UA 是绕过微博/B站图床防盗链的必要条件；带自定义 UA 会被直接 403。
 const BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
   + "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
@@ -117,6 +121,28 @@ function buildMediaProxyUrl(rawUrl, secret) {
   return `${MEDIA_PROXY_PATH}?url=${encodeURIComponent(raw)}&sig=${sig}`;
 }
 
+// 微博原图（mw2000 / large 等）单张可达 2~6MB，时间轴/画报并发加载会打满服务器带宽；
+// 在不改写数据库原值的前提下派生轻量 orj480 缩略图供列表使用，原图留给 Lightbox。
+function deriveWeiboThumbUrl(rawUrl) {
+  const parsed = parseProxyableMediaUrl(rawUrl);
+  if (!parsed) {
+    return "";
+  }
+  if (parsed.rule.domain !== "sinaimg.cn" && parsed.rule.domain !== "sinaimg.com") {
+    return "";
+  }
+  const nextPath = parsed.url.pathname.replace(
+    /^\/(?:large|mw2000|mw1024|mw690)\//i,
+    "/orj480/",
+  );
+  if (nextPath === parsed.url.pathname) {
+    return "";
+  }
+  const clone = new URL(parsed.url.toString());
+  clone.pathname = nextPath;
+  return clone.toString();
+}
+
 // 接口返回层重写：不改写 MySQL 原始数据，存量动态也能立即走代理。
 // 显式配置了外部代理基址时保持原样，由同步层负责外部代理地址。
 function rewritePostMediaForProxy(post, { secret, mediaProxyBase } = {}) {
@@ -147,15 +173,22 @@ function rewritePostMediaForProxy(post, { secret, mediaProxyBase } = {}) {
       if (next.type === "video") {
         // 视频播放页与 embedUrl 必须保持原始白名单地址，只代理封面图。
         if (typeof next.thumbUrl === "string") {
-          next.thumbUrl = rewrite(next.thumbUrl);
+          const thumbSource = deriveWeiboThumbUrl(next.thumbUrl) || next.thumbUrl;
+          next.thumbUrl = rewrite(thumbSource);
         }
         return next;
       }
-      if (typeof next.url === "string") {
-        next.url = rewrite(next.url);
+      const rawUrl = typeof next.url === "string" ? next.url : "";
+      if (rawUrl) {
+        next.url = rewrite(rawUrl);
       }
-      if (typeof next.thumbUrl === "string") {
+      if (typeof next.thumbUrl === "string" && next.thumbUrl.trim()) {
         next.thumbUrl = rewrite(next.thumbUrl);
+      } else if (rawUrl) {
+        const derivedThumb = deriveWeiboThumbUrl(rawUrl);
+        if (derivedThumb) {
+          next.thumbUrl = rewrite(derivedThumb);
+        }
       }
       return next;
     })
@@ -204,13 +237,20 @@ async function cancelBody(response) {
 }
 
 // 流式读取并累加字节数，超过上限立即取消读取，避免把超大图完整拉进内存。
+// 区分“超过上限”与“上游读取中断/超时”，避免把超时误报成体积超限。
 async function readBodyWithLimit(response, maxBytes) {
   if (!response.body || typeof response.body.getReader !== "function") {
     if (typeof response.arrayBuffer !== "function") {
-      return null;
+      return { ok: false, reason: "read_error" };
     }
-    const buffer = Buffer.from(await response.arrayBuffer());
-    return buffer.length > maxBytes ? null : buffer;
+    try {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      return buffer.length > maxBytes
+        ? { ok: false, reason: "too_large" }
+        : { ok: true, buffer };
+    } catch {
+      return { ok: false, reason: "read_error" };
+    }
   }
   const reader = response.body.getReader();
   const chunks = [];
@@ -228,7 +268,7 @@ async function readBodyWithLimit(response, maxBytes) {
         } catch {
           // 忽略取消异常。
         }
-        return null;
+        return { ok: false, reason: "too_large" };
       }
       chunks.push(Buffer.from(value));
     }
@@ -238,9 +278,9 @@ async function readBodyWithLimit(response, maxBytes) {
     } catch {
       // 忽略取消异常。
     }
-    return null;
+    return { ok: false, reason: "read_error" };
   }
-  return Buffer.concat(chunks);
+  return { ok: true, buffer: Buffer.concat(chunks) };
 }
 
 function createIdolFeedMediaProxyService({
@@ -249,6 +289,11 @@ function createIdolFeedMediaProxyService({
   resolver = dns.promises.lookup,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxBytes = DEFAULT_MAX_BYTES,
+  maxConcurrentFetches = DEFAULT_MAX_CONCURRENT_FETCHES,
+  cacheMaxBytes = DEFAULT_CACHE_MAX_BYTES,
+  cacheMaxEntryBytes = DEFAULT_CACHE_MAX_ENTRY_BYTES,
+  cacheTtlMs = DEFAULT_CACHE_TTL_MS,
+  now = Date.now,
 } = {}) {
   if (typeof fetchImpl !== "function") {
     throw new Error("idol feed media proxy requires fetch");
@@ -256,27 +301,136 @@ function createIdolFeedMediaProxyService({
   const signingSecret = String(secret || "");
   const limit = Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : DEFAULT_MAX_BYTES;
   const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
+  const concurrencyLimit = Number.isSafeInteger(maxConcurrentFetches) && maxConcurrentFetches > 0
+    ? maxConcurrentFetches
+    : DEFAULT_MAX_CONCURRENT_FETCHES;
+  const maxCacheTotal = Number.isSafeInteger(cacheMaxBytes) && cacheMaxBytes >= 0
+    ? cacheMaxBytes
+    : DEFAULT_CACHE_MAX_BYTES;
+  const maxCacheEntry = Number.isSafeInteger(cacheMaxEntryBytes) && cacheMaxEntryBytes > 0
+    ? cacheMaxEntryBytes
+    : DEFAULT_CACHE_MAX_ENTRY_BYTES;
+  const ttlMs = Number.isFinite(cacheTtlMs) && cacheTtlMs > 0 ? cacheTtlMs : DEFAULT_CACHE_TTL_MS;
 
-  async function proxy({ url = "", sig = "", method = "GET" } = {}) {
-    if (method !== "GET" && method !== "HEAD") {
-      return errorResult(405, "请求方法不允许", { allow: "GET, HEAD" });
-    }
-    if (!signingSecret) {
-      return errorResult(503, "图片代理暂未配置");
-    }
-    // 先判断白名单再验签：非法域名统一 400，避免把签名校验当作主机探测通道。
-    if (!isProxyableMediaUrl(url)) {
-      return errorResult(400, "图片地址不在允许的图床白名单内");
-    }
-    if (!verifyMediaProxySignature(url, sig, signingSecret)) {
-      return errorResult(403, "图片签名无效");
-    }
+  // 有界 LRU 热缓存 + 进行中请求去重 + 上游并发限流，避免同屏多图打爆小带宽服务器。
+  const cache = new Map();
+  let cacheBytes = 0;
+  const inflight = new Map();
+  let activeFetches = 0;
+  const waitQueue = [];
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    timer.unref?.();
+  function deleteCacheKey(key) {
+    const existing = cache.get(key);
+    if (!existing) {
+      return;
+    }
+    cacheBytes = Math.max(0, cacheBytes - existing.body.length);
+    cache.delete(key);
+  }
+
+  function getCachedImage(key) {
+    if (maxCacheTotal <= 0) {
+      return null;
+    }
+    const entry = cache.get(key);
+    if (!entry) {
+      return null;
+    }
+    if (Number(now()) >= entry.expiresAt) {
+      deleteCacheKey(key);
+      return null;
+    }
+    // 命中后刷新 LRU 顺序。
+    cache.delete(key);
+    cache.set(key, entry);
+    return entry;
+  }
+
+  function setCachedImage(key, mime, body) {
+    if (maxCacheTotal <= 0 || !body || body.length === 0 || body.length > maxCacheEntry || body.length > maxCacheTotal) {
+      return;
+    }
+    deleteCacheKey(key);
+    while (cacheBytes + body.length > maxCacheTotal && cache.size > 0) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      deleteCacheKey(oldestKey);
+    }
+    cache.set(key, {
+      mime,
+      body,
+      expiresAt: Number(now()) + ttlMs,
+    });
+    cacheBytes += body.length;
+  }
+
+  function releaseSlot() {
+    activeFetches = Math.max(0, activeFetches - 1);
+    while (waitQueue.length > 0 && activeFetches < concurrencyLimit) {
+      const next = waitQueue.shift();
+      if (!next || next.done) {
+        continue;
+      }
+      next.done = true;
+      next.cleanup();
+      activeFetches += 1;
+      next.resolve(releaseSlot);
+      return;
+    }
+  }
+
+  function acquireSlot(signal) {
+    if (signal?.aborted) {
+      return Promise.reject(new Error("aborted"));
+    }
+    if (activeFetches < concurrencyLimit) {
+      activeFetches += 1;
+      return Promise.resolve(releaseSlot);
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        done: false,
+        resolve,
+        cleanup() {
+          signal?.removeEventListener("abort", onAbort);
+        },
+      };
+      const onAbort = () => {
+        if (waiter.done) {
+          return;
+        }
+        waiter.done = true;
+        waiter.cleanup();
+        const index = waitQueue.indexOf(waiter);
+        if (index >= 0) {
+          waitQueue.splice(index, 1);
+        }
+        reject(new Error("aborted"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      waitQueue.push(waiter);
+    });
+  }
+
+  async function fetchUpstreamImage(targetUrl, method, controller) {
+    let release = null;
     try {
-      let currentUrl = String(url).trim();
+      release = await acquireSlot(controller.signal);
+    } catch {
+      return errorResult(504, "图片加载超时");
+    }
+
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeout);
+    timer.unref?.();
+
+    try {
+      let currentUrl = targetUrl;
       let response = null;
       for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
         let validated;
@@ -310,22 +464,25 @@ function createIdolFeedMediaProxyService({
             headers,
           });
         } catch {
-          return errorResult(502, "图片上游请求失败");
+          return errorResult(timedOut ? 504 : 502, timedOut ? "图片上游请求超时" : "图片上游请求失败");
         }
         if (!REDIRECT_STATUSES.includes(response.status)) {
           break;
         }
         if (hop === MAX_REDIRECTS) {
+          await cancelBody(response);
           return errorResult(502, "图片重定向次数过多");
         }
         const location = response.headers?.get?.("location");
         if (!location) {
+          await cancelBody(response);
           return errorResult(502, `图片上游返回 HTTP ${response.status}`);
         }
         let nextUrl;
         try {
           nextUrl = new URL(location, validated).toString();
         } catch {
+          await cancelBody(response);
           return errorResult(502, "图片重定向地址无效");
         }
         await cancelBody(response);
@@ -356,17 +513,140 @@ function createIdolFeedMediaProxyService({
 
       if (method === "HEAD") {
         await cancelBody(response);
-        return { status: 200, headers: successHeaders(mime, 0), body: null };
+        return { status: 200, headers: successHeaders(mime, 0), body: null, mime };
       }
 
-      const body = await readBodyWithLimit(response, limit);
-      if (!body) {
-        return errorResult(502, "图片超过大小上限");
+      const bodyResult = await readBodyWithLimit(response, limit);
+      if (!bodyResult.ok) {
+        if (bodyResult.reason === "too_large") {
+          return errorResult(502, "图片超过大小上限");
+        }
+        return errorResult(timedOut ? 504 : 502, timedOut ? "图片读取超时" : "图片上游读取中断");
       }
-      return { status: 200, headers: successHeaders(mime, body.length), body };
+      setCachedImage(targetUrl, mime, bodyResult.buffer);
+      return {
+        status: 200,
+        headers: successHeaders(mime, bodyResult.buffer.length),
+        body: bodyResult.buffer,
+        mime,
+      };
     } finally {
       clearTimeout(timer);
+      release?.();
     }
+  }
+
+  function joinOrStartInflight(targetUrl, signal) {
+    let entry = inflight.get(targetUrl);
+    if (!entry) {
+      const controller = new AbortController();
+      const created = { controller, promise: null, waiters: 0, settled: false };
+      created.promise = fetchUpstreamImage(targetUrl, "GET", controller).finally(() => {
+        created.settled = true;
+        if (inflight.get(targetUrl) === created) {
+          inflight.delete(targetUrl);
+        }
+      });
+      entry = created;
+      inflight.set(targetUrl, entry);
+    }
+
+    entry.waiters += 1;
+    let released = false;
+    const detach = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      // 只有当所有等待同一张图的客户端都断开连接且上游尚未结束时，才中断共享的上游请求。
+      if (entry.waiters === 0 && !entry.settled && !entry.controller.signal.aborted) {
+        entry.controller.abort();
+      }
+    };
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        detach();
+        resolve(result);
+      };
+      const onClientAbort = () => finish(errorResult(499, "客户端已取消"));
+      if (signal) {
+        if (signal.aborted) {
+          onClientAbort();
+          return;
+        }
+        signal.addEventListener("abort", onClientAbort, { once: true });
+      }
+      entry.promise.then(
+        (result) => {
+          signal?.removeEventListener("abort", onClientAbort);
+          finish(result);
+        },
+        () => {
+          signal?.removeEventListener("abort", onClientAbort);
+          finish(errorResult(502, "图片上游请求失败"));
+        },
+      );
+    });
+  }
+
+  async function proxy(
+    { url = "", sig = "", method = "GET", signal: inputSignal } = {},
+    { signal: optionSignal } = {},
+  ) {
+    const signal = optionSignal || inputSignal;
+    if (method !== "GET" && method !== "HEAD") {
+      return errorResult(405, "请求方法不允许", { allow: "GET, HEAD" });
+    }
+    if (!signingSecret) {
+      return errorResult(503, "图片代理暂未配置");
+    }
+    // 先判断白名单再验签：非法域名统一 400，避免把签名校验当作主机探测通道。
+    if (!isProxyableMediaUrl(url)) {
+      return errorResult(400, "图片地址不在允许的图床白名单内");
+    }
+    if (!verifyMediaProxySignature(url, sig, signingSecret)) {
+      return errorResult(403, "图片签名无效");
+    }
+    if (signal?.aborted) {
+      return errorResult(499, "客户端已取消");
+    }
+
+    const targetUrl = String(url).trim();
+    const cached = getCachedImage(targetUrl);
+    if (cached) {
+      return method === "HEAD"
+        ? { status: 200, headers: successHeaders(cached.mime, 0), body: null }
+        : { status: 200, headers: successHeaders(cached.mime, cached.body.length), body: cached.body };
+    }
+
+    if (method === "HEAD") {
+      // 如果已有同 URL 的 GET 在途，复用其结果并仅返回头信息；否则直接发起轻量 HEAD 校验。
+      if (inflight.has(targetUrl)) {
+        const shared = await joinOrStartInflight(targetUrl, signal);
+        if (shared.status === 200 && shared.mime) {
+          return { status: 200, headers: successHeaders(shared.mime, 0), body: null };
+        }
+        return { status: shared.status, headers: shared.headers, body: null };
+      }
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        const result = await fetchUpstreamImage(targetUrl, "HEAD", controller);
+        return { status: result.status, headers: result.headers, body: null };
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+      }
+    }
+
+    const result = await joinOrStartInflight(targetUrl, signal);
+    return { status: result.status, headers: result.headers, body: result.body };
   }
 
   return { proxy };
@@ -377,6 +657,7 @@ module.exports = {
   MEDIA_PROXY_PATH,
   buildMediaProxyUrl,
   createIdolFeedMediaProxyService,
+  deriveWeiboThumbUrl,
   isProxyableMediaUrl,
   matchMediaHost,
   rewritePostMediaForProxy,

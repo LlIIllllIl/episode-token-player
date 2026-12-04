@@ -1156,3 +1156,61 @@ test("普通 HTML video 与 JSON Feed content_html 支持直连视频与 poster 
     thumbUrl: "https://tvax3.sinaimg.cn/orj480/cover.jpg",
   }]);
 });
+
+test("多源同步按有界并发执行、保持结果顺序且超时返回可读中文提示", async () => {
+  let active = 0;
+  let peakActive = 0;
+  const sources = [1, 2, 3, 4, 5].map((n) => ({
+    id: `src-${n}`,
+    idolId: "sulong",
+    platform: "weibo",
+    format: "rss",
+    enabled: true,
+    feedUrl: `https://feeds.example/s-${n}.xml`,
+  }));
+  const rss = (n) => `<rss><channel><item><title>动态 ${n}</title><guid>g-${n}</guid><pubDate>${new Date(NOW - 1000).toUTCString()}</pubDate></item></channel></rss>`;
+
+  const service = createIdolFeedSyncService({
+    store: {
+      async listSources() {
+        return sources;
+      },
+      async ingest(items) {
+        return { inserted: items.length, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+      },
+      async updateSourceStatus() {
+        return true;
+      },
+    },
+    config: { idolFeedSyncTimeoutMs: 40, idolFeedSyncConcurrency: 3 },
+    resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+    fetchImpl: async (url, init) => {
+      active += 1;
+      peakActive = Math.max(peakActive, active);
+      try {
+        if (url.includes("s-2.xml")) {
+          await new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => {
+              reject(new DOMException("aborted", "AbortError"));
+            }, { once: true });
+          });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        const match = url.match(/s-(\d)\.xml/);
+        return new Response(rss(match ? match[1] : "0"), { status: 200 });
+      } finally {
+        active -= 1;
+      }
+    },
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+
+  const results = await service.sync();
+  assert.deepEqual(results.map((r) => r.sourceId), ["src-1", "src-2", "src-3", "src-4", "src-5"]);
+  assert.ok(peakActive >= 2 && peakActive <= 3, `并发度应在 2~3 之间，实际峰值 ${peakActive}`);
+  assert.equal(results[1].status, "error");
+  assert.match(results[1].error, /订阅源请求超时/);
+  assert.equal(results[0].status, "ok");
+  assert.equal(results[4].status, "ok");
+});

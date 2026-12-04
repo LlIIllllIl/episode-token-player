@@ -439,12 +439,25 @@ function createApiHandler({
         sendJson(res, 503, { ok: false, message: "图片代理暂未配置" });
         return;
       }
+      const controller = new AbortController();
+      // 浏览器离开页面或取消图片请求时立刻中止上游下载，避免死连接继续占满带宽。
+      const onClientClose = () => {
+        if (!res.writableFinished) {
+          controller.abort();
+        }
+      };
+      res.on("close", onClientClose);
       try {
         const result = await mediaProxyService.proxy({
           url: parsed.searchParams.get("url") || "",
           sig: parsed.searchParams.get("sig") || "",
           method: req.method,
+        }, {
+          signal: controller.signal,
         });
+        if (res.destroyed || res.writableEnded) {
+          return;
+        }
         res.writeHead(result.status, result.headers);
         if (req.method === "HEAD" || !result.body) {
           res.end();
@@ -453,7 +466,11 @@ function createApiHandler({
         }
       } catch (error) {
         console.error(`图片代理请求失败：${error?.message || "unknown error"}`);
-        sendJson(res, 502, { ok: false, message: "图片代理暂时不可用" });
+        if (!res.headersSent && !res.destroyed && !res.writableEnded) {
+          sendJson(res, 502, { ok: false, message: "图片代理暂时不可用" });
+        }
+      } finally {
+        res.off("close", onClientClose);
       }
       return;
     }

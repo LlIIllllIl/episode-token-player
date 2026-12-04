@@ -10,6 +10,7 @@ const MAX_MEDIA_ITEMS = 9;
 const MAX_REDIRECTS = 5;
 // 与 idol-feed-store 的单次入库上限保持一致；上游一次返回过多时截断，避免整源同步失败。
 const MAX_SYNC_ITEMS = 50;
+const DEFAULT_MAX_CONCURRENT_SYNCS = 4;
 // 社交媒体图文平台只同步最近 30 天发布的动态，避免首次订阅历史源时把陈旧内容整批入库。
 const SYNC_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 // 视频平台频道更新频率低，官方 Feed 通常只返回最新约 15 条，硬套 30 天窗口会误杀大量内容。
@@ -1237,6 +1238,10 @@ function createIdolFeedSyncService({
     throw new Error("idol feed sync requires fetch");
   }
   const timeoutMs = Number(config.idolFeedSyncTimeoutMs || 15000);
+  const rawConcurrency = Number(config.idolFeedSyncConcurrency || DEFAULT_MAX_CONCURRENT_SYNCS);
+  const maxConcurrentSyncs = Number.isSafeInteger(rawConcurrency) && rawConcurrency > 0
+    ? Math.min(rawConcurrency, 8)
+    : DEFAULT_MAX_CONCURRENT_SYNCS;
   const mediaProxyBase = String(config.idolFeedMediaProxyBase || "");
   const allowedPrivateHosts = parseAllowedPrivateHosts(config.idolFeedAllowedPrivateHosts || []);
 
@@ -1251,7 +1256,12 @@ function createIdolFeedSyncService({
       allowedPrivateHosts: redirectAllowedPrivateHosts,
     });
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    timer.unref?.();
     try {
       let response;
       for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -1301,6 +1311,14 @@ function createIdolFeedSyncService({
       }
       const body = await readBodyWithLimit(response);
       return parseFeedDocument(body, source.format, { now });
+    } catch (error) {
+      if (timedOut) {
+        const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+        const timeoutError = new Error(`订阅源请求超时（超过 ${seconds} 秒）`);
+        timeoutError.statusCode = 504;
+        throw timeoutError;
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -1434,10 +1452,21 @@ function createIdolFeedSyncService({
     } else {
       sources = (await store.listSources()).filter((source) => source.enabled);
     }
-    const results = [];
-    for (const source of sources) {
-      results.push(await syncSource(source));
+    if (sources.length === 0) {
+      return [];
     }
+    // 有界并发同步：11 个源串行同步极易触发前端超时，按固定并发度并行拉取同时保持返回顺序稳定。
+    const results = new Array(sources.length);
+    const workerCount = Math.min(sources.length, maxConcurrentSyncs);
+    let nextIndex = 0;
+    async function worker() {
+      while (nextIndex < sources.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        results[currentIndex] = await syncSource(sources[currentIndex]);
+      }
+    }
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
     return results;
   }
 

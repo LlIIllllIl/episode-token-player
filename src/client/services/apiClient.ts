@@ -106,8 +106,8 @@ export function createApiClient(getToken: TokenReader) {
       if (error instanceof ApiError) {
         throw error;
       }
-      if (error instanceof DOMException && error.name === "AbortError" && options.signal?.aborted) {
-        throw error;
+      if (options.signal?.aborted) {
+        throw error instanceof Error ? error : new DOMException("请求已取消", "AbortError");
       }
       if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
         throw new ApiError("网络请求超时，请稍后重试", 0, null);

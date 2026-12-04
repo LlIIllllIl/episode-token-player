@@ -50,6 +50,8 @@ export const feedTotalStored = signal(0);
 export const feedMessage = signal<{ text: string; tone: StatusTone }>({ text: "", tone: "" });
 export const feedSources = signal<IdolFeedSource[]>([]);
 export const feedSourcesLoading = signal(false);
+export const feedSourcesLoaded = signal(false);
+export const feedSourcesError = signal("");
 export const likedFeedIds = signal<Set<string>>(readLikedIds());
 // 时间轴内联视频单实例互斥：任意时刻最多只有一个 YouTube / B站 iframe 驻留。
 export const activeFeedVideoKey = signal<string | null>(null);
@@ -63,6 +65,12 @@ export function setActiveFeedVideo(key: string | null): void {
 
 let feedRequestSerial = 0;
 let sourceRequestSerial = 0;
+let feedAbortController: AbortController | null = null;
+let sourceAbortController: AbortController | null = null;
+let lastFeedFilterKey = "";
+
+const SINGLE_SOURCE_SYNC_TIMEOUT_MS = 30_000;
+const ALL_SOURCES_SYNC_TIMEOUT_MS = 65_000;
 
 export const feedDisplayPosts = computed<IdolFeedPost[]>(() => {
   const idol = activeIdolId.value;
@@ -204,20 +212,38 @@ function buildFeedPath(cursor: string | null): string {
   return `/api/idol-feed?${params.toString()}`;
 }
 
+function currentFeedFilterKey(): string {
+  return `${activeIdolId.value || "all"}|${feedPlatform.value}|${feedKeywordQuery.value}`;
+}
+
 export async function loadFeed({ reset = true } = {}): Promise<void> {
   const serial = ++feedRequestSerial;
+  const filterKey = currentFeedFilterKey();
+  const filterChanged = filterKey !== lastFeedFilterKey;
+
+  if (reset) {
+    feedAbortController?.abort();
+  }
+  const controller = new AbortController();
+  feedAbortController = controller;
+
   if (reset) {
     feedLoading.value = true;
-    feedLoaded.value = false;
-    feedPosts.value = [];
-    feedNextCursor.value = null;
+    // 切换筛选条件时先清空旧列表避免错位；同条件下刷新保留已有内容，超时失败不把页面刷白。
+    if (filterChanged || feedPosts.value.length === 0) {
+      feedLoaded.value = false;
+      feedPosts.value = [];
+      feedNextCursor.value = null;
+    }
   } else {
     feedLoadingMore.value = true;
   }
 
   try {
-    const page = await apiRequest<FeedPage>(buildFeedPath(reset ? null : feedNextCursor.value));
-    if (serial !== feedRequestSerial) {
+    const page = await apiRequest<FeedPage>(buildFeedPath(reset ? null : feedNextCursor.value), {
+      signal: controller.signal,
+    });
+    if (serial !== feedRequestSerial || controller.signal.aborted) {
       return;
     }
     const items = Array.isArray(page.items) ? page.items : [];
@@ -227,19 +253,22 @@ export async function loadFeed({ reset = true } = {}): Promise<void> {
       const seen = new Set(feedPosts.value.map((post) => post.id));
       feedPosts.value = [...feedPosts.value, ...items.filter((post) => !seen.has(post.id))];
     }
+    lastFeedFilterKey = filterKey;
     feedNextCursor.value = page.nextCursor || null;
     feedTotalStored.value = Number(page.totalStored) || 0;
     feedLoaded.value = true;
     feedMessage.value = { text: "", tone: "" };
   } catch (error) {
-    if (serial !== feedRequestSerial) {
+    if (serial !== feedRequestSerial || controller.signal.aborted) {
       return;
     }
     feedLoaded.value = true;
-    feedNextCursor.value = null;
+    if (reset && feedPosts.value.length === 0) {
+      feedNextCursor.value = null;
+    }
     feedMessage.value = {
       text: error instanceof Error && error.message
-        ? `${error.message}，请稍后重试`
+        ? error.message
         : "动态源暂时离线，请稍后重试",
       tone: "warn",
     };
@@ -247,6 +276,9 @@ export async function loadFeed({ reset = true } = {}): Promise<void> {
       showToast("加载更多动态失败，请稍后重试", "warn");
     }
   } finally {
+    if (feedAbortController === controller) {
+      feedAbortController = null;
+    }
     if (serial === feedRequestSerial) {
       feedLoading.value = false;
       feedLoadingMore.value = false;
@@ -296,19 +328,34 @@ export async function loadFeedSources({ force = false } = {}): Promise<void> {
   if (feedSourcesLoading.value && !force) {
     return;
   }
+  sourceAbortController?.abort();
+  const controller = new AbortController();
+  sourceAbortController = controller;
   const serial = ++sourceRequestSerial;
   feedSourcesLoading.value = true;
+  feedSourcesError.value = "";
   try {
-    const data = await apiRequest<{ items: IdolFeedSource[] }>("/api/idol-feed/sources");
-    if (serial === sourceRequestSerial) {
+    const data = await apiRequest<{ items: IdolFeedSource[] }>("/api/idol-feed/sources", {
+      signal: controller.signal,
+    });
+    if (serial === sourceRequestSerial && !controller.signal.aborted) {
       feedSources.value = Array.isArray(data.items) ? data.items : [];
+      feedSourcesLoaded.value = true;
+      feedSourcesError.value = "";
     }
   } catch (error) {
-    if (serial === sourceRequestSerial) {
-      feedSources.value = [];
-      showToast(error instanceof Error ? error.message : "订阅源加载失败", "warn");
+    if (serial === sourceRequestSerial && !controller.signal.aborted) {
+      const message = error instanceof Error && error.message
+        ? error.message
+        : "订阅源加载失败";
+      // 保留已有列表：瞬时超时不再把已读出的订阅源清空，也不误判成“0 个订阅源”。
+      feedSourcesError.value = message;
+      showToast(message, "warn");
     }
   } finally {
+    if (sourceAbortController === controller) {
+      sourceAbortController = null;
+    }
     if (serial === sourceRequestSerial) {
       feedSourcesLoading.value = false;
     }
@@ -400,8 +447,9 @@ export async function syncFeedSources(sourceId?: string): Promise<boolean> {
       }>;
     }>("/api/idol-feed/sync", {
       method: "POST",
-      // 传 sourceId 时只同步该源；不传时后端同步全部启用源。
+      // 传 sourceId 时只同步该源；不传时后端同步全部启用源，需要高于通用 20s 的超时预算。
       body: sourceId ? { sourceId } : {},
+      timeoutMs: sourceId ? SINGLE_SOURCE_SYNC_TIMEOUT_MS : ALL_SOURCES_SYNC_TIMEOUT_MS,
     });
     const results = Array.isArray(data.results) ? data.results : [];
     const fetched = results.reduce((sum, item) => sum + (Number(item.fetched) || 0), 0);
@@ -422,8 +470,7 @@ export async function syncFeedSources(sourceId?: string): Promise<boolean> {
         fetched === 0 ? "warn" : "ok",
       );
     }
-    await loadFeedSources({ force: true });
-    await loadFeed();
+    await Promise.all([loadFeedSources({ force: true }), loadFeed()]);
     return !failed;
   } catch (error) {
     showToast(error instanceof Error ? error.message : "同步订阅源失败", "warn");
@@ -432,6 +479,11 @@ export async function syncFeedSources(sourceId?: string): Promise<boolean> {
 }
 
 export function resetFeed(): void {
+  feedAbortController?.abort();
+  feedAbortController = null;
+  sourceAbortController?.abort();
+  sourceAbortController = null;
+  lastFeedFilterKey = "";
   feedRequestSerial += 1;
   sourceRequestSerial += 1;
   feedPosts.value = [];
@@ -443,6 +495,8 @@ export function resetFeed(): void {
   feedMessage.value = { text: "", tone: "" };
   feedSources.value = [];
   feedSourcesLoading.value = false;
+  feedSourcesLoaded.value = false;
+  feedSourcesError.value = "";
   activeIdolId.value = "all";
   feedPlatform.value = "all";
   feedKeywordQuery.value = "";

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
-import { ExternalLink, Play, X } from "lucide-preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { ExternalLink, Play, RefreshCw, X } from "lucide-preact";
 import { activeFeedVideoKey, setActiveFeedVideo } from "../../stores/feed";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { safeExternalUrl } from "../../utils/url";
@@ -13,6 +13,8 @@ export interface FeedMediaProps {
   onClick?: () => void;
   alt?: string;
   eager?: boolean;
+  /** Lightbox 大图模式优先加载原图 url，失败时再回退到 thumbUrl。 */
+  preferFullRes?: boolean;
   /** 时间轴内联播放：点击封面后原位切换播放器。 */
   inlineVideo?: boolean;
   /** 时间轴内联播放的稳定键；传入后由 activeFeedVideoKey 控制单实例互斥。 */
@@ -26,6 +28,7 @@ export interface FeedMediaProps {
 const YOUTUBE_EMBED_PATTERN = /^https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\//i;
 const BILIBILI_EMBED_PATTERN = /^https:\/\/player\.bilibili\.com\/player\.html/i;
 const SAME_ORIGIN_VIDEO_PROXY_PATTERN = /^\/api\/idol-feed\/video-proxy\?[^\s<>"]+$/i;
+const IMAGE_RETRY_DELAY_MS = 1200;
 
 function safeEmbedUrl(value: unknown): string {
   const url = safeExternalUrl(value);
@@ -66,7 +69,7 @@ function providerLabel(provider: FeedVideoProvider | undefined, fallbackPlatform
   return "视频";
 }
 
-/** 动态图片 / 视频：首屏只加载封面，点击后才创建 iframe 或 video 播放器。 */
+/** 动态图片 / 视频：首屏只加载轻量封面，点击后才加载大图或创建播放器。 */
 export function FeedMedia({
   media,
   platform,
@@ -75,29 +78,118 @@ export function FeedMedia({
   onClick,
   alt,
   eager = false,
+  preferFullRes = false,
   inlineVideo = false,
   videoKey,
   interactive = true,
   autoPlayVideo = false,
 }: FeedMediaProps) {
   const isVideo = media.type === "video";
-  const coverSrc = String(media.thumbUrl || (isVideo ? "" : media.url) || "").trim();
+  const thumbSrc = String(media.thumbUrl || "").trim();
+  const fullSrc = isVideo ? "" : String(media.url || "").trim();
+  const imageCandidates = isVideo
+    ? (thumbSrc ? [thumbSrc] : [])
+    : preferFullRes
+      ? [fullSrc, thumbSrc].filter((value, index, list) => Boolean(value) && list.indexOf(value) === index)
+      : [thumbSrc, fullSrc].filter((value, index, list) => Boolean(value) && list.indexOf(value) === index);
+
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const [autoRetried, setAutoRetried] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [failed, setFailed] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [playing, setPlaying] = useState(autoPlayVideo);
+  const retryTimerRef = useRef<number | null>(null);
   const keyedVideo = inlineVideo && Boolean(videoKey);
 
   useEffect(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setCandidateIndex(0);
+    setAutoRetried(false);
+    setRetrying(false);
+    setRetryNonce(0);
     setFailed(false);
     setVideoError(false);
     setPlaying(autoPlayVideo);
-  }, [coverSrc, media.url, media.streamUrl, autoPlayVideo]);
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [thumbSrc, fullSrc, media.streamUrl, preferFullRes, autoPlayVideo]);
 
+  const coverSrc = imageCandidates[candidateIndex] || "";
   const classes = ["feed-media", className || ""].filter(Boolean).join(" ");
   const label = alt || media.alt || `${idolName} 的动态配图`;
 
+  const handleImageError = () => {
+    // 优先切换备用地址（如缩略图降级/原图回退），再进行一次短暂自动重试。
+    if (candidateIndex + 1 < imageCandidates.length) {
+      setCandidateIndex((current) => current + 1);
+      return;
+    }
+    if (!autoRetried && imageCandidates.length > 0) {
+      setAutoRetried(true);
+      setRetrying(true);
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null;
+        setRetrying(false);
+        setRetryNonce((value) => value + 1);
+      }, IMAGE_RETRY_DELAY_MS);
+      return;
+    }
+    setFailed(true);
+  };
+
+  const handleManualRetry = (event: Event) => {
+    event.stopPropagation();
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setCandidateIndex(0);
+    setFailed(false);
+    setRetrying(false);
+    setRetryNonce((value) => value + 1);
+  };
+
   if (!isVideo) {
+    if (retrying) {
+      return (
+        <span
+          class={`${classes} is-fallback`}
+          role="img"
+          aria-label={`${idolName} 正在重试加载配图`}
+        >
+          <span class="feed-media-fallback-mark" aria-hidden="true">
+            <PlatformMark platform={platform} size={18} />
+          </span>
+          <small>正在重试…</small>
+        </span>
+      );
+    }
+
     if (!coverSrc || failed) {
+      if (interactive && imageCandidates.length > 0) {
+        return (
+          <button
+            type="button"
+            class={`${classes} is-fallback is-retryable`}
+            aria-label={`${idolName} 配图加载失败，点击重试`}
+            onClick={handleManualRetry}
+          >
+            <span class="feed-media-fallback-mark" aria-hidden="true">
+              <RefreshCw size={16} strokeWidth={1.6} />
+            </span>
+            <small>加载失败 · 点击重试</small>
+          </button>
+        );
+      }
       return (
         <span
           class={`${classes} is-fallback`}
@@ -114,14 +206,16 @@ export function FeedMedia({
 
     const image = (
       <img
+        key={`${coverSrc}#${retryNonce}`}
         class={classes}
         src={coverSrc}
         alt={label}
         loading={eager ? "eager" : "lazy"}
+        fetchPriority={eager ? "high" : "low"}
         decoding="async"
         referrerPolicy="no-referrer"
         draggable={false}
-        onError={() => setFailed(true)}
+        onError={handleImageError}
       />
     );
 
@@ -152,17 +246,19 @@ export function FeedMedia({
   const videoClasses = ["feed-video", className || ""].filter(Boolean).join(" ");
 
   const cover = (
-    <span class={`feed-video-cover${coverSrc && !failed ? "" : " is-fallback"}`}>
-      {coverSrc && !failed ? (
+    <span class={`feed-video-cover${coverSrc && !failed && !retrying ? "" : " is-fallback"}`}>
+      {coverSrc && !failed && !retrying ? (
         <img
+          key={`${coverSrc}#${retryNonce}`}
           class="feed-video-poster"
           src={coverSrc}
           alt={label}
           loading={eager ? "eager" : "lazy"}
+          fetchPriority={eager ? "high" : "low"}
           decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
-          onError={() => setFailed(true)}
+          onError={handleImageError}
         />
       ) : (
         <span class="feed-video-fallback" role="img" aria-label={`${idolName} 视频封面暂缺`} />

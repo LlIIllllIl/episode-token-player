@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   createIdolFeedMediaProxyService,
+  deriveWeiboThumbUrl,
   isProxyableMediaUrl,
   rewritePostMediaForProxy,
   signMediaProxyUrl,
@@ -350,4 +351,129 @@ test("图片代理错误响应同样带 nosniff 与 no-referrer 安全头", asyn
     assert.equal(result.headers["x-content-type-options"], "nosniff");
     assert.equal(result.headers["referrer-policy"], "no-referrer");
   }
+});
+
+test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图并保留原图供大图查看", () => {
+  assert.equal(
+    deriveWeiboThumbUrl("https://tvax2.sinaimg.cn/mw2000/abc.jpg"),
+    "https://tvax2.sinaimg.cn/orj480/abc.jpg",
+  );
+  assert.equal(
+    deriveWeiboThumbUrl("https://tvax2.sinaimg.cn/large/abc.jpg"),
+    "https://tvax2.sinaimg.cn/orj480/abc.jpg",
+  );
+  assert.equal(
+    deriveWeiboThumbUrl("https://tvax2.sinaimg.cn/orj480/abc.jpg"),
+    "",
+  );
+  assert.equal(
+    deriveWeiboThumbUrl("https://scontent.cdninstagram.com/v/large/abc.jpg"),
+    "",
+  );
+
+  const post = {
+    id: "p-wb",
+    media: [
+      { type: "image", url: "https://tvax1.sinaimg.cn/mw2000/photo.jpg" },
+      { type: "video", url: "https://video.weibo.com/show?fid=1034:1", thumbUrl: "https://tvax3.sinaimg.cn/large/poster.jpg" },
+      { type: "image", url: "https://scontent.cdninstagram.com/v/ig.jpg" },
+    ],
+  };
+
+  const rewritten = rewritePostMediaForProxy(post, { secret: SECRET });
+  const fullUrl = new URL(rewritten.media[0].url, "http://localhost").searchParams.get("url");
+  const thumbUrl = new URL(rewritten.media[0].thumbUrl, "http://localhost").searchParams.get("url");
+  assert.equal(fullUrl, "https://tvax1.sinaimg.cn/mw2000/photo.jpg", "url 保留原图");
+  assert.equal(thumbUrl, "https://tvax1.sinaimg.cn/orj480/photo.jpg", "自动派生轻量 orj480 缩略图");
+  assert.equal(
+    new URL(rewritten.media[1].thumbUrl, "http://localhost").searchParams.get("url"),
+    "https://tvax3.sinaimg.cn/orj480/poster.jpg",
+    "微博视频封面同步降级为 orj480",
+  );
+  assert.equal(rewritten.media[2].thumbUrl, undefined, "非微博图床不强行改写缩略图");
+});
+
+test("图片代理支持单飞去重、热缓存、并发上限与客户端断连取消", async () => {
+  let inFlight = 0;
+  let peakInFlight = 0;
+  let fetchCount = 0;
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    maxConcurrentFetches: 2,
+    cacheMaxBytes: 1024,
+    fetchImpl: async (url, init) => {
+      fetchCount += 1;
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      try {
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(resolve, 25);
+          init.signal?.addEventListener("abort", () => {
+            clearTimeout(t);
+            reject(new DOMException("aborted", "AbortError"));
+          }, { once: true });
+        });
+        return imageResponse([1, 2, 3, 4], "image/jpeg");
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  });
+
+  // 同 URL 并发请求合并为 1 次上游抓取，随后命中内存热缓存。
+  const sig = signMediaProxyUrl(WEIBO_IMAGE, SECRET);
+  const [r1, r2] = await Promise.all([
+    service.proxy({ url: WEIBO_IMAGE, sig, method: "GET" }),
+    service.proxy({ url: WEIBO_IMAGE, sig, method: "GET" }),
+  ]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  assert.equal(fetchCount, 1, "同 URL 并发请求应单飞去重");
+
+  const r3 = await service.proxy({ url: WEIBO_IMAGE, sig, method: "GET" });
+  assert.equal(r3.status, 200);
+  assert.equal(fetchCount, 1, "热缓存命中时不得再次请求上游");
+
+  // 多 URL 并发抓取受 maxConcurrentFetches=2 限制。
+  const urls = [1, 2, 3, 4].map((n) => `https://tvax2.sinaimg.cn/orj480/img-${n}.jpg`);
+  const batch = await Promise.all(
+    urls.map((u) => service.proxy({ url: u, sig: signMediaProxyUrl(u, SECRET), method: "GET" })),
+  );
+  assert.ok(batch.every((item) => item.status === 200));
+  assert.ok(peakInFlight <= 2, `并发上游请求峰值应 <= 2，实际为 ${peakInFlight}`);
+
+  // 客户端断连立刻中止唯一等待者的上游请求。
+  const abortUrl = "https://tvax2.sinaimg.cn/orj480/cancel-me.jpg";
+  const clientController = new AbortController();
+  const pending = service.proxy({
+    url: abortUrl,
+    sig: signMediaProxyUrl(abortUrl, SECRET),
+    method: "GET",
+    signal: clientController.signal,
+  });
+  clientController.abort();
+  const cancelled = await pending;
+  assert.equal(cancelled.status, 499);
+});
+
+test("图片代理上游超时返回 504 而不是误报超过大小上限", async () => {
+  const service = createIdolFeedMediaProxyService({
+    secret: SECRET,
+    resolver: publicResolver,
+    timeoutMs: 30,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        reject(new DOMException("aborted", "AbortError"));
+      }, { once: true });
+    }),
+  });
+  const result = await service.proxy({
+    url: WEIBO_IMAGE,
+    sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+    method: "GET",
+  });
+  assert.equal(result.status, 504);
+  const payload = JSON.parse(result.body.toString("utf8"));
+  assert.match(payload.message, /超时/);
 });

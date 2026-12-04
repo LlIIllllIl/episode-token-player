@@ -128,6 +128,7 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
               idolName={displayName}
               class="is-lightbox"
               eager
+              preferFullRes
               autoPlayVideo
               alt={current.alt || `${displayName}画报`}
             />

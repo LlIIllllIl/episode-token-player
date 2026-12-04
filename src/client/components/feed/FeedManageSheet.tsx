@@ -11,6 +11,8 @@ import {
 import { findIdol, idols } from "../../stores/idols";
 import {
   feedSources,
+  feedSourcesError,
+  feedSourcesLoaded,
   feedSourcesLoading,
   loadFeedSources,
   removeFeedSource,
@@ -118,15 +120,21 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
     });
   }, [open, initialAction]);
 
-  // 订阅源列表为空且加载完成时默认展开添加表单，减少空态下的额外点击。
+  // 订阅源列表确认为空（且非网络报错）时默认展开添加表单，减少空态下的额外点击。
   useEffect(() => {
-    if (!open || tab !== "sources" || feedSourcesLoading.value) {
+    if (
+      !open
+      || tab !== "sources"
+      || feedSourcesLoading.value
+      || !feedSourcesLoaded.value
+      || Boolean(feedSourcesError.value)
+    ) {
       return;
     }
     if (feedSources.value.length === 0) {
       setSourceFormOpen(true);
     }
-  }, [open, tab, feedSourcesLoading.value, feedSources.value.length]);
+  }, [open, tab, feedSourcesLoading.value, feedSourcesLoaded.value, feedSourcesError.value, feedSources.value.length]);
 
   // 正在编辑的源被删除后，清理编辑态，避免再次提交时命中已不存在的 id。
   useEffect(() => {
@@ -375,7 +383,9 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
                 ? "正在读取…"
                 : feedSources.value.length > 0
                   ? `${feedSources.value.length} 个订阅源`
-                  : "暂无订阅源"}
+                  : feedSourcesError.value
+                    ? "订阅源读取失败"
+                    : "暂无订阅源"}
             </p>
             <div class="feed-manage-toolbar-actions">
               <Button
@@ -476,8 +486,22 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
             </form>
           ) : null}
 
+          {feedSourcesError.value && !feedSourcesLoading.value ? (
+            <div class="feed-manage-error" role="status">
+              <span>{feedSourcesError.value}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void loadFeedSources({ force: true })}
+              >
+                <RefreshCw size={14} strokeWidth={1.5} aria-hidden="true" />
+                重试
+              </Button>
+            </div>
+          ) : null}
+
           {feedSources.value.length === 0 ? (
-            !sourceFormOpen && !feedSourcesLoading.value ? (
+            !sourceFormOpen && !feedSourcesLoading.value && !feedSourcesError.value ? (
               <p class="feed-manage-empty">暂无订阅源</p>
             ) : null
           ) : (

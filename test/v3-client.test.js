@@ -1535,3 +1535,54 @@ test("v3 视觉与架构回归：恒暗舞台令牌、统一 Vault 星章墙、�
   const savedTab = read("components/library/SavedFeedTab.tsx");
   assert.doesNotMatch(savedTab, /点亮爱心/, "收藏空态文案不得误导用户去点点赞爱心");
 });
+
+test("v3 动态流网络容错：订阅源拉取失败保留已有列表并可重试，全量同步具备独立超时预算与图片优先级", async () => {
+  feedStore.resetFeed();
+  feedStore.feedSources.value = [
+    {
+      id: "src-keep",
+      idolId: "sulong",
+      platform: "weibo",
+      name: "保留源",
+      feedUrl: "https://feeds.example/keep.xml",
+      format: "rss",
+      enabled: true,
+      lastSyncedAt: null,
+      lastStatus: "ok",
+      lastError: "",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new DOMException("请求超时", "TimeoutError");
+  };
+  try {
+    await feedStore.loadFeedSources({ force: true });
+    assert.equal(feedStore.feedSources.value.length, 1, "瞬时超时不得清空已加载的订阅源列表");
+    assert.equal(feedStore.feedSources.value[0].id, "src-keep");
+    assert.match(feedStore.feedSourcesError.value, /超时/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    feedStore.resetFeed();
+  }
+
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+  const feedStoreSource = read("stores/feed.ts");
+  assert.match(feedStoreSource, /timeoutMs:\s*sourceId\s*\?\s*SINGLE_SOURCE_SYNC_TIMEOUT_MS\s*:\s*ALL_SOURCES_SYNC_TIMEOUT_MS/);
+  assert.match(feedStoreSource, /feedAbortController/);
+  assert.match(feedStoreSource, /sourceAbortController/);
+
+  const mediaSource = read("components/feed/FeedMedia.tsx");
+  assert.match(mediaSource, /preferFullRes/);
+  assert.match(mediaSource, /fetchPriority=\{eager \? "high" : "low"\}/);
+  assert.match(mediaSource, /点击重试/);
+
+  const lightboxSource = read("components/feed/MediaLightbox.tsx");
+  assert.match(lightboxSource, /preferFullRes/);
+
+  const manageSource = read("components/feed/FeedManageSheet.tsx");
+  assert.match(manageSource, /feedSourcesError\.value/);
+});
