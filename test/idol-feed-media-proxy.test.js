@@ -9,7 +9,6 @@ const test = require("node:test");
 const {
   MEDIA_BROWSER_CACHE_CONTROL,
   createIdolFeedMediaProxyService,
-  deriveWeiboMediumUrl,
   deriveWeiboThumbUrl,
   isProxyableMediaUrl,
   rewritePostMediaForProxy,
@@ -374,7 +373,7 @@ test("图片代理错误响应同样带 nosniff 与 no-referrer 安全头", asyn
   }
 });
 
-test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图与 mw1024 中大图，并保留原图按需查看", () => {
+test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图并保留原图供灯箱直出", () => {
   assert.equal(
     deriveWeiboThumbUrl("https://tvax2.sinaimg.cn/mw2000/abc.jpg"),
     "https://tvax2.sinaimg.cn/orj480/abc.jpg",
@@ -391,23 +390,6 @@ test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图与 m
     deriveWeiboThumbUrl("https://scontent.cdninstagram.com/v/large/abc.jpg"),
     "",
   );
-  assert.equal(
-    deriveWeiboMediumUrl("https://tvax2.sinaimg.cn/mw2000/abc.jpg"),
-    "https://tvax2.sinaimg.cn/mw1024/abc.jpg",
-  );
-  assert.equal(
-    deriveWeiboMediumUrl("https://tvax2.sinaimg.cn/large/abc.jpg"),
-    "https://tvax2.sinaimg.cn/mw1024/abc.jpg",
-  );
-  assert.equal(
-    deriveWeiboMediumUrl("https://tvax2.sinaimg.cn/mw1024/abc.jpg"),
-    "",
-    "本身已是 mw1024 时不再派生重复档",
-  );
-  assert.equal(
-    deriveWeiboMediumUrl("https://scontent.cdninstagram.com/v/large/abc.jpg"),
-    "",
-  );
 
   const post = {
     id: "p-wb",
@@ -420,17 +402,15 @@ test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图与 m
 
   const rewritten = rewritePostMediaForProxy(post, { secret: SECRET });
   const fullUrl = new URL(rewritten.media[0].url, "http://localhost").searchParams.get("url");
-  const mediumUrl = new URL(rewritten.media[0].mediumUrl, "http://localhost").searchParams.get("url");
   const thumbUrl = new URL(rewritten.media[0].thumbUrl, "http://localhost").searchParams.get("url");
   assert.equal(fullUrl, "https://tvax1.sinaimg.cn/mw2000/photo.jpg", "url 保留原图");
-  assert.equal(mediumUrl, "https://tvax1.sinaimg.cn/mw1024/photo.jpg", "自动派生 mw1024 中大图供灯箱默认查看");
+  assert.equal(rewritten.media[0].mediumUrl, undefined, "不再派生中大图档，灯箱直接加载原图");
   assert.equal(thumbUrl, "https://tvax1.sinaimg.cn/orj480/photo.jpg", "自动派生轻量 orj480 缩略图");
   assert.equal(
     new URL(rewritten.media[1].thumbUrl, "http://localhost").searchParams.get("url"),
     "https://tvax3.sinaimg.cn/orj480/poster.jpg",
     "微博视频封面同步降级为 orj480",
   );
-  assert.equal(rewritten.media[2].mediumUrl, undefined, "非微博图床不派生 mediumUrl");
   assert.equal(rewritten.media[2].thumbUrl, undefined, "非微博图床不强行改写缩略图");
 });
 

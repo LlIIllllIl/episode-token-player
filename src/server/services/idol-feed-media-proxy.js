@@ -128,7 +128,7 @@ function buildMediaProxyUrl(rawUrl, secret) {
 }
 
 // 微博原图（mw2000 / large 等）单张可达 2~6MB，时间轴/画报并发加载会打满服务器带宽；
-// 在不改写数据库原值的前提下派生轻量 orj480 缩略图供列表使用、mw1024 中大图供灯箱默认查看，原图按需加载。
+// 在不改写数据库原值的前提下派生轻量 orj480 缩略图供列表使用，原图留给 Lightbox 直接加载。
 function deriveWeiboThumbUrl(rawUrl) {
   const parsed = parseProxyableMediaUrl(rawUrl);
   if (!parsed) {
@@ -140,26 +140,6 @@ function deriveWeiboThumbUrl(rawUrl) {
   const nextPath = parsed.url.pathname.replace(
     /^\/(?:large|mw2000|mw1024|mw690)\//i,
     "/orj480/",
-  );
-  if (nextPath === parsed.url.pathname) {
-    return "";
-  }
-  const clone = new URL(parsed.url.toString());
-  clone.pathname = nextPath;
-  return clone.toString();
-}
-
-function deriveWeiboMediumUrl(rawUrl) {
-  const parsed = parseProxyableMediaUrl(rawUrl);
-  if (!parsed) {
-    return "";
-  }
-  if (parsed.rule.domain !== "sinaimg.cn" && parsed.rule.domain !== "sinaimg.com") {
-    return "";
-  }
-  const nextPath = parsed.url.pathname.replace(
-    /^\/(?:large|mw2000)\//i,
-    "/mw1024/",
   );
   if (nextPath === parsed.url.pathname) {
     return "";
@@ -207,14 +187,6 @@ function rewritePostMediaForProxy(post, { secret, mediaProxyBase } = {}) {
       const rawUrl = typeof next.url === "string" ? next.url : "";
       if (rawUrl) {
         next.url = rewrite(rawUrl);
-      }
-      if (typeof next.mediumUrl === "string" && next.mediumUrl.trim()) {
-        next.mediumUrl = rewrite(next.mediumUrl);
-      } else if (rawUrl) {
-        const derivedMedium = deriveWeiboMediumUrl(rawUrl);
-        if (derivedMedium) {
-          next.mediumUrl = rewrite(derivedMedium);
-        }
       }
       if (typeof next.thumbUrl === "string" && next.thumbUrl.trim()) {
         next.thumbUrl = rewrite(next.thumbUrl);
@@ -780,7 +752,6 @@ module.exports = {
   MEDIA_PROXY_PATH,
   buildMediaProxyUrl,
   createIdolFeedMediaProxyService,
-  deriveWeiboMediumUrl,
   deriveWeiboThumbUrl,
   isProxyableMediaUrl,
   matchMediaHost,

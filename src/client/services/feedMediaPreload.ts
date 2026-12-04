@@ -8,14 +8,8 @@ export interface FeedImagePlan {
   candidates: string[];
   /** 首选目标地址。 */
   primarySrc: string;
-  /** 目标图尚未就绪时用于垫底的低清/中清占位图，避免切图黑屏闪烁。 */
+  /** 目标原图尚未就绪时用于垫底的已缓存缩略图，避免切图黑屏闪烁。 */
   placeholderSrc: string;
-  /** 原始高分辨率地址（用于「查看原图」按需升级）。 */
-  originalSrc: string;
-  /** 是否存在比灯箱默认档更高清的原图可供按需加载。 */
-  hasOriginalUpgrade: boolean;
-  /** 当前计划是否已经指向原图档。 */
-  usingOriginal: boolean;
 }
 
 // 记录当前会话中已经加载完成的图片 URL（LRU 顺序），用于切图时零等待直出。
@@ -57,11 +51,10 @@ export function isImageLoaded(src: string): boolean {
 
 export function resolveFeedImagePlan(
   media: FeedMedia,
-  { preferFullRes = false, forceOriginal = false } = {},
+  { preferFullRes = false } = {},
 ): FeedImagePlan {
   const isVideo = media.type === "video";
   const thumbSrc = String(media.thumbUrl || "").trim();
-  const mediumSrc = isVideo ? "" : String(media.mediumUrl || "").trim();
   const fullSrc = isVideo ? "" : String(media.url || "").trim();
 
   if (isVideo) {
@@ -70,57 +63,29 @@ export function resolveFeedImagePlan(
       candidates,
       primarySrc: candidates[0] || "",
       placeholderSrc: "",
-      originalSrc: "",
-      hasOriginalUpgrade: false,
-      usingOriginal: false,
     };
   }
 
-  const hasDistinctOriginal = Boolean(mediumSrc && fullSrc && mediumSrc !== fullSrc);
-
   if (preferFullRes) {
-    // 显式点击「查看原图」或本会话中已完整载入过该原图时，直接走原图档。
-    const useOriginal = !hasDistinctOriginal || forceOriginal || isImageLoaded(fullSrc);
-    const candidates = useOriginal
-      ? uniqueUrls([fullSrc, mediumSrc, thumbSrc])
-      : uniqueUrls([mediumSrc, fullSrc, thumbSrc]);
+    const candidates = uniqueUrls([fullSrc, thumbSrc]);
     const primarySrc = candidates[0] || "";
-
-    // 只把已经在本会话加载完成的低清/中清图拿来垫底，避免在未加载过缩略图的画报场景里
-    // 同时发缩略图 + 大图双请求抢占小带宽服务器。
-    let placeholderSrc = "";
-    if (useOriginal && hasDistinctOriginal) {
-      if (isImageLoaded(mediumSrc)) {
-        placeholderSrc = mediumSrc;
-      } else if (isImageLoaded(thumbSrc)) {
-        placeholderSrc = thumbSrc;
-      }
-    } else if (thumbSrc && thumbSrc !== primarySrc && isImageLoaded(thumbSrc)) {
-      placeholderSrc = thumbSrc;
-    }
-
-    if (placeholderSrc === primarySrc) {
-      placeholderSrc = "";
-    }
-
+    // 只把已经在本会话加载完成的缩略图拿来垫底，避免在未加载过缩略图的画报场景里
+    // 同时发缩略图 + 原图双请求抢占带宽。
+    const placeholderSrc = thumbSrc && thumbSrc !== primarySrc && isImageLoaded(thumbSrc)
+      ? thumbSrc
+      : "";
     return {
       candidates,
       primarySrc,
       placeholderSrc,
-      originalSrc: fullSrc,
-      hasOriginalUpgrade: hasDistinctOriginal,
-      usingOriginal: useOriginal,
     };
   }
 
-  const candidates = uniqueUrls([thumbSrc, mediumSrc, fullSrc]);
+  const candidates = uniqueUrls([thumbSrc, fullSrc]);
   return {
     candidates,
     primarySrc: candidates[0] || "",
     placeholderSrc: "",
-    originalSrc: fullSrc,
-    hasOriginalUpgrade: hasDistinctOriginal,
-    usingOriginal: !thumbSrc && !mediumSrc && Boolean(fullSrc),
   };
 }
 

@@ -53,7 +53,6 @@ function hasPlatformInName(name: string, platform: FeedPlatform): boolean {
 
 export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps) {
   const [index, setIndex] = useState(startIndex);
-  const [originalRequested, setOriginalRequested] = useState<Record<string, boolean>>({});
   const [readySrc, setReadySrc] = useState("");
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const idol = findIdol(post.idolId);
@@ -62,22 +61,11 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
   const media = post.media;
   const safeIndex = Math.max(0, Math.min(index, Math.max(0, media.length - 1)));
   const current = media[safeIndex] || null;
-  const forceOriginal = Boolean(current?.url && originalRequested[current.url]);
-  const currentPlan = current
-    ? resolveFeedImagePlan(current, { preferFullRes: true, forceOriginal })
-    : null;
+  const currentPlan = current ? resolveFeedImagePlan(current, { preferFullRes: true }) : null;
   const currentReady = Boolean(
     currentPlan?.primarySrc && (
       readySrc === currentPlan.primarySrc || isImageLoaded(currentPlan.primarySrc)
     ),
-  );
-  const isOriginalLoaded = Boolean(
-    currentPlan?.originalSrc && (
-      readySrc === currentPlan.originalSrc || isImageLoaded(currentPlan.originalSrc)
-    ),
-  );
-  const isOriginalLoading = Boolean(
-    currentPlan?.hasOriginalUpgrade && currentPlan.usingOriginal && !isOriginalLoaded,
   );
   const saved = isFeedPostSaved(post.id);
   const liked = isFeedLiked(post.id);
@@ -91,7 +79,6 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
 
   useEffect(() => {
     setIndex(Math.max(0, Math.min(startIndex, Math.max(0, media.length - 1))));
-    setOriginalRequested({});
     setReadySrc("");
   }, [post.id, startIndex, media.length]);
 
@@ -104,8 +91,8 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
     if (media.length <= 1) {
       return;
     }
-    // 当前图就绪后立刻预加载相邻图（含下下张）；若当前图仍在拉取，则延迟一小段再启动
-    // 预加载，确保小带宽环境下当前视图始终独占最高优先级。
+    // 当前原图就绪后立刻预加载相邻原图（含下下张）；若仍在拉取则短暂延后，
+    // 确保小带宽环境下当前视图始终独占最高优先级。
     if (currentReady) {
       preloadFeedLightboxNeighbors(media, safeIndex, { includeSecondNext: true });
       return;
@@ -118,18 +105,7 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
 
   const handleImageReady = useCallback((loadedUrl: string) => {
     setReadySrc(loadedUrl);
-    if (current?.url && originalRequested[current.url] && loadedUrl !== current.url) {
-      // 原图拉取失败并回退到中大图/缩略图时，收起「原图加载中」状态，允许再次点击重试。
-      setOriginalRequested((prev) => {
-        if (!prev[current.url]) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[current.url];
-        return next;
-      });
-    }
-  }, [current?.url, originalRequested]);
+  }, []);
 
   useEffect(() => {
     const unlock = acquireScrollLock();
@@ -190,7 +166,6 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
               class="is-lightbox"
               eager
               preferFullRes
-              forceOriginal={forceOriginal}
               onImageReady={handleImageReady}
               autoPlayVideo
               alt={current.alt || `${displayName}画报`}
@@ -223,32 +198,6 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
                 {safeIndex + 1} / {media.length}
               </span>
             </>
-          ) : null}
-          {current && current.type !== "video" && currentPlan?.hasOriginalUpgrade ? (
-            isOriginalLoaded ? (
-              <span class="feed-lightbox-original is-done" aria-live="polite">
-                已载入原图
-              </span>
-            ) : isOriginalLoading ? (
-              <span class="feed-lightbox-original is-loading" role="status" aria-live="polite">
-                <span class="spinner" aria-hidden="true" />
-                原图加载中…
-              </span>
-            ) : (
-              <button
-                type="button"
-                class="feed-lightbox-original"
-                aria-label="查看原图"
-                onClick={() => {
-                  if (!current.url) {
-                    return;
-                  }
-                  setOriginalRequested((prev) => ({ ...prev, [current.url]: true }));
-                }}
-              >
-                查看原图
-              </button>
-            )
           ) : null}
         </div>
 

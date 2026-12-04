@@ -18,10 +18,8 @@ export interface FeedMediaProps {
   onClick?: () => void;
   alt?: string;
   eager?: boolean;
-  /** Lightbox 大图模式优先加载中大图（如微博 mw1024）或原图 url，失败时自动降级。 */
+  /** Lightbox 大图模式直接优先加载原图 url，失败时再回退到 thumbUrl。 */
   preferFullRes?: boolean;
-  /** 用户主动点击「查看原图」时强制优先加载最高清原始地址。 */
-  forceOriginal?: boolean;
   /** 目标图完成加载（或直接命中已解码缓存）后回调，供 Lightbox 触发相邻预加载。 */
   onImageReady?: (loadedSrc: string) => void;
   /** 时间轴内联播放：点击封面后原位切换播放器。 */
@@ -88,7 +86,6 @@ export function FeedMedia({
   alt,
   eager = false,
   preferFullRes = false,
-  forceOriginal = false,
   onImageReady,
   inlineVideo = false,
   videoKey,
@@ -96,9 +93,9 @@ export function FeedMedia({
   autoPlayVideo = false,
 }: FeedMediaProps) {
   const isVideo = media.type === "video";
-  const plan = resolveFeedImagePlan(media, { preferFullRes, forceOriginal });
+  const plan = resolveFeedImagePlan(media, { preferFullRes });
   const imageCandidates = plan.candidates;
-  const planIdentity = `${plan.primarySrc}|${media.streamUrl || ""}|${preferFullRes ? 1 : 0}|${forceOriginal ? 1 : 0}`;
+  const planIdentity = `${plan.primarySrc}|${media.streamUrl || ""}|${preferFullRes ? 1 : 0}`;
 
   const [stateIdentity, setStateIdentity] = useState(planIdentity);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -113,7 +110,7 @@ export function FeedMedia({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const keyedVideo = inlineVideo && Boolean(videoKey);
 
-  // 切图或切换「查看原图」当帧立刻按新计划从第 0 个候选开始，避免 1 帧旧索引串台。
+  // 切图当帧立刻按新计划从第 0 个候选开始，避免 1 帧旧索引串台。
   const stateFresh = stateIdentity === planIdentity;
   const effectiveCandidateIndex = stateFresh ? candidateIndex : 0;
   const effectiveRetrying = stateFresh ? retrying : false;
@@ -177,7 +174,7 @@ export function FeedMedia({
   };
 
   const handleImageError = () => {
-    // 优先切换备用地址（如原图回退到中大图/缩略图），再进行一次短暂自动重试。
+    // 优先切换备用地址（如原图回退到缩略图），再进行一次短暂自动重试。
     if (effectiveCandidateIndex + 1 < imageCandidates.length) {
       setStateIdentity(planIdentity);
       setCandidateIndex(effectiveCandidateIndex + 1);
