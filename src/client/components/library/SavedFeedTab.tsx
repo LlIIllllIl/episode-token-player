@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
-import { ExternalLink, Heart, Trash2 } from "lucide-preact";
+import { ExternalLink, Star, Trash2 } from "lucide-preact";
+import "../../styles/feed.css";
 import { feedPostDisplayName } from "../../stores/feed";
 import { removeSavedFeedPost, savedFeedPosts } from "../../stores/journal";
 import { setRoute } from "../../stores/router";
@@ -18,24 +19,26 @@ export function SavedFeedTab() {
         <p class="library-status" role="status" aria-live="polite">
           {posts.length > 0 ? `${posts.length} 条已收藏动态` : "收藏的偶像动态会留在这里"}
         </p>
-        <div class="library-toolbar-actions">
-          <button
-            type="button"
-            class="btn btn-ghost"
-            onClick={() => setRoute("feed")}
-          >
-            去动态流
-          </button>
-        </div>
+        {posts.length > 0 ? (
+          <div class="library-toolbar-actions">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              onClick={() => setRoute("feed")}
+            >
+              去动态流
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {posts.length === 0 ? (
         <div class="empty-state library-empty">
           <span class="empty-icon" aria-hidden="true">
-            <Heart size={26} strokeWidth={1.5} />
+            <Star size={26} strokeWidth={1.5} />
           </span>
           <strong>还没有收藏动态</strong>
-          <span>在动态流点亮爱心，想反复看的营业瞬间就会收进手账。</span>
+          <span>在动态流点亮星标「收藏」，想反复看的营业瞬间就会收进手账。</span>
           <button type="button" class="btn btn-ghost" onClick={() => setRoute("feed")}>
             打开动态流
           </button>

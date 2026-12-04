@@ -6,6 +6,7 @@ import {
   RadioTower,
   Settings2,
 } from "lucide-preact";
+import "../../styles/feed.css";
 import {
   feedDisplayPosts,
   feedHasMore,
@@ -93,7 +94,8 @@ export function IdolFeedView() {
         <div class="feed-head-copy">
           <p class="eyebrow feed-eyebrow">
             <span>IDOL SOCIAL FEED</span>
-            <span class="feed-eyebrow-date">· 0917 × 0327</span>
+            <span class="feed-eyebrow-sep" aria-hidden="true">·</span>
+            <span class="feed-eyebrow-date">0917 × 0327</span>
           </p>
           <div class="feed-title-row">
             <h1 class="type-title-lg">星光动态志</h1>

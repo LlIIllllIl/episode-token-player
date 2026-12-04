@@ -1,5 +1,6 @@
 import { useEffect } from "preact/hooks";
 import { ChevronRight, KeyRound, Sparkles } from "lucide-preact";
+import "../../styles/concert.css";
 import { LightstickIcon } from "../icons";
 import {
   concertTab,

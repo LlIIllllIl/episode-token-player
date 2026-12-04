@@ -167,7 +167,6 @@ export function FeedMedia({
         />
       ) : (
         <span class="feed-video-fallback" role="img" aria-label={`${idolName} 的视频封面暂缺`}>
-          <PlatformMark platform={badgePlatform} size={22} />
           <small>{idolName} 的视频</small>
         </span>
       )}

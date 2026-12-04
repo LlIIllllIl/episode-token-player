@@ -6,18 +6,10 @@ import {
   ChevronRight,
   Coffee,
   Download,
-  Heart,
   Leaf,
   Lock,
-  Megaphone,
-  Mic,
-  Moon,
-  Music2,
-  PenLine,
   Sparkles,
   Star,
-  StickyNote,
-  Sun,
   Ticket,
   Trash2,
   Upload,
@@ -45,29 +37,14 @@ import { setRoute } from "../../stores/router";
 import { openSheet } from "../../stores/sheets";
 import { dispatchBurst, showToast } from "../../stores/ui";
 import { formatMediaTime, formatTicketDate, localDateKey } from "../../utils/time";
-import { LightstickIcon } from "../icons";
 import { Button } from "../primitives/Button";
 import { FoilCard } from "../primitives/FoilCard";
-import type { BadgeId, FanMood, FanTicket } from "../../types";
+import { VaultBadgeGrid } from "../primitives/VaultBadgeGrid";
+import type { FanMood, FanTicket } from "../../types";
 
-type BadgeIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
+type MoodIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
-const BADGE_ICONS: Record<BadgeId, BadgeIcon> = {
-  "sanctuary-first": Ticket,
-  "volt-triple": Zap,
-  "dawn-watch": Moon,
-  "led-banner": Megaphone,
-  "daily-oracle": Sun,
-  "theater-expert": Mic,
-  "ticket-crafter": PenLine,
-  "star-code": Star,
-  "high-energy-note": StickyNote,
-  "lightstick-wave": LightstickIcon,
-  "lyric-master": Music2,
-  "feed-collector": Bookmark,
-};
-
-const MOOD_ICONS: Record<FanMood, BadgeIcon> = {
+const MOOD_ICONS: Record<FanMood, MoodIcon> = {
   volt: Zap,
   coffee: Coffee,
   leaf: Leaf,
@@ -397,31 +374,7 @@ export function JournalTicketsTab() {
           </span>
         </div>
         <p class="vault-wall-sub">搜索暗号、深夜追剧、双宝互动与企划馆玩法，都会在这里点亮星章。</p>
-        <div class="vault-badge-grid" role="list" aria-label="Vault 星章">
-          {BADGE_DEFINITIONS.map((badge) => {
-            const lit = unlocked.has(badge.id);
-            const Icon = BADGE_ICONS[badge.id];
-            return (
-              <div
-                key={badge.id}
-                class={`vault-badge${lit ? " is-unlocked" : ""}`}
-                role="listitem"
-                aria-label={`${badge.name}，${lit ? "已点亮" : badge.hint}`}
-              >
-                <span class="vault-badge-icon" aria-hidden="true">
-                  <Icon size={20} strokeWidth={1.5} />
-                  {lit ? null : (
-                    <span class="vault-badge-lock">
-                      <Lock size={9} strokeWidth={1.8} />
-                    </span>
-                  )}
-                </span>
-                <strong>{badge.name}</strong>
-                <small>{lit ? "已点亮" : badge.hint}</small>
-              </div>
-            );
-          })}
-        </div>
+        <VaultBadgeGrid unlockedIds={unlocked} ariaLabel="Vault 星章" />
       </section>
 
       <section class="journal-manage" aria-labelledby="journal-manage-title">
@@ -457,7 +410,7 @@ export function JournalTicketsTab() {
           }}
         />
         <div class="journal-manage-mini">
-          <span><Heart size={13} strokeWidth={1.5} aria-hidden="true" /> 收藏动态随 JSON 一起备份</span>
+          <span><Star size={13} strokeWidth={1.5} aria-hidden="true" /> 收藏动态随 JSON 一起备份</span>
           <span><Bookmark size={13} strokeWidth={1.5} aria-hidden="true" /> 徽章解锁后永久留在本机</span>
         </div>
       </section>

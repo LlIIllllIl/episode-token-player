@@ -123,6 +123,7 @@ export function EraConsoleSheet() {
                 type="button"
                 aria-pressed={checked ? "true" : "false"}
                 class="era-option"
+                data-era-preview={option.id}
                 style={{ "--era-swatch": option.swatch } as Record<string, string>}
                 onClick={() => handleEraChange(option.id)}
               >
@@ -156,7 +157,7 @@ export function EraConsoleSheet() {
           <div class="switch-row">
             <span class="switch-copy">
               <strong>聚光灯与粒子动效</strong>
-              <small>稍后关闭：星光粒子、票根反光与 Era 扫光。</small>
+              <small>关闭后将停用星光粒子、票根反光与 Era 扫光。</small>
             </span>
             <button
               type="button"

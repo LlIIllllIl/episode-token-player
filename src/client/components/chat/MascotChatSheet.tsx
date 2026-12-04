@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import "../../styles/chat.css";
 import {
   ImagePlus,
   Send,

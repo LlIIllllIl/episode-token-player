@@ -118,14 +118,22 @@ export function StageHero() {
               <strong>{idol.mascotName}</strong>
               <span>{idol.theme.badgeText}</span>
             </figcaption>
-            {bubble?.idolId === idol.id ? (
-              <span class="hero-bubble" role="status" aria-live="polite">
-                {bubble.text}
-              </span>
-            ) : null}
           </figure>
         ))}
       </div>
+
+      {bubble ? (
+        <p
+          class="hero-bubble"
+          role="status"
+          aria-live="polite"
+          style={{
+            "--idol-glow": mascots.find((idol) => idol.id === bubble.idolId)?.theme.accentColor || "var(--accent-foil)",
+          } as Record<string, string>}
+        >
+          {bubble.text}
+        </p>
+      ) : null}
     </section>
   );
 }

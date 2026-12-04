@@ -1,3 +1,4 @@
+import "../../styles/library.css";
 import { closeTicketPreview, ticketPreview } from "../../stores/journal";
 import { BottomSheet } from "../primitives/BottomSheet";
 import { Button } from "../primitives/Button";

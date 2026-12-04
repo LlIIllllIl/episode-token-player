@@ -66,6 +66,17 @@
   --shadow-card: 0 18px 48px rgba(0, 0, 0, 0.32);
   --shadow-sheet: 0 -18px 60px rgba(0, 0, 0, 0.46);
   --focus-ring: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-foil);
+
+  /* ---------- Always-dark stage tokens (Oracle / Lightstick / LED / Video) ---------- */
+  --stage-surface: #0c0814;
+  --stage-surface-raised: #1c142c;
+  --stage-ink-primary: #f7f1f8;
+  --stage-ink-secondary: rgba(247, 241, 248, 0.8);
+  --stage-ink-muted: rgba(247, 241, 248, 0.58);
+  --stage-accent-foil: #e8c988;
+  --stage-accent-secondary: #c4b5fd;
+  --stage-line: rgba(255, 255, 255, 0.14);
+  --stage-pill-bg: rgba(255, 255, 255, 0.08);
 }
 
 /* ---------- Era 1 · editorial（默认 · 奶油手账） ---------- */

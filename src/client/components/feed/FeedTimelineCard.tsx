@@ -31,6 +31,14 @@ export interface FeedTimelineCardProps {
   onOpenMedia: (index: number) => void;
 }
 
+function extraHashtags(text: string, hashtags: string[]): string[] {
+  const lower = String(text || "").toLowerCase();
+  return hashtags.filter((tag) => {
+    const clean = String(tag || "").trim().toLowerCase();
+    return clean.length > 0 && !lower.includes(`#${clean}`);
+  });
+}
+
 export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
   const idol = findIdol(post.idolId);
   const displayName = feedPostDisplayName(post);
@@ -40,6 +48,7 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
   const likeCount = feedLikeCount(post);
   const longText = post.textContent.length > 110 || post.textContent.split("\n").length > 5;
   const originalUrl = safeExternalUrl(post.originalUrl);
+  const trailingHashtags = extraHashtags(post.textContent, post.hashtags);
   const media = post.media.slice(0, 9);
   const mediaClass = media.length === 1
     ? "is-single"
@@ -114,9 +123,9 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
           </button>
         ) : null}
 
-        {post.hashtags.length > 0 ? (
+        {trailingHashtags.length > 0 ? (
           <div class="feed-hashtags" aria-label="话题标签">
-            {post.hashtags.slice(0, 6).map((tag) => (
+            {trailingHashtags.slice(0, 6).map((tag) => (
               <button
                 key={tag}
                 type="button"

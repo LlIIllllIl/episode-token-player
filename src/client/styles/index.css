@@ -7,8 +7,3 @@
 @import "./navigation.css" layer(components);
 @import "./auth.css" layer(views);
 @import "./stage.css" layer(views);
-@import "./feed.css" layer(views);
-@import "./concert.css" layer(views);
-@import "./player.css" layer(views);
-@import "./library.css" layer(views);
-@import "./chat.css" layer(views);

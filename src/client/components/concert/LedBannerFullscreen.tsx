@@ -76,7 +76,7 @@ export function LedBannerFullscreen() {
   const duration = SPEED_SECONDS[speed];
   const layer = (
     <div
-      class={`led-fullscreen is-${color}${rotated ? " is-rotated" : ""}${speed === "still" ? " is-still" : ""}`}
+      class={`led-fullscreen is-${color}${rotated ? " is-rotated" : ""}${speed === "still" ? " is-still" : ""}${controlsVisible ? " has-controls" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label="全屏应援灯牌"

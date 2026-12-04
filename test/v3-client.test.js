@@ -1482,3 +1482,38 @@ test("v3 宽屏桌面端适配：顶栏导航、剧场分栏、弹窗抽屉与�
   assert.match(playerStoreSource, /export function toggleMute\(/);
   assert.match(playerStoreSource, /export function setPlayerVolume\(/);
 });
+
+test("v3 视觉与架构回归：恒暗舞台令牌、统一 Vault 星章墙、按路由 CSS 拆包与续播条解耦", () => {
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+
+  const tokens = read("styles/tokens.css");
+  for (const token of ["--stage-surface", "--stage-ink-primary", "--stage-ink-secondary", "--stage-accent-foil"]) {
+    assert.ok(tokens.includes(token), `tokens.css 必须定义恒暗舞台令牌 ${token}`);
+  }
+
+  const concertCss = read("styles/concert.css");
+  assert.match(concertCss, /\.oracle-wish\s*\{[^}]*color:\s*var\(--stage-ink-primary\)/);
+  assert.match(concertCss, /\.lightstick-tap-copy strong\s*\{[^}]*color:\s*var\(--stage-ink-primary\)/);
+
+  const vaultSheet = read("components/concert/TheVaultSheet.tsx");
+  const journalTab = read("components/library/JournalTicketsTab.tsx");
+  assert.match(vaultSheet, /<VaultBadgeGrid\b/);
+  assert.match(journalTab, /<VaultBadgeGrid\b/);
+  assert.doesNotMatch(vaultSheet, /BADGE_ICONS/);
+  assert.doesNotMatch(journalTab, /BADGE_ICONS/);
+
+  const indexCss = read("styles/index.css");
+  for (const splitFile of ["feed.css", "concert.css", "player.css", "library.css", "chat.css"]) {
+    assert.equal(indexCss.includes(splitFile), false, `index.css 不应全量同步引入 ${splitFile}`);
+    const cssText = read(`styles/${splitFile}`);
+    assert.match(cssText, /@layer views\s*\{/, `${splitFile} 必须包裹在 @layer views 中保持层叠顺序`);
+  }
+
+  const surface = read("components/player/TheaterVideoSurface.tsx");
+  const playerView = read("components/player/PlayerView.tsx");
+  assert.doesNotMatch(surface, /<ResumePrompt\b/, "续播提示不得叠压视频控制栏");
+  assert.match(playerView, /<ResumePrompt\b/, "续播提示应在视频画布下方独立渲染");
+
+  const savedTab = read("components/library/SavedFeedTab.tsx");
+  assert.doesNotMatch(savedTab, /点亮爱心/, "收藏空态文案不得误导用户去点点赞爱心");
+});

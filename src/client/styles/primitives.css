@@ -257,12 +257,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 22px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 0 9px;
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   border: 1px solid var(--border-hairline);
   color: var(--ink-secondary);
   background: color-mix(in srgb, var(--bg-surface-2) 72%, transparent);
@@ -298,12 +298,37 @@
 .field {
   display: grid;
   gap: 6px;
+  align-content: end;
+  min-width: 0;
 }
 
 .field-label {
   font-size: var(--text-caption);
   color: var(--ink-muted);
   letter-spacing: 0.04em;
+  line-height: 1.35;
+}
+
+/* 共享表单网格：双列底部对齐，三列在窄屏自动折为「首项通栏 + 下行双列」避免挤压折字。 */
+.feed-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+}
+
+.feed-form-row:has(> :nth-child(3)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 480px) {
+  .feed-form-row:has(> :nth-child(3)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .feed-form-row:has(> :nth-child(3)) > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .input,
@@ -450,18 +475,19 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--ink-secondary);
+  background: var(--ink-muted);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
   transition: transform 220ms var(--ease-out), background-color 180ms ease;
 }
 
 .switch[aria-checked="true"]::before {
-  background: color-mix(in srgb, var(--accent-primary) 42%, var(--bg-surface-2));
-  border-color: var(--border-strong);
+  background: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 78%, var(--ink-primary));
 }
 
 .switch[aria-checked="true"]::after {
   transform: translateX(20px);
-  background: var(--accent-foil);
+  background: var(--ink-on-accent);
 }
 
 /* ---------- Bottom sheet ---------- */
@@ -611,7 +637,7 @@
 /* ---------- Toast ---------- */
 .toast-host {
   position: fixed;
-  top: calc(var(--safe-top) + 12px);
+  top: calc(var(--safe-top) + var(--topbar-height) + 8px);
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--z-toast);
@@ -927,8 +953,8 @@
 
 .announcement-footnote {
   text-align: center;
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  letter-spacing: 0.06em;
   color: var(--ink-muted);
 }
 
@@ -984,9 +1010,117 @@
 }
 
 .action-menu-copy small {
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 11.5px;
+  line-height: 1.45;
   color: var(--ink-muted);
+}
+
+/* ---------- Unified Vault Badge Grid ---------- */
+.vault-badge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 340px) {
+  .vault-badge-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.vault-badge {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 5px;
+  min-height: 114px;
+  padding: 11px 6px 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--bg-surface-2) 60%, transparent);
+  text-align: center;
+  opacity: 0.72;
+}
+
+.vault-badge.is-unlocked {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--accent-foil) 38%, transparent);
+  background:
+    radial-gradient(90% 70% at 50% 10%, color-mix(in srgb, var(--accent-foil) 12%, transparent), transparent 70%),
+    color-mix(in srgb, var(--bg-surface-2) 72%, var(--bg-surface-1));
+}
+
+.vault-badge-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface-1);
+  color: var(--ink-muted);
+}
+
+.vault-badge.is-unlocked .vault-badge-icon {
+  border-color: color-mix(in srgb, var(--accent-foil) 44%, transparent);
+  color: var(--accent-foil);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent-foil) 18%, transparent);
+}
+
+.vault-badge-lock {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-muted);
+}
+
+.vault-badge strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-secondary);
+}
+
+.vault-badge.is-unlocked strong {
+  color: var(--ink-primary);
+}
+
+.vault-badge small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  line-height: 1.38;
+}
+
+@media (min-width: 640px) {
+  .vault-badge-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .vault-badge {
+    min-height: 122px;
+    padding: 12px 8px 10px;
+  }
+
+  .vault-badge strong {
+    font-size: 12px;
+  }
+
+  .vault-badge small {
+    font-size: 11px;
+  }
 }
 
 .action-menu-item.is-danger .action-menu-icon,

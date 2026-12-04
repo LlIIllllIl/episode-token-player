@@ -1,20 +1,5 @@
 import { useState } from "preact/hooks";
-import {
-  Bookmark,
-  Hash,
-  Lightbulb,
-  Lock,
-  Megaphone,
-  Moon,
-  Music,
-  PenLine,
-  Sparkles,
-  StickyNote,
-  Sun,
-  Theater,
-  Zap,
-} from "lucide-preact";
-import type { ComponentType } from "preact";
+import "../../styles/concert.css";
 import { BADGE_DEFINITIONS } from "../../config/fanContent";
 import { setActiveLibraryTab } from "../../stores/library";
 import { unlockedBadgeIds } from "../../stores/journal";
@@ -27,24 +12,7 @@ import {
 } from "../../stores/concert";
 import { BottomSheet } from "../primitives/BottomSheet";
 import { Button } from "../primitives/Button";
-import type { BadgeId } from "../../types";
-
-type BadgeIcon = ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: boolean }>;
-
-const BADGE_ICONS: Record<BadgeId, BadgeIcon> = {
-  "sanctuary-first": Sparkles,
-  "volt-triple": Zap,
-  "dawn-watch": Moon,
-  "led-banner": Megaphone,
-  "daily-oracle": Sun,
-  "theater-expert": Theater,
-  "ticket-crafter": PenLine,
-  "star-code": Hash,
-  "high-energy-note": StickyNote,
-  "lightstick-wave": Lightbulb,
-  "lyric-master": Music,
-  "feed-collector": Bookmark,
-};
+import { VaultBadgeGrid } from "../primitives/VaultBadgeGrid";
 
 export function TheVaultSheet() {
   const open = isSheetOpen("vault");
@@ -92,31 +60,7 @@ export function TheVaultSheet() {
         <p>搜索暗号、追剧票根、双宝互动与企划馆玩法，都会在这里点亮星章。</p>
       </div>
 
-      <div class="vault-sheet-grid" role="list" aria-label="Vault 十二星章">
-        {BADGE_DEFINITIONS.map((badge) => {
-          const lit = unlocked.has(badge.id);
-          const Icon = BADGE_ICONS[badge.id];
-          return (
-            <div
-              key={badge.id}
-              class={`vault-sheet-badge${lit ? " is-unlocked" : ""}`}
-              role="listitem"
-              aria-label={`${badge.name}，${lit ? "已点亮" : badge.hint}`}
-            >
-              <span class="vault-sheet-badge-icon" aria-hidden="true">
-                <Icon size={20} strokeWidth={1.5} aria-hidden={true} />
-                {lit ? null : (
-                  <span class="vault-sheet-lock">
-                    <Lock size={9} strokeWidth={1.8} />
-                  </span>
-                )}
-              </span>
-              <strong>{badge.name}</strong>
-              <small>{lit ? "已点亮" : badge.hint}</small>
-            </div>
-          );
-        })}
-      </div>
+      <VaultBadgeGrid unlockedIds={unlocked} ariaLabel="Vault 十二星章" />
 
       {result ? (
         <div class={`vault-secret-letter${result.ok ? " is-open" : " is-wrong"}`} role="status" aria-live="polite">

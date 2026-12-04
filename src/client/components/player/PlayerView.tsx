@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import "../../styles/player.css";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -56,6 +57,7 @@ import {
 import { companionGlow } from "../../stores/companion";
 import { setRoute } from "../../stores/router";
 import { TheaterVideoSurface } from "./TheaterVideoSurface";
+import { ResumePrompt } from "./ResumePrompt";
 import { EpisodePanel } from "./EpisodePanel";
 import { CompanionPanel } from "./CompanionPanel";
 
@@ -198,6 +200,8 @@ export function PlayerView() {
             <TheaterVideoSurface />
           </div>
 
+          <ResumePrompt />
+
           {error ? (
             <section class="player-error-card" role="alert">
               <span class="player-error-icon" aria-hidden="true">
@@ -288,11 +292,13 @@ export function PlayerView() {
                   <button
                     type="button"
                     class="player-action-btn"
+                    aria-label="跳片头 90 秒"
                     disabled={!canSeekNow || iframe}
                     onClick={skipIntro}
                   >
-                    <FastForward size={16} strokeWidth={1.5} aria-hidden="true" />
-                    跳片头 +90s
+                    <FastForward size={15} strokeWidth={1.5} aria-hidden="true" />
+                    <span class="player-action-label-full">跳片头 +90s</span>
+                    <span class="player-action-label-short">+90s</span>
                   </button>
                   <button
                     type="button"

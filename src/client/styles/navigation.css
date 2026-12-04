@@ -56,8 +56,8 @@
 }
 
 .brand-switch .brand-eyebrow {
-  font-size: 9px;
-  letter-spacing: 0.2em;
+  font-size: 10px;
+  letter-spacing: 0.16em;
   color: var(--accent-foil);
   text-transform: uppercase;
   line-height: 1.2;
@@ -87,9 +87,42 @@
 }
 
 .topbar-action-label,
-.topbar-era-dot,
-.topbar-mascot-badge {
+.topbar-era-dot {
   display: none;
+}
+
+/* 移动端与平板顶栏也直接展示吉祥物徽章，替代右下角悬浮球避免遮挡卡片与链接。 */
+.topbar-action-btn.is-chat:has(.topbar-mascot-badge) .topbar-chat-icon {
+  display: none;
+}
+
+.topbar-mascot-badge {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-1);
+  overflow: visible;
+}
+
+.topbar-mascot-badge img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.topbar-mascot-online {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-ok);
+  border: 1.5px solid var(--bg-surface-1);
 }
 
 /* ---------- Main content ---------- */
@@ -160,8 +193,8 @@
   min-width: 64px;
   min-height: 48px;
   color: var(--ink-muted);
-  font-size: 10px;
-  letter-spacing: 0.04em;
+  font-size: 11px;
+  letter-spacing: 0.03em;
   transition: color var(--dur-press) ease;
 }
 
@@ -196,31 +229,9 @@
 }
 
 /* ---------- Floating companion orb ---------- */
+/* 全站顶栏均已常驻带吉祥物徽章的 AI 搭子入口，隐藏固定悬浮球避免遮挡卡片与链接。 */
 .companion-orb {
-  position: fixed;
-  right: max(14px, calc((100vw - var(--mobile-max-width)) / 2 + 14px));
-  bottom: calc(var(--safe-bottom) + var(--tabbar-height) + 16px);
-  z-index: var(--z-chrome);
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34), 0 0 14px color-mix(in srgb, var(--accent-primary) 16%, transparent);
-  display: grid;
-  place-items: center;
-  color: var(--accent-foil);
-  transition: transform var(--dur-press) ease;
-}
-
-.companion-orb.is-hidden {
   display: none;
-}
-
-.companion-orb:active {
-  transform: scale(0.94);
 }
 
 /* ---------- Era console ---------- */
@@ -240,7 +251,7 @@
   display: grid;
   gap: 4px;
   align-content: center;
-  min-height: 84px;
+  min-height: 88px;
   padding: var(--space-3);
   text-align: left;
   border-radius: var(--radius-md);
@@ -248,16 +259,51 @@
   background: var(--bg-surface-2);
   color: var(--ink-secondary);
   overflow: hidden;
+  isolation: isolate;
 }
 
 .era-option::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, var(--era-swatch), transparent 70%);
-  opacity: 0.26;
+  z-index: -1;
+  background: linear-gradient(135deg, var(--era-swatch), transparent 72%);
+  opacity: 0.24;
   pointer-events: none;
 }
+
+/* 每张时代卡片按自身真实的浅/深色调预览，一眼分辨浅色纸本与深色黑胶主题。 */
+.era-option[data-era-preview="editorial"] {
+  background: #fffdf9;
+  border-color: rgba(42, 36, 43, 0.16);
+}
+
+.era-option[data-era-preview="editorial"] .era-name { color: #2a242b; }
+.era-option[data-era-preview="editorial"] .era-sub { color: #5c525e; }
+
+.era-option[data-era-preview="romanova"] {
+  background: #fff7f8;
+  border-color: rgba(190, 56, 102, 0.22);
+}
+
+.era-option[data-era-preview="romanova"] .era-name { color: #2f1f26; }
+.era-option[data-era-preview="romanova"] .era-sub { color: #644853; }
+
+.era-option[data-era-preview="starlight"] {
+  background: linear-gradient(155deg, #211f30, #14151e);
+  border-color: rgba(232, 122, 158, 0.3);
+}
+
+.era-option[data-era-preview="starlight"] .era-name { color: #f4f0ea; }
+.era-option[data-era-preview="starlight"] .era-sub { color: rgba(244, 240, 234, 0.72); }
+
+.era-option[data-era-preview="sanctuary"] {
+  background: linear-gradient(155deg, #19263a, #0f1622);
+  border-color: rgba(126, 182, 236, 0.3);
+}
+
+.era-option[data-era-preview="sanctuary"] .era-name { color: #eef3fa; }
+.era-option[data-era-preview="sanctuary"] .era-sub { color: rgba(238, 243, 250, 0.72); }
 
 .era-option .era-name {
   font-family: var(--font-display);
@@ -267,14 +313,15 @@
 }
 
 .era-option .era-sub {
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  line-height: 1.35;
   color: var(--ink-muted);
 }
 
 .era-option[aria-pressed="true"] {
-  border-color: var(--border-strong);
-  box-shadow: inset 0 0 0 1px var(--border-strong), 0 0 24px color-mix(in srgb, var(--era-swatch) 20%, transparent);
+  border-color: var(--era-swatch, var(--border-strong));
+  box-shadow: inset 0 0 0 1.5px var(--era-swatch, var(--border-strong)), 0 6px 20px color-mix(in srgb, var(--era-swatch) 24%, transparent);
 }
 
 .era-option[aria-pressed="true"]::after {
@@ -282,11 +329,11 @@
   position: absolute;
   top: 10px;
   right: 10px;
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--accent-foil);
-  box-shadow: 0 0 8px var(--accent-foil);
+  background: var(--era-swatch, var(--accent-foil));
+  box-shadow: 0 0 8px var(--era-swatch, var(--accent-foil));
 }
 
 .era-note {
@@ -320,14 +367,15 @@
 .state-chip {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
   background: var(--bg-surface-2);
   color: var(--ink-muted);
-  font-size: 10px;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  letter-spacing: 0.04em;
   white-space: nowrap;
 }
 
@@ -400,17 +448,18 @@
 
   .topbar-inner {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-4);
+    gap: var(--space-3);
     width: 100%;
     max-width: var(--desktop-max-width);
     margin: 0 auto;
-    padding: 0 var(--space-6);
+    padding: 0 var(--space-4);
   }
 
   .brand-switch {
     justify-self: start;
+    flex-shrink: 0;
     border-radius: var(--radius-pill);
     padding: 4px 10px 4px 4px;
     transition: background-color var(--dur-press) ease;
@@ -424,7 +473,7 @@
     justify-self: center;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     padding: 4px;
     border-radius: var(--radius-pill);
     border: 1px solid var(--border-hairline);
@@ -436,12 +485,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
+    gap: 6px;
     min-height: 38px;
-    padding: 0 15px;
+    padding: 0 12px;
     border-radius: var(--radius-pill);
     color: var(--ink-muted);
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 500;
     letter-spacing: 0.02em;
     white-space: nowrap;
@@ -497,7 +546,13 @@
 
 @media (min-width: 1024px) {
   .topbar-inner {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: var(--space-4);
     padding: 0 var(--space-8);
+  }
+
+  .topbar-nav {
+    gap: 4px;
   }
 
   .topbar-nav-item {
@@ -544,46 +599,23 @@
     padding-left: 8px;
   }
 
-  .topbar-action-btn.is-chat:has(.topbar-mascot-badge) .topbar-chat-icon {
-    display: none;
-  }
-
   .topbar-mascot-badge {
-    position: relative;
-    display: inline-grid;
-    place-items: center;
     width: 26px;
     height: 26px;
-    border-radius: 50%;
-    border: 1px solid var(--border-hairline);
-    background: var(--bg-surface-1);
-    overflow: visible;
   }
 
   .topbar-mascot-badge img {
     width: 22px;
     height: 22px;
-    object-fit: contain;
   }
 
   .topbar-mascot-online {
-    position: absolute;
-    right: -1px;
-    bottom: -1px;
     width: 7px;
     height: 7px;
-    border-radius: 50%;
-    background: var(--status-ok);
-    border: 1.5px solid var(--bg-surface-1);
   }
 
   .view-container {
     padding: var(--space-6) var(--space-8) 48px;
-  }
-
-  /* 桌面端顶栏已常驻带吉祥物徽章的 AI 搭子入口，隐藏右下角悬浮球以免遮挡卡片与星章。 */
-  .companion-orb {
-    display: none;
   }
 }
 
@@ -609,8 +641,8 @@
   }
 
   .era-option:hover {
-    border-color: var(--border-strong);
-    background: color-mix(in srgb, var(--bg-surface-2) 70%, var(--bg-surface-1));
+    border-color: var(--era-swatch, var(--border-strong));
+    filter: brightness(1.03);
   }
 }
 

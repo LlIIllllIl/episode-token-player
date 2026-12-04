@@ -3,6 +3,8 @@
    Mobile-first: 375×812 / 430×932，所有主操作热区 ≥ 44×44。
    ============================================================ */
 
+@layer views {
+
 .feed-view {
   --feed-line: var(--border-hairline);
   --feed-line-strong: var(--border-strong);
@@ -35,11 +37,21 @@
   gap: 4px;
 }
 
-/* 日期徽记保持完整，窄屏只允许在标题短语与日期之间换行。 */
+/* 日期徽记保持完整，窄屏换行时自动隐藏分隔点避免行首孤立圆点。 */
 .feed-eyebrow {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 6px;
+  gap: 2px 6px;
+}
+
+.feed-eyebrow-sep {
+  display: none;
+}
+
+@media (min-width: 440px) {
+  .feed-eyebrow-sep {
+    display: inline;
+  }
 }
 
 .feed-eyebrow-date {
@@ -579,10 +591,10 @@ button.feed-rich-tag:focus-visible {
 
 /* 多块富文本不能用 -webkit-line-clamp，改用高度裁切 + 底部渐隐。 */
 .feed-card-text.is-clamped {
-  max-height: calc(1.68em * 5.2);
+  max-height: calc(1.68em * 5);
   overflow: hidden;
-  mask-image: linear-gradient(to bottom, #000 72%, transparent);
-  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
+  mask-image: linear-gradient(to bottom, #000 58%, transparent 98%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 98%);
 }
 
 .feed-text-toggle {
@@ -813,19 +825,20 @@ button.feed-rich-tag:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 4px;
   width: 100%;
   height: 100%;
   min-height: 150px;
-  padding: 18px;
+  padding: 18px 16px 14px;
   color: var(--ink-secondary);
   text-align: center;
 }
 
 .feed-video-fallback small {
-  color: var(--ink-muted);
-  font-size: 11px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .feed-video-play {
@@ -974,17 +987,26 @@ button.feed-rich-tag:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   min-height: var(--touch-target);
-  min-width: var(--touch-target);
-  padding: 0 9px;
+  min-width: 0;
+  padding: 0 5px;
   flex: 1;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-muted);
   font-size: 12px;
+  white-space: nowrap;
   text-decoration: none;
+}
+
+@media (max-width: 400px) {
+  .feed-action-btn {
+    font-size: 11.5px;
+    gap: 3px;
+    padding: 0 3px;
+  }
 }
 
 .feed-action-btn.is-active {
@@ -1544,16 +1566,6 @@ button.feed-rich-tag:focus-visible {
   font-weight: 600;
 }
 
-.feed-form-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.feed-form-row:has(> :nth-child(3)) {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .feed-manage-textarea-sm {
   min-height: 74px;
 }
@@ -1686,7 +1698,7 @@ button.feed-rich-tag:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-muted);
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .feed-source-state.is-ok {
@@ -1706,7 +1718,7 @@ button.feed-rich-tag:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--status-danger);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .feed-source-actions {
@@ -2295,3 +2307,5 @@ button.feed-rich-tag:focus-visible {
     transition: none !important;
   }
 }
+
+} /* end @layer views */

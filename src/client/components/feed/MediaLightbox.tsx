@@ -46,6 +46,11 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
   const liked = isFeedLiked(post.id);
   const likeCount = feedLikeCount(post);
   const originalUrl = safeExternalUrl(post.originalUrl);
+  const lowerText = String(post.textContent || "").toLowerCase();
+  const trailingHashtags = post.hashtags.filter((tag) => {
+    const clean = String(tag || "").trim().toLowerCase();
+    return clean.length > 0 && !lowerText.includes(`#${clean}`);
+  });
 
   useEffect(() => {
     setIndex(Math.max(0, Math.min(startIndex, Math.max(0, media.length - 1))));
@@ -147,8 +152,8 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
 
         <div class="feed-lightbox-copy">
           <FeedRichText text={post.textContent} class="feed-lightbox-text" />
-          {post.hashtags.length > 0 ? (
-            <p class="feed-lightbox-hashtags">{post.hashtags.map((tag) => `#${tag}`).join("  ")}</p>
+          {trailingHashtags.length > 0 ? (
+            <p class="feed-lightbox-hashtags">{trailingHashtags.map((tag) => `#${tag}`).join("  ")}</p>
           ) : null}
           {post.locationLabel ? <p class="feed-lightbox-location">{post.locationLabel}</p> : null}
 

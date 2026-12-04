@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
 import { attachVideoElement, detachVideoElement, iframeSrc, isBuffering, mediaEpoch, playerError, playerReady, surfaceMode } from "../../stores/player";
 import { AutoplayCountdown } from "./AutoplayCountdown";
-import { ResumePrompt } from "./ResumePrompt";
 import { TheaterControlsOverlay } from "./TheaterControlsOverlay";
 
 export function TheaterVideoSurface() {
@@ -66,7 +65,6 @@ export function TheaterVideoSurface() {
         <span class="theater-iframe-badge">网页播放源</span>
       ) : null}
 
-      <ResumePrompt />
       <AutoplayCountdown />
     </div>
   );

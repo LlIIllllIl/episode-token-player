@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { ComponentType } from "preact";
-import { Bookmark, Clock3, Heart, NotebookPen } from "lucide-preact";
+import { Bookmark, Clock3, NotebookPen, Star } from "lucide-preact";
+import "../../styles/library.css";
 import {
   activeLibraryTab,
   loadRecentPlays,
@@ -24,7 +25,7 @@ interface TabDefinition {
 const TABS: TabDefinition[] = [
   { id: "recent", label: "继续观看", Icon: Clock3 },
   { id: "watchlist", label: "待看", Icon: Bookmark },
-  { id: "saved-feed", label: "收藏", Icon: Heart },
+  { id: "saved-feed", label: "收藏", Icon: Star },
   { id: "journal", label: "手账", Icon: NotebookPen },
 ];
 
