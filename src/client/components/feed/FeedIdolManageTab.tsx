@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
 import { Pencil, Plus, Trash2 } from "lucide-preact";
 import { deleteIdol, findIdol, idols, saveIdol } from "../../stores/idols";
 import { confirmAction } from "../../stores/ui";
@@ -99,6 +99,8 @@ function fillIdolForm(idol: IdolProfile): IdolFormState {
 
 export function FeedIdolManageTab() {
   const allIdols = idols.value;
+  const slogansHintId = useId();
+  const socialHintId = useId();
   const [editingId, setEditingId] = useState("");
   const [idolForm, setIdolForm] = useState<IdolFormState>(EMPTY_IDOL_FORM);
   const [idolBusy, setIdolBusy] = useState(false);
@@ -157,7 +159,7 @@ export function FeedIdolManageTab() {
     setIdolBusy(true);
     try {
       await saveIdol(input);
-      setIdolMessage(editingId ? "偶像资料已更新，全站即时生效" : "新偶像已加入星光阵容");
+      setIdolMessage(editingId ? "偶像资料已更新" : "新偶像已添加");
       setEditingId("");
       setIdolForm(EMPTY_IDOL_FORM);
     } catch (error) {
@@ -182,7 +184,7 @@ export function FeedIdolManageTab() {
       if (editingId === idol.id) {
         resetIdolForm();
       }
-      setIdolMessage("偶像已从阵容移除");
+      setIdolMessage("已移除");
     } catch (error) {
       setIdolMessage(error instanceof Error ? error.message : "删除偶像失败");
     }
@@ -196,7 +198,7 @@ export function FeedIdolManageTab() {
             <span class="feed-idol-dot" style={{ background: idol.theme.accentColor }} aria-hidden="true" />
             <div class="feed-idol-manage-copy">
               <strong>{idol.name}</strong>
-              <small>{idol.englishName || idol.id} · {idol.birthday || "未设生日"} · {idol.theme.badgeText || "NO BADGE"}</small>
+              <small>{[idol.englishName || idol.id, idol.birthday].filter(Boolean).join(" · ")}</small>
             </div>
             <button
               type="button"
@@ -222,7 +224,7 @@ export function FeedIdolManageTab() {
         <div class="feed-manage-form-head">
           <h3>{editingId ? "编辑偶像" : "添加新偶像"}</h3>
           {editingId ? (
-            <button type="button" class="section-link" onClick={resetIdolForm}>取消编辑</button>
+            <button type="button" class="section-link" onClick={resetIdolForm}>取消</button>
           ) : null}
         </div>
         <div class="feed-form-row">
@@ -237,12 +239,12 @@ export function FeedIdolManageTab() {
         </div>
         <div class="feed-form-row">
           <label class="field">
-            <span class="field-label">偶像 ID（可选）</span>
-            <input class="input" value={idolForm.id} maxLength={48} placeholder="小写字母或数字" disabled={Boolean(editingId)} onInput={(event) => setIdolForm({ ...idolForm, id: (event.currentTarget as HTMLInputElement).value })} />
+            <span class="field-label">偶像 ID</span>
+            <input class="input" value={idolForm.id} maxLength={48} placeholder="可选，小写字母或数字" disabled={Boolean(editingId)} onInput={(event) => setIdolForm({ ...idolForm, id: (event.currentTarget as HTMLInputElement).value })} />
           </label>
           <label class="field">
-            <span class="field-label">生日 MM-DD</span>
-            <input class="input" value={idolForm.birthday} maxLength={5} placeholder="09-17" onInput={(event) => setIdolForm({ ...idolForm, birthday: (event.currentTarget as HTMLInputElement).value })} />
+            <span class="field-label">生日</span>
+            <input class="input" value={idolForm.birthday} maxLength={5} placeholder="MM-DD，如 09-17" onInput={(event) => setIdolForm({ ...idolForm, birthday: (event.currentTarget as HTMLInputElement).value })} />
           </label>
         </div>
         <label class="field">
@@ -260,8 +262,8 @@ export function FeedIdolManageTab() {
           </label>
         </div>
         <label class="field">
-          <span class="field-label">吉祥物头像链接（可选）</span>
-          <input class="input" value={idolForm.mascotAvatarUrl} maxLength={500} placeholder="/assets/img/decor/... 或 https://..." onInput={(event) => setIdolForm({ ...idolForm, mascotAvatarUrl: (event.currentTarget as HTMLInputElement).value })} />
+          <span class="field-label">吉祥物头像</span>
+          <input class="input" value={idolForm.mascotAvatarUrl} maxLength={500} placeholder="可选，/assets/... 或 https://..." onInput={(event) => setIdolForm({ ...idolForm, mascotAvatarUrl: (event.currentTarget as HTMLInputElement).value })} />
         </label>
         <div class="feed-form-row">
           <label class="field">
@@ -275,21 +277,35 @@ export function FeedIdolManageTab() {
         </div>
         <div class="feed-form-row">
           <label class="field">
-            <span class="field-label">下次巡演名称</span>
+            <span class="field-label">下次巡演</span>
             <input class="input" value={idolForm.nextEventLabel} maxLength={120} onInput={(event) => setIdolForm({ ...idolForm, nextEventLabel: (event.currentTarget as HTMLInputElement).value })} />
           </label>
           <label class="field">
-            <span class="field-label">巡演日期 MM-DD</span>
-            <input class="input" value={idolForm.nextEventDate} maxLength={10} onInput={(event) => setIdolForm({ ...idolForm, nextEventDate: (event.currentTarget as HTMLInputElement).value })} />
+            <span class="field-label">巡演日期</span>
+            <input class="input" value={idolForm.nextEventDate} maxLength={10} placeholder="YYYY-MM-DD 或 MM-DD" onInput={(event) => setIdolForm({ ...idolForm, nextEventDate: (event.currentTarget as HTMLInputElement).value })} />
           </label>
         </div>
         <label class="field">
-          <span class="field-label">应援口号（每行一条，最多 8 条）</span>
-          <textarea class="textarea feed-manage-textarea-sm" value={idolForm.slogansText} onInput={(event) => setIdolForm({ ...idolForm, slogansText: (event.currentTarget as HTMLTextAreaElement).value })} />
+          <span class="field-label">应援口号</span>
+          <textarea
+            class="textarea feed-manage-textarea-sm"
+            value={idolForm.slogansText}
+            placeholder="每行一条，最多 8 条"
+            aria-describedby={slogansHintId}
+            onInput={(event) => setIdolForm({ ...idolForm, slogansText: (event.currentTarget as HTMLTextAreaElement).value })}
+          />
+          <span id={slogansHintId} class="visually-hidden">每行输入一条应援口号，最多 8 条</span>
         </label>
         <label class="field">
-          <span class="field-label">社交账号（每行：平台|账号|链接；平台填 instagram / x / weibo / youtube / bilibili）</span>
-          <textarea class="textarea feed-manage-textarea-sm" value={idolForm.socialText} placeholder="weibo|@汪苏泷|https://weibo.com/u/..." onInput={(event) => setIdolForm({ ...idolForm, socialText: (event.currentTarget as HTMLTextAreaElement).value })} />
+          <span class="field-label">社交账号</span>
+          <textarea
+            class="textarea feed-manage-textarea-sm"
+            value={idolForm.socialText}
+            placeholder="weibo|@账号|https://...（每行一条）"
+            aria-describedby={socialHintId}
+            onInput={(event) => setIdolForm({ ...idolForm, socialText: (event.currentTarget as HTMLTextAreaElement).value })}
+          />
+          <span id={socialHintId} class="visually-hidden">每行格式为 平台|账号|链接，支持 instagram、x、weibo、youtube、bilibili</span>
         </label>
         <label class="feed-checkbox-row">
           <input
@@ -297,11 +313,13 @@ export function FeedIdolManageTab() {
             checked={idolForm.enabled}
             onChange={(event) => setIdolForm({ ...idolForm, enabled: (event.currentTarget as HTMLInputElement).checked })}
           />
-          <span>启用这位偶像（同步动态筛选与倒计时）</span>
+          <span>启用这位偶像</span>
         </label>
         {idolMessage ? <p class="feed-manage-message" role="status">{idolMessage}</p> : null}
         <Button type="submit" variant="primary" block loading={idolBusy}>
-          <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+          {editingId
+            ? <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
+            : <Plus size={16} strokeWidth={1.5} aria-hidden="true" />}
           {editingId ? "保存偶像资料" : "添加新偶像"}
         </Button>
       </form>

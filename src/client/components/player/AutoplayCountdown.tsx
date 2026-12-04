@@ -50,9 +50,8 @@ export function AutoplayCountdown() {
           <span class="autoplay-number numeric">{Math.max(1, Math.ceil(remaining))}</span>
         </div>
         <div class="autoplay-copy">
-          <p class="autoplay-eyebrow">UP NEXT · 自动连播</p>
+          <p class="autoplay-label">即将播放</p>
           <strong>{countdown.nextTitle}</strong>
-          <span>{Math.max(1, Math.ceil(remaining))} 秒后自动开场</span>
         </div>
         <div class="autoplay-actions">
           <button

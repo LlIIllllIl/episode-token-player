@@ -16,49 +16,51 @@
 
 /* ---------- Head ---------- */
 .concert-head {
-  position: relative;
-  display: grid;
-  gap: 7px;
-  padding: 4px 2px 2px;
-}
-
-.concert-head::after {
-  content: "";
-  position: absolute;
-  right: -14px;
-  top: -12px;
-  width: 92px;
-  height: 92px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--accent-foil) 15%, transparent);
-  background:
-    repeating-conic-gradient(from 8deg, color-mix(in srgb, var(--accent-foil) 16%, transparent) 0 1deg, transparent 1deg 12deg);
-  opacity: 0.45;
-  pointer-events: none;
-  mask-image: radial-gradient(circle, #000 12%, transparent 70%);
-}
-
-.concert-title-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-  position: relative;
-  z-index: 1;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
 }
 
-.concert-title-row h1 {
+.concert-head h1 {
   font-family: var(--font-display);
   font-size: var(--text-title-lg);
   font-weight: 600;
   letter-spacing: 0.02em;
+  min-width: 0;
 }
 
-.concert-sub {
-  max-width: 31em;
-  color: var(--ink-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.62;
+.concert-vault-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: var(--touch-target);
+  padding: 0 13px;
+  border: 1px solid color-mix(in srgb, var(--accent-foil) 36%, var(--concert-line));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent-foil) 10%, var(--bg-surface-1));
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color var(--dur-press) ease, background-color var(--dur-press) ease, transform var(--dur-press) ease;
+}
+
+.concert-vault-btn svg {
+  color: var(--accent-foil);
+  flex-shrink: 0;
+}
+
+.concert-vault-btn:active {
+  transform: scale(0.97);
+}
+
+.concert-vault-count {
+  color: var(--accent-foil);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 /* ---------- Tabs ---------- */
@@ -142,7 +144,7 @@
 .concert-module > .section-head {
   position: relative;
   z-index: 1;
-  align-items: flex-start;
+  align-items: center;
   padding: 2px 0 0;
 }
 
@@ -157,7 +159,10 @@
 }
 
 .concert-empty-line {
-  padding: 16px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 18px 16px;
   border: 1px dashed var(--concert-line-strong);
   border-radius: var(--radius-md);
   color: var(--ink-muted);
@@ -227,10 +232,10 @@
   position: relative;
   z-index: 1;
   display: grid;
-  align-content: start;
-  gap: 4px;
+  align-content: space-between;
+  gap: 8px;
   width: 100%;
-  min-height: 172px;
+  min-height: 136px;
   padding: 14px;
   border: 0;
   background: transparent;
@@ -238,37 +243,36 @@
   text-align: left;
 }
 
-.milestone-card-eyebrow {
+.milestone-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   padding-right: 36px;
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  letter-spacing: 0.13em;
   color: var(--milestone-accent, var(--accent-foil));
-  text-transform: uppercase;
+}
+
+.milestone-card-date {
+  color: var(--milestone-accent, var(--accent-foil));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.milestone-live-tag {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--milestone-accent, var(--accent-foil)) 18%, transparent);
+  color: var(--milestone-accent, var(--accent-foil));
+  font-size: 10px;
+  font-weight: 600;
 }
 
 .milestone-card-title {
   padding-right: 36px;
   font-family: var(--font-display);
-  font-size: 20px;
-  line-height: 1.2;
+  font-size: 18px;
+  line-height: 1.28;
   letter-spacing: 0.01em;
-}
-
-.milestone-card-sub {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  color: var(--ink-secondary);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.milestone-card-date {
-  color: var(--ink-muted);
-  font-size: 10px;
-  letter-spacing: 0.06em;
 }
 
 .milestone-countdown {
@@ -359,6 +363,11 @@
   font-weight: 600;
 }
 
+.milestone-add-count {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
 .milestone-add-form .feed-form-row {
   grid-template-columns: 1fr;
 }
@@ -409,6 +418,53 @@
 /* ============================================================
    Lightstick Studio
    ============================================================ */
+
+.lightstick-heat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--concert-line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface-2) 60%, transparent);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.lightstick-heat svg {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.lightstick-heat.is-lit {
+  border-color: color-mix(in srgb, var(--accent-foil) 46%, transparent);
+  background: color-mix(in srgb, var(--accent-foil) 12%, var(--bg-surface-2));
+  color: var(--accent-foil);
+}
+
+.lightstick-heat.is-lit svg {
+  color: var(--accent-foil);
+}
+
+.lightstick-heat-bar {
+  display: block;
+  width: 28px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink-muted) 22%, transparent);
+  overflow: hidden;
+}
+
+.lightstick-heat-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--foil-gradient);
+  transition: width 220ms var(--ease-out);
+}
 
 .lightstick-mode-rail {
   display: flex;
@@ -611,14 +667,6 @@
 
 .lightstick-actions {
   display: grid;
-  gap: 9px;
-  justify-items: start;
-}
-
-.lightstick-actions p {
-  color: var(--ink-muted);
-  font-size: 12px;
-  line-height: 1.55;
 }
 
 .lightstick-actions .btn {
@@ -1012,9 +1060,9 @@
   align-items: center;
   gap: 5px;
   color: var(--forge-accent, var(--accent-foil));
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.15em;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 
 .forge-ticket-face.is-editorial .forge-ticket-brand {
@@ -1038,18 +1086,6 @@
   gap: 6px;
   flex: 1;
   align-content: center;
-}
-
-.forge-ticket-eyebrow {
-  color: var(--forge-accent, var(--accent-foil));
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.forge-ticket-face.is-editorial .forge-ticket-eyebrow {
-  color: #7a5720;
 }
 
 .forge-ticket-main h3 {
@@ -1131,10 +1167,9 @@
 }
 
 .forge-ticket-meta dt {
-  color: rgba(247, 241, 248, 0.44);
-  font-family: var(--font-mono);
-  font-size: 7.5px;
-  letter-spacing: 0.12em;
+  color: rgba(247, 241, 248, 0.5);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
 }
 
 .forge-ticket-face.is-editorial .forge-ticket-meta dt {
@@ -1228,10 +1263,6 @@
 
 .forge-ticket-face.is-romanova .forge-ticket-serial {
   color: rgba(47, 31, 38, 0.58);
-}
-
-.forge-ticket-face.is-romanova .forge-ticket-eyebrow {
-  color: #965e32;
 }
 
 .forge-ticket-face.is-romanova .forge-ticket-tagline {
@@ -1338,10 +1369,51 @@
   grid-template-columns: 1fr;
 }
 
-.forge-hint {
+.forge-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.forge-field-head small {
   color: var(--ink-muted);
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 11px;
+}
+
+.forge-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: var(--touch-target);
+  color: var(--ink-secondary);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.forge-checkbox input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--bg-surface-2) 78%, transparent);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 14px 14px;
+  cursor: pointer;
+  transition: background-color var(--dur-press) ease, border-color var(--dur-press) ease;
+}
+
+.forge-checkbox input[type="checkbox"]:checked {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.4 8.2l3 3 6.2-6.6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.forge-checkbox input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent-foil);
+  outline-offset: 2px;
 }
 
 /* ============================================================
@@ -1381,6 +1453,7 @@
 }
 
 .oracle-face.is-back {
+  gap: 14px;
   background:
     radial-gradient(70% 58% at 50% 38%, color-mix(in srgb, var(--stage-accent-secondary) 22%, transparent), transparent 68%),
     repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 10px),
@@ -1413,16 +1486,19 @@
 .oracle-corner.is-bl { bottom: 12px; left: 12px; border-bottom-width: 1px; border-left-width: 1px; }
 .oracle-corner.is-br { bottom: 12px; right: 12px; border-bottom-width: 1px; border-right-width: 1px; }
 
+.oracle-back-medallion {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--stage-accent-foil) 36%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--stage-accent-foil) 16%, transparent), transparent 72%);
+}
+
 .oracle-back-mark {
   color: var(--stage-accent-foil);
   filter: drop-shadow(0 0 18px color-mix(in srgb, var(--stage-accent-foil) 44%, transparent));
-}
-
-.oracle-back-eyebrow {
-  color: var(--stage-accent-foil);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.2em;
 }
 
 .oracle-back-title {
@@ -1431,13 +1507,6 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   color: var(--stage-ink-primary);
-}
-
-.oracle-back-note {
-  max-width: 22em;
-  color: var(--stage-ink-secondary);
-  font-size: 12.5px;
-  line-height: 1.6;
 }
 
 .oracle-draw-btn {
@@ -1610,7 +1679,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+}
+
+.lyric-question-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .lyric-question-prompt {
@@ -1697,67 +1774,9 @@
   margin-top: 2px;
 }
 
-.lyric-hint {
-  color: var(--ink-muted);
-  font-size: 10.5px;
-}
-
 /* ============================================================
-   Vault Entry + Vault Sheet
+   Vault Sheet
    ============================================================ */
-
-.concert-vault-entry {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  min-height: 74px;
-  padding: 11px 13px;
-  border: 1px solid color-mix(in srgb, var(--accent-foil) 26%, transparent);
-  border-radius: 16px;
-  background:
-    radial-gradient(80% 100% at 100% 0%, color-mix(in srgb, var(--accent-foil) 12%, transparent), transparent 62%),
-    color-mix(in srgb, var(--bg-surface-2) 54%, transparent);
-  color: var(--ink-secondary);
-  text-align: left;
-}
-
-.concert-vault-entry > svg {
-  flex: 0 0 auto;
-  color: var(--ink-muted);
-}
-
-.concert-vault-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  color: var(--ink-on-accent);
-  background: var(--foil-gradient);
-  box-shadow: 0 6px 16px color-mix(in srgb, var(--accent-primary) 22%, transparent);
-}
-
-.concert-vault-copy {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-
-.concert-vault-copy small {
-  color: var(--accent-foil);
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  letter-spacing: 0.12em;
-}
-
-.concert-vault-copy strong {
-  font-size: 12.5px;
-  color: var(--ink-primary);
-  line-height: 1.35;
-}
 
 .vault-sheet .sheet-body {
   gap: 14px;
@@ -1765,29 +1784,29 @@
 
 .vault-sheet-progress {
   display: grid;
-  gap: 6px;
-  padding: 11px;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid color-mix(in srgb, var(--accent-foil) 24%, transparent);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent-foil) 6%, transparent);
 }
 
-.vault-sheet-progress > div {
+.vault-progress-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
 }
 
-.vault-sheet-progress strong {
-  font-size: 20px;
-  color: var(--accent-foil);
+.vault-progress-head span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
 }
 
-.vault-sheet-progress > p {
-  color: var(--ink-muted);
-  font-size: 12px;
-  line-height: 1.55;
+.vault-progress-head strong {
+  font-size: 19px;
+  color: var(--accent-foil);
 }
 
 .vault-progress-track {
@@ -1804,6 +1823,16 @@
   border-radius: inherit;
   background: var(--foil-gradient);
   transition: width 360ms var(--ease-out);
+}
+
+.vault-badge.is-unlocked {
+  align-content: center;
+}
+
+.vault-badge-lock.is-lit {
+  border-color: transparent;
+  background: var(--foil-gradient);
+  color: var(--ink-on-accent);
 }
 
 .vault-secret-letter {
@@ -1841,29 +1870,26 @@
 
 .vault-secret-form {
   display: grid;
-  gap: 8px;
 }
 
-.vault-secret-form .btn {
+.vault-secret-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.vault-secret-row .btn {
   min-height: var(--touch-target);
-  justify-self: start;
+  padding-inline: 16px;
 }
 
 .vault-sheet-footer {
-  display: grid;
-  gap: 6px;
   padding-top: 12px;
   border-top: 1px solid var(--border-hairline);
 }
 
-.vault-sheet-footer p {
-  color: var(--ink-muted);
-  font-size: 11.5px;
-  line-height: 1.55;
-}
-
 .vault-sheet-footer .btn {
-  justify-self: start;
   min-height: var(--touch-target);
 }
 
@@ -1916,10 +1942,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .vault-sheet-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
   .led-marquee {
     font-size: clamp(48px, 12vw, 96px);
   }
@@ -1928,11 +1950,6 @@
 @media (min-width: 768px) {
   .concert-view {
     gap: 22px;
-  }
-
-  .concert-sub {
-    max-width: 48em;
-    font-size: 13.5px;
   }
 
   .concert-tabs {
@@ -1967,10 +1984,6 @@
     transition: transform 180ms var(--ease-out), border-color 180ms ease, box-shadow 180ms ease;
   }
 
-  .milestone-card-sub {
-    font-size: 12.5px;
-  }
-
   .milestone-card-date {
     font-size: 11.5px;
   }
@@ -1999,8 +2012,7 @@
     transition: border-color var(--dur-press) ease, background var(--dur-press) ease;
   }
 
-  .lyric-feedback p,
-  .lyric-hint {
+  .lyric-feedback p {
     font-size: 12px;
   }
 
@@ -2012,19 +2024,6 @@
 
   .led-marquee {
     font-size: clamp(64px, 10vw, 148px);
-  }
-
-  .concert-vault-entry {
-    padding: 16px 20px;
-    transition: transform 180ms var(--ease-out), border-color 180ms ease, box-shadow 180ms ease;
-  }
-
-  .concert-vault-copy small {
-    font-size: 10px;
-  }
-
-  .concert-vault-copy strong {
-    font-size: 14.5px;
   }
 }
 
@@ -2072,11 +2071,6 @@
     grid-column: 2;
     grid-row: 3;
     align-content: end;
-    gap: 12px;
-  }
-
-  .lightstick-actions p {
-    font-size: 12.5px;
   }
 
   .forge-module {
@@ -2099,10 +2093,6 @@
   .forge-controls {
     grid-column: 2;
     gap: 14px;
-  }
-
-  .forge-hint {
-    font-size: 12px;
   }
 
   .concert-arcade-grid {
@@ -2140,10 +2130,9 @@
     background: var(--bg-surface-1);
   }
 
-  .concert-vault-entry:hover {
-    transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--accent-foil) 48%, transparent);
-    box-shadow: var(--shadow-card);
+  .concert-vault-btn:hover {
+    border-color: color-mix(in srgb, var(--accent-foil) 56%, transparent);
+    background: color-mix(in srgb, var(--accent-foil) 16%, var(--bg-surface-1));
   }
 }
 

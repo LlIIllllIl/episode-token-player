@@ -114,7 +114,7 @@ export function LedBannerFullscreen() {
               type="text"
               maxLength={24}
               value={text}
-              placeholder="写下应援口号（≤24 字）"
+              placeholder="输入应援文字"
               onInput={(event) => {
                 ledText.value = (event.currentTarget as HTMLInputElement).value.slice(0, 24);
               }}
@@ -177,7 +177,7 @@ export function LedBannerFullscreen() {
             onClick={() => setLedRotation(!rotated)}
           >
             <RotateCw size={16} strokeWidth={1.5} aria-hidden="true" />
-            {rotated ? "恢复横屏" : "旋转 90° 竖握横显"}
+            {rotated ? "恢复方向" : "旋转 90°"}
           </button>
         </section>
       ) : null}

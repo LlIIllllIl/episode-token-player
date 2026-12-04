@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ListVideo, LocateFixed } from "lucide-preact";
 import {
-  currentEpisode,
   currentIndex,
-  episodeCountText,
   episodePanelTitle,
   episodes,
   playEpisodeByIndex,
@@ -22,7 +20,6 @@ export function EpisodePanel() {
   const listRef = useRef<HTMLDivElement | null>(null);
   const list = episodes.value;
   const activeIndex = currentIndex.value;
-  const activeEpisode = currentEpisode.value;
   const busy = Boolean(switchingSourceId.value);
   const titledLayout = shouldUseTitledLayout(list);
 
@@ -51,31 +48,26 @@ export function EpisodePanel() {
     revealCurrent();
   }, [activeIndex, descending]);
 
-  const activeSubTitle = activeEpisode ? stripEpisodePrefix(activeEpisode.title) : "";
-  const activeIsPureNumber = activeEpisode ? isPureEpisodeTitle(activeEpisode.title) : false;
-
   return (
-    <section class="episode-panel" aria-label="选集剧场">
+    <section class="episode-panel" aria-label="选集列表">
       <div class="episode-panel-head">
         <div class="episode-panel-title">
           <span class="episode-panel-icon" aria-hidden="true">
-            <ListVideo size={17} strokeWidth={1.5} />
+            <ListVideo size={16} strokeWidth={1.5} />
           </span>
-          <div>
-            <strong>{episodePanelTitle.value}</strong>
-            <span>{episodeCountText.value || `共 ${list.length} 集`}</span>
-          </div>
+          <h3 class="episode-panel-heading">{episodePanelTitle.value}</h3>
         </div>
         <div class="episode-panel-tools">
           <button
             type="button"
             class="episode-tool-btn"
+            aria-label={descending ? "当前倒序，切换正序" : "当前正序，切换倒序"}
             onClick={() => setDescending((current) => !current)}
           >
             {descending ? (
-              <ArrowDownWideNarrow size={16} strokeWidth={1.5} aria-hidden="true" />
+              <ArrowDownWideNarrow size={15} strokeWidth={1.5} aria-hidden="true" />
             ) : (
-              <ArrowUpNarrowWide size={16} strokeWidth={1.5} aria-hidden="true" />
+              <ArrowUpNarrowWide size={15} strokeWidth={1.5} aria-hidden="true" />
             )}
             {descending ? "倒序" : "正序"}
           </button>
@@ -85,30 +77,14 @@ export function EpisodePanel() {
             onClick={revealCurrent}
             aria-label="定位当前集"
           >
-            <LocateFixed size={16} strokeWidth={1.5} aria-hidden="true" />
+            <LocateFixed size={15} strokeWidth={1.5} aria-hidden="true" />
             当前
           </button>
         </div>
       </div>
 
-      {activeEpisode ? (
-        <p class="episode-now-line" role="status">
-          {titledLayout || activeEpisode.number > 9999 ? (
-            <>
-              正在播放 ·
-              <span>{activeEpisode.title || `第 ${activeEpisode.index + 1} 集`}</span>
-            </>
-          ) : (
-            <>
-              正在播放 · 第 {displayEpisodeIndex(activeEpisode)} 集
-              {!activeIsPureNumber && activeSubTitle ? <span>{activeSubTitle}</span> : null}
-            </>
-          )}
-        </p>
-      ) : null}
-
       {list.length === 0 ? (
-        <p class="episode-empty">选集还在校准星轨，请稍候。</p>
+        <p class="episode-empty">暂无可用选集</p>
       ) : (
         <div
           ref={listRef}

@@ -19,41 +19,49 @@ export function WatchlistTab() {
   const message = watchlistMessage.value;
   const busyId = watchlistBusyId.value;
 
+  const showToolbar = items.length > 0 || loading || Boolean(message.text);
+
   return (
     <div class="library-tab-panel watchlist-panel">
-      <div class="library-toolbar">
-        <p
-          class={`library-status${message.tone ? ` is-${message.tone}` : ""}`}
-          role="status"
-          aria-live="polite"
-        >
-          {message.text || `${items.length} 部待看`}
-        </p>
-        <div class="library-toolbar-actions">
-          <button
-            type="button"
-            class="icon-btn is-bordered"
-            aria-label="刷新待看清单"
-            disabled={loading}
-            onClick={() => void loadWatchlist({ loading: true })}
+      {showToolbar ? (
+        <div class="library-toolbar">
+          <p
+            class={`library-status${message.tone ? ` is-${message.tone}` : ""}`}
+            role="status"
+            aria-live="polite"
           >
-            {loading ? (
-              <span class="spinner" aria-hidden="true" />
-            ) : (
-              <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            class="btn btn-danger"
-            disabled={items.length === 0 || loading || busyId === "__all__"}
-            onClick={() => void clearWatchlist()}
-          >
-            <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-            清空
-          </button>
+            {message.text || (items.length > 0 ? `${items.length} 部待看` : "")}
+          </p>
+          <div class="library-toolbar-actions">
+            <button
+              type="button"
+              class="icon-btn is-bordered"
+              aria-label="刷新待看清单"
+              disabled={loading}
+              onClick={() => void loadWatchlist({ loading: true })}
+            >
+              {loading ? (
+                <span class="spinner" aria-hidden="true" />
+              ) : (
+                <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+              )}
+            </button>
+            {items.length > 0 ? (
+              <button
+                type="button"
+                class="btn btn-danger"
+                disabled={loading || busyId === "__all__"}
+                onClick={() => void clearWatchlist()}
+              >
+                <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                清空
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : (
+        <p class="visually-hidden" role="status" aria-live="polite" />
+      )}
 
       {loading && items.length === 0 ? (
         <LibrarySkeletonList count={4} />
@@ -62,17 +70,26 @@ export function WatchlistTab() {
           <span class="empty-icon" aria-hidden="true">
             <Bookmark size={26} strokeWidth={1.5} />
           </span>
-          <strong>待看清单还空着</strong>
-          <span>在搜索结果点亮星标，想看的剧就会同步到这里。</span>
-          <button type="button" class="btn btn-ghost" onClick={() => setRoute("stage")}>
-            去搜一部待看
-          </button>
+          <strong>暂无待看剧集</strong>
+          <div class="library-empty-actions">
+            <button type="button" class="btn btn-primary" onClick={() => setRoute("stage")}>
+              去星光大厅
+            </button>
+            <button
+              type="button"
+              class="icon-btn is-bordered"
+              aria-label="刷新待看清单"
+              onClick={() => void loadWatchlist({ loading: true })}
+            >
+              <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       ) : (
         <div class="watch-grid">
           {items.map((item) => {
             const busy = busyId === item.id || busyId === "__all__";
-            const subtitle = [item.remark, item.meta].filter(Boolean).join(" · ");
+            const subtitle = [item.remark, item.meta].filter(Boolean).join(" · ") || item.actors;
             return (
               <article key={item.id} class="watch-card">
                 <button
@@ -90,7 +107,7 @@ export function WatchlistTab() {
                   </span>
                   <span class="watch-card-copy">
                     <strong>{item.dramaName}</strong>
-                    <span>{subtitle || item.actors || "准备找时间看"}</span>
+                    {subtitle ? <span>{subtitle}</span> : null}
                   </span>
                 </button>
                 <button

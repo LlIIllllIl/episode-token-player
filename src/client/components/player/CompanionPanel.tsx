@@ -39,7 +39,7 @@ const DUTY_OPTIONS: ReadonlyArray<{
 }> = [
   { id: "sulong", label: "素龙", Icon: Zap },
   { id: "pangbao", label: "胖宝", Icon: Coffee },
-  { id: "dual", label: "双宝轮班", Icon: Sparkles },
+  { id: "dual", label: "双宝", Icon: Sparkles },
 ];
 
 const MOOD_ICONS: Record<FanMood, ComponentType<{ size?: number; strokeWidth?: number }>> = {
@@ -93,11 +93,13 @@ export function CompanionPanel() {
   }, [phase]);
 
   if (!episode) {
-    return <p class="companion-empty">本集信息还没就位，星幕亮起后双宝就来陪你。</p>;
+    return <p class="companion-empty">选择剧集后开启陪看</p>;
   }
 
+  const visibleWhispers = whispers.filter((whisper) => whisper.id !== 1).slice(-5);
+
   return (
-    <section class="companion-panel" aria-label="星光陪看席">
+    <section class="companion-panel" aria-label="星光陪看">
       <div class="companion-duty" role="group" aria-label="值班搭子">
         {DUTY_OPTIONS.map(({ id, label, Icon }) => (
           <button
@@ -107,7 +109,7 @@ export function CompanionPanel() {
             aria-pressed={duty === id ? "true" : "false"}
             onClick={() => setCompanionDuty(id)}
           >
-            <Icon size={16} strokeWidth={1.5} />
+            <Icon size={15} strokeWidth={1.5} />
             <span>{label}</span>
           </button>
         ))}
@@ -124,22 +126,21 @@ export function CompanionPanel() {
               type="button"
               class={`companion-call${activeMood === mood ? " is-active" : ""}`}
               data-mood={mood}
+              aria-label={count > 0 ? `${meta.label}（${meta.shortLabel}），本集 ${count} 次` : `${meta.label}（${meta.shortLabel}）`}
               onClick={() => triggerCompanionCall(mood)}
             >
               <span class="companion-call-icon" aria-hidden="true">
-                <Icon size={19} strokeWidth={1.5} />
+                <Icon size={18} strokeWidth={1.5} />
               </span>
               <span class="companion-call-label">{meta.label}</span>
-              <span class="companion-call-count">
-                {count > 0 ? `本集 ×${count}` : meta.shortLabel}
-              </span>
+              {count > 0 ? <span class="companion-call-count numeric">×{count}</span> : null}
             </button>
           );
         })}
       </div>
 
       <div class="companion-whisper-flow" aria-live="polite">
-        {whispers.slice(-5).map((whisper) => (
+        {visibleWhispers.map((whisper) => (
           <p key={whisper.id} class={`companion-whisper is-${whisper.speaker}`}>
             <span>{whisper.speaker === "dual" ? "双宝" : whisper.speaker === "sulong" ? "素龙" : "胖宝"}</span>
             {whisper.text}
@@ -147,50 +148,42 @@ export function CompanionPanel() {
         ))}
       </div>
 
-      {videoMode ? (
+      {videoMode && bookmarks.length > 0 ? (
         <div class="companion-bookmarks">
-          <div class="companion-bookmarks-head">
-            <h3>高能时间点</h3>
-            <span>{bookmarks.length > 0 ? `${bookmarks.length} 个打点` : "打 Call 自动记下"}</span>
-          </div>
-          {bookmarks.length > 0 ? (
-            <ul class="companion-bookmark-list">
-              {bookmarks.map((bookmark) => {
-                const meta = FAN_MOOD_META[bookmark.mood];
-                return (
-                  <li key={bookmark.id} class="companion-bookmark-item">
-                    <button
-                      type="button"
-                      class="companion-bookmark-jump"
-                      onClick={() => seekToSeconds(bookmark.seconds)}
-                    >
-                      <span class="companion-bookmark-time numeric">{formatMediaTime(bookmark.seconds)}</span>
-                      <span class="companion-bookmark-label">{meta.shortLabel}</span>
-                      <span class="companion-bookmark-meta">{meta.label}</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="companion-bookmark-remove"
-                      aria-label={`删除 ${formatMediaTime(bookmark.seconds)} 的时间点`}
-                      onClick={() => removeBookmarkFromEpisode(bookmark.id)}
-                    >
-                      <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p class="companion-bookmark-empty">
-              看到高能或泪目的瞬间，点一下上面的打 Call 键，就能把时间点收进本集书签。
-            </p>
-          )}
+          <h3 class="companion-bookmarks-title">高能时间点</h3>
+          <ul class="companion-bookmark-list">
+            {bookmarks.map((bookmark) => {
+              const meta = FAN_MOOD_META[bookmark.mood];
+              const Icon = MOOD_ICONS[bookmark.mood];
+              const timeText = formatMediaTime(bookmark.seconds);
+              return (
+                <li key={bookmark.id} class="companion-bookmark-item">
+                  <button
+                    type="button"
+                    class="companion-bookmark-jump"
+                    aria-label={`跳到 ${timeText} · ${meta.label}`}
+                    onClick={() => seekToSeconds(bookmark.seconds)}
+                  >
+                    <span class="companion-bookmark-icon" data-mood={bookmark.mood} aria-hidden="true">
+                      <Icon size={14} strokeWidth={1.6} />
+                    </span>
+                    <span class="companion-bookmark-time numeric">{timeText}</span>
+                    <span class="companion-bookmark-meta">{meta.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="companion-bookmark-remove"
+                    aria-label={`删除 ${timeText} 的时间点`}
+                    onClick={() => removeBookmarkFromEpisode(bookmark.id)}
+                  >
+                    <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
-      ) : (
-        <p class="companion-fallback-note">
-          这个网页播放源读不到精确秒数，打 Call 会变成心情贴纸，一样收进本集票根。
-        </p>
-      )}
+      ) : null}
 
       <div class="companion-actions">
         <button type="button" class="companion-action is-primary" onClick={punchEpisodeTicket}>
@@ -198,16 +191,19 @@ export function CompanionPanel() {
           打孔存票根
         </button>
         {canChat ? (
-          <button type="button" class="companion-action is-ghost" onClick={openChatForCurrentEpisode}>
+          <button
+            type="button"
+            class="companion-action is-ghost"
+            aria-label="带着这集找 AI 搭子聊"
+            onClick={openChatForCurrentEpisode}
+          >
             <MessageCircleHeart size={17} strokeWidth={1.5} aria-hidden="true" />
-            带着这集找 TA 聊
+            聊这一集
           </button>
         ) : null}
       </div>
 
-      <p class="companion-disclaimer">
-        素龙 &amp; 胖宝为受公开舞台形象启发的 AI 应援搭子，非本人或团队
-      </p>
+      <p class="companion-disclaimer">AI 角色 · 非本人</p>
     </section>
   );
 }

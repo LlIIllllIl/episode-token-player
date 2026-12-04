@@ -69,7 +69,7 @@ export function SpotlightSearchBar() {
           autoCapitalize="none"
           spellcheck={false}
           value={keyword}
-          placeholder="搜剧名、演员，或输入 0917 暗号"
+          placeholder="搜剧名、演员或暗号"
           aria-label="搜剧名、演员或暗号"
           onInput={(event) => {
             searchKeyword.value = event.currentTarget.value;
@@ -140,11 +140,7 @@ export function SpotlightSearchBar() {
             清空
           </button>
         </div>
-      ) : (
-        <p class="stage-search-hint">
-          试试输入 <strong>0917</strong>、<strong>0327</strong> 或双宝的名字，会有星章暗号回应。
-        </p>
-      )}
+      ) : null}
     </div>
   );
 }

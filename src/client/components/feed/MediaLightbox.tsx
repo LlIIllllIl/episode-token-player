@@ -27,7 +27,7 @@ import { safeExternalUrl } from "../../utils/url";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { FeedMedia } from "./FeedMedia";
 import { FeedRichText } from "./FeedRichText";
-import type { IdolFeedPost } from "../../types";
+import type { FeedPlatform, IdolFeedPost } from "../../types";
 
 export interface MediaLightboxProps {
   post: IdolFeedPost;
@@ -35,11 +35,21 @@ export interface MediaLightboxProps {
   onClose: () => void;
 }
 
+function hasPlatformInName(name: string, platform: FeedPlatform): boolean {
+  const normalized = name.toLowerCase();
+  const label = platformLabel(platform).toLowerCase();
+  if (label.length > 1) {
+    return normalized.includes(label);
+  }
+  return /(?:^|[\s·•\-/|])x(?:$|[\s·•\-/|])/i.test(normalized);
+}
+
 export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps) {
   const [index, setIndex] = useState(startIndex);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const idol = findIdol(post.idolId);
   const displayName = feedPostDisplayName(post);
+  const hasPlatform = hasPlatformInName(displayName, post.platform);
   const media = post.media;
   const current = media[Math.max(0, Math.min(index, media.length - 1))] || null;
   const saved = isFeedPostSaved(post.id);
@@ -91,12 +101,14 @@ export function MediaLightbox({ post, startIndex, onClose }: MediaLightboxProps)
         style={{ "--feed-accent": idol?.theme.accentColor || "var(--accent-primary)" } as Record<string, string>}
       >
         <header class="feed-lightbox-head">
-          <span class={`feed-platform-tag is-${post.platform}`}>
-            <PlatformMark platform={post.platform} size={13} />
-            {platformLabel(post.platform)}
+          <span class={`feed-platform-tag is-${post.platform}`} aria-hidden="true">
+            <PlatformMark platform={post.platform} size={14} />
           </span>
           <span class="feed-lightbox-title">{displayName}</span>
-          <span class="feed-lightbox-time">{formatRelativeTime(post.publishedAt)}</span>
+          <span class="feed-lightbox-time">
+            {hasPlatform ? null : `${platformLabel(post.platform)} · `}
+            {formatRelativeTime(post.publishedAt)}
+          </span>
           <button
             ref={closeRef}
             type="button"

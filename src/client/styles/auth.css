@@ -14,7 +14,6 @@
   gap: var(--space-5);
   width: 100%;
   max-width: 392px;
-  padding-top: 8px;
 }
 
 .auth-brand {
@@ -26,41 +25,22 @@
 .auth-hero {
   display: grid;
   justify-items: center;
-  gap: 6px;
   text-align: center;
-  padding-top: var(--space-4);
-}
-
-.auth-date {
-  color: var(--accent-foil);
-  letter-spacing: 0.28em;
+  padding-top: var(--space-2);
 }
 
 .auth-title {
-  font-size: clamp(25px, 7.4vw, 34px);
-  letter-spacing: 0.075em;
+  font-size: clamp(28px, 8vw, 36px);
+  letter-spacing: 0.1em;
   text-shadow: 0 6px 30px color-mix(in srgb, var(--accent-primary) 24%, transparent);
-}
-
-.auth-subtitle {
-  font-family: var(--font-display);
-  font-size: 21px;
-  letter-spacing: 0.18em;
-  color: var(--ink-secondary);
-}
-
-.auth-tagline {
-  font-size: var(--text-caption);
-  color: var(--ink-muted);
-  letter-spacing: 0.04em;
 }
 
 .auth-mascots {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  gap: clamp(20px, 8vw, 38px);
-  padding-block: var(--space-2);
+  gap: clamp(24px, 9vw, 44px);
+  padding-block: var(--space-1);
 }
 
 .auth-mascot {
@@ -71,8 +51,8 @@
 }
 
 .auth-mascot .mascot-medallion {
-  width: 78px;
-  height: 78px;
+  width: 82px;
+  height: 82px;
   box-shadow:
     inset 0 0 24px rgba(0, 0, 0, 0.46),
     0 12px 30px rgba(0, 0, 0, 0.34),
@@ -92,9 +72,6 @@
 }
 
 .auth-mascot figcaption {
-  display: grid;
-  justify-items: center;
-  gap: 1px;
   text-align: center;
 }
 
@@ -105,17 +82,11 @@
   color: var(--ink-secondary);
 }
 
-.auth-mascot figcaption span {
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  color: var(--ink-muted);
-}
-
 .auth-pass {
   position: relative;
   display: grid;
-  gap: var(--space-3);
-  padding: var(--space-5) var(--space-4) var(--space-4);
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-4);
   border-color: var(--border-strong);
   background:
     radial-gradient(120% 72% at 50% 0%, color-mix(in srgb, var(--accent-primary) 14%, transparent), transparent 62%),
@@ -125,22 +96,21 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-.auth-pass-head {
+.auth-field-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
-.auth-pass-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.18em;
-  color: var(--accent-foil);
+.auth-pass .field {
+  gap: var(--space-2);
 }
 
 .auth-pass .field-label {
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
+  color: var(--ink-secondary);
+  font-weight: 500;
 }
 
 .auth-pass .input-wrap .input {
@@ -148,20 +118,26 @@
   background: color-mix(in srgb, var(--bg-surface-2) 84%, transparent);
 }
 
+.auth-actions {
+  display: grid;
+}
+
 .auth-submit {
   min-height: 50px;
-  margin-top: 2px;
   font-size: 14px;
   letter-spacing: 0.08em;
 }
 
 .auth-message {
-  min-height: 17px;
   margin: 0;
   font-size: var(--text-caption);
   line-height: 1.45;
   text-align: center;
   color: var(--ink-muted);
+}
+
+.auth-message:not(:empty) {
+  margin-top: var(--space-3);
 }
 
 .auth-message.is-warn {
@@ -174,16 +150,6 @@
 
 .auth-message.is-ok {
   color: var(--status-ok);
-}
-
-.auth-footer {
-  padding-bottom: var(--space-2);
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.18em;
-  color: var(--ink-muted);
-  opacity: 0.72;
 }
 
 @media (max-height: 720px) and (max-width: 899px) {
@@ -200,13 +166,8 @@
   }
 
   .auth-mascot .mascot-medallion {
-    width: 66px;
-    height: 66px;
-  }
-
-  .auth-tagline,
-  .auth-footer {
-    display: none;
+    width: 68px;
+    height: 68px;
   }
 }
 
@@ -216,17 +177,15 @@
   }
 
   .auth-gate-inner {
-    max-width: 920px;
-    grid-template-columns: minmax(0, 1.12fr) minmax(0, 412px);
+    max-width: 880px;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 404px);
     grid-template-areas:
       "brand brand"
       "hero pass"
-      "mascots pass"
-      "footer footer";
+      "mascots pass";
     align-items: center;
     column-gap: 56px;
     row-gap: var(--space-5);
-    padding-top: 0;
   }
 
   .auth-brand {
@@ -235,30 +194,23 @@
 
   .auth-hero {
     grid-area: hero;
+    align-self: end;
     justify-items: start;
     text-align: left;
-    gap: 10px;
     padding-top: 0;
   }
 
   .auth-title {
-    font-size: clamp(36px, 3.6vw, 48px);
-    letter-spacing: 0.06em;
-  }
-
-  .auth-subtitle {
-    font-size: 24px;
-  }
-
-  .auth-tagline {
-    font-size: 14px;
+    font-size: clamp(36px, 3.8vw, 46px);
+    letter-spacing: 0.08em;
   }
 
   .auth-mascots {
     grid-area: mascots;
+    align-self: start;
     justify-content: flex-start;
     gap: 36px;
-    padding-block: var(--space-2);
+    padding-block: var(--space-1);
   }
 
   .auth-mascot .mascot-medallion {
@@ -270,23 +222,8 @@
     font-size: 13px;
   }
 
-  .auth-mascot figcaption span {
-    font-size: 11px;
-  }
-
   .auth-pass {
     grid-area: pass;
     padding: var(--space-6);
-    gap: var(--space-4);
-  }
-
-  .auth-pass-label {
-    font-size: 11px;
-  }
-
-  .auth-footer {
-    grid-area: footer;
-    padding-top: var(--space-4);
-    font-size: 10.5px;
   }
 }

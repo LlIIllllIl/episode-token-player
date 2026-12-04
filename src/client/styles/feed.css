@@ -26,56 +26,20 @@
 /* ---------- Head ---------- */
 .feed-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
 }
 
-.feed-head-copy {
+.feed-title {
   min-width: 0;
-  display: grid;
-  gap: 4px;
-}
-
-/* 日期徽记保持完整，窄屏换行时自动隐藏分隔点避免行首孤立圆点。 */
-.feed-eyebrow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-}
-
-.feed-eyebrow-sep {
-  display: none;
-}
-
-@media (min-width: 440px) {
-  .feed-eyebrow-sep {
-    display: inline;
-  }
-}
-
-.feed-eyebrow-date {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.feed-title-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.feed-title-row h1 {
   font-family: var(--font-display);
   font-size: var(--text-title-lg);
   font-weight: 600;
   letter-spacing: 0.02em;
-}
-
-.feed-sub {
-  color: var(--ink-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.5;
 }
 
 .feed-head-actions {
@@ -135,7 +99,7 @@
   align-items: center;
   gap: 7px;
   min-height: var(--touch-target);
-  padding: 4px 12px 4px 5px;
+  padding: 4px 14px 4px 5px;
   border: 1px solid var(--feed-line);
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--bg-surface-2) 72%, transparent);
@@ -150,7 +114,7 @@
 }
 
 .feed-idol-chip.is-all {
-  padding-left: 10px;
+  padding: 4px 14px 4px 7px;
 }
 
 .feed-idol-chip.is-active {
@@ -203,16 +167,10 @@
 }
 
 .feed-idol-name {
-  max-width: 88px;
+  max-width: 112px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.feed-idol-chip small {
-  color: var(--ink-muted);
-  font-size: 10px;
-  letter-spacing: 0.06em;
 }
 
 /* ---------- Platform / search bar ---------- */
@@ -345,15 +303,6 @@
   to { transform: rotate(360deg); }
 }
 
-.feed-filter-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-muted);
-  font-size: 11px;
-  letter-spacing: 0.03em;
-}
-
 .feed-message {
   padding: 9px 12px;
   border-radius: var(--radius-sm);
@@ -445,10 +394,10 @@
   white-space: nowrap;
 }
 
-.feed-card-author span {
+.feed-card-meta {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   flex-wrap: wrap;
   color: var(--ink-muted);
   font-size: 11px;
@@ -754,15 +703,6 @@ button.feed-rich-tag:focus-visible {
   background: color-mix(in srgb, var(--bg-surface-1) 70%, transparent);
 }
 
-.feed-media.is-fallback strong {
-  max-width: 100%;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--font-display);
-  font-size: 16px;
-  color: var(--ink-primary);
-}
-
 .feed-media.is-fallback small {
   max-width: 100%;
   min-width: 0;
@@ -822,23 +762,10 @@ button.feed-rich-tag:focus-visible {
 }
 
 .feed-video-fallback {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  display: block;
   width: 100%;
   height: 100%;
   min-height: 150px;
-  padding: 18px 16px 14px;
-  color: var(--ink-secondary);
-  text-align: center;
-}
-
-.feed-video-fallback small {
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 500;
 }
 
 .feed-video-play {
@@ -872,14 +799,6 @@ button.feed-rich-tag:focus-visible {
   border: 1px solid rgba(255, 255, 255, 0.18);
   font-size: 10px;
   letter-spacing: 0.02em;
-}
-
-.feed-video-hint {
-  display: block;
-  padding-top: 4px;
-  color: var(--ink-muted);
-  font-size: 10px;
-  letter-spacing: 0.04em;
 }
 
 .feed-video-external {
@@ -937,12 +856,6 @@ button.feed-rich-tag:focus-visible {
 .feed-video-error strong {
   color: var(--ink-primary);
   font-size: 14px;
-}
-
-.feed-video-error small {
-  color: var(--ink-muted);
-  font-size: 11px;
-  line-height: 1.5;
 }
 
 .feed-video-collapse {
@@ -1094,10 +1007,6 @@ button.feed-rich-tag:focus-visible {
   height: 42px;
 }
 
-.feed-lookbook-visual .feed-video-hint {
-  display: none;
-}
-
 .feed-lookbook-platform {
   position: absolute;
   top: 8px;
@@ -1115,7 +1024,7 @@ button.feed-rich-tag:focus-visible {
 .feed-lookbook-copy {
   display: grid;
   gap: 7px;
-  padding: 10px 10px 8px;
+  padding: 10px;
 }
 
 .feed-lookbook-card.is-quote .feed-lookbook-copy {
@@ -1146,17 +1055,33 @@ button.feed-rich-tag:focus-visible {
 
 .feed-lookbook-meta {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
   color: var(--ink-muted);
-  font-size: 10px;
-  letter-spacing: 0.03em;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
 }
 
-.feed-lookbook-meta span:first-child {
+.feed-lookbook-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   color: var(--ink-secondary);
+}
+
+.feed-lookbook-author > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed-lookbook-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
@@ -1167,17 +1092,6 @@ button.feed-rich-tag:focus-visible {
   font-size: 42px;
   line-height: 0.7;
   color: var(--accent-foil);
-}
-
-.feed-lookbook-stamp {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px 9px;
-  color: var(--ink-muted);
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .feed-lookbook-actions {
@@ -1216,25 +1130,11 @@ button.feed-rich-tag:focus-visible {
   white-space: nowrap;
 }
 
-.feed-lookbook-hashtag {
-  margin-left: auto;
-  padding-right: 6px;
-  color: var(--ink-muted);
-  font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.feed-lookbook-watch + .feed-lookbook-hashtag {
-  margin-left: 0;
-}
-
 /* ---------- Empty / skeleton / load more ---------- */
 .feed-empty {
   display: grid;
   justify-items: center;
-  gap: 8px;
+  gap: 12px;
   padding: 34px 20px;
   text-align: center;
   border: 1px dashed var(--feed-line-strong);
@@ -1256,13 +1156,6 @@ button.feed-rich-tag:focus-visible {
 .feed-empty strong {
   font-family: var(--font-display);
   font-size: 18px;
-}
-
-.feed-empty p {
-  max-width: 300px;
-  color: var(--ink-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.6;
 }
 
 .feed-empty-actions {
@@ -1342,6 +1235,10 @@ button.feed-rich-tag:focus-visible {
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border-hairline);
+}
+
+.feed-lightbox-head .feed-platform-tag {
+  flex: 0 0 auto;
 }
 
 .feed-lightbox-title {
@@ -1650,6 +1547,12 @@ button.feed-rich-tag:focus-visible {
   background: color-mix(in srgb, var(--bg-surface-2) 58%, transparent);
 }
 
+.feed-source-form .field-hint {
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 .feed-manage-empty {
   padding: 16px;
   text-align: center;
@@ -1844,19 +1747,26 @@ button.feed-rich-tag:focus-visible {
   min-height: var(--touch-target);
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--ink-secondary);
   font-size: var(--text-caption);
   cursor: pointer;
 }
 
-.feed-webhook p {
-  margin-bottom: 8px;
+.feed-webhook-chevron {
+  flex: 0 0 auto;
   color: var(--ink-muted);
-  font-size: 11px;
+  transition: transform 180ms var(--ease-out);
+}
+
+.feed-webhook[open] .feed-webhook-chevron {
+  transform: rotate(180deg);
 }
 
 .feed-webhook-code {
   overflow-x: auto;
+  margin-top: 6px;
   padding: 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
@@ -1865,6 +1775,11 @@ button.feed-rich-tag:focus-visible {
   font-size: 10px;
   line-height: 1.6;
   white-space: pre;
+}
+
+.feed-manage-idols {
+  display: grid;
+  gap: 14px;
 }
 
 .feed-idol-manage-list {
@@ -1959,10 +1874,6 @@ button.feed-rich-tag:focus-visible {
 }
 
 @media (min-width: 768px) {
-  .feed-sub {
-    font-size: 13.5px;
-  }
-
   .feed-idol-rail {
     margin-inline: 0;
     padding: 2px 0 4px;
@@ -2000,11 +1911,6 @@ button.feed-rich-tag:focus-visible {
     gap: 10px 16px;
   }
 
-  .feed-filter-status {
-    grid-column: 1 / -1;
-    font-size: 12px;
-  }
-
   .feed-timeline {
     max-width: 760px;
     width: 100%;
@@ -2022,7 +1928,7 @@ button.feed-rich-tag:focus-visible {
     font-size: 15px;
   }
 
-  .feed-card-author span {
+  .feed-card-meta {
     font-size: 12px;
   }
 
@@ -2064,7 +1970,7 @@ button.feed-rich-tag:focus-visible {
   }
 
   .feed-lookbook-copy {
-    padding: 12px 12px 10px;
+    padding: 12px;
   }
 
   .feed-lookbook-text {
@@ -2073,11 +1979,6 @@ button.feed-rich-tag:focus-visible {
 
   .feed-lookbook-meta {
     font-size: 11.5px;
-  }
-
-  .feed-lookbook-stamp {
-    font-size: 10.5px;
-    padding: 0 12px 10px;
   }
 
   .feed-empty {

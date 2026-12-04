@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
+  ChevronDown,
   Pencil,
   Plus,
   RadioTower,
@@ -231,7 +232,7 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
       const synced = await syncFeedSources(saved.id);
       if (!synced) {
         // 同步失败时保留表单与失败提示，避免用户以为保存也失败了。
-        setSourceMessage("已保存，但同步失败，可关闭后在列表中点刷新重试");
+        setSourceMessage("已保存，但同步失败，可在列表中重试");
         return;
       }
       closeSourceForm();
@@ -338,7 +339,6 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
     <BottomSheet
       open={open}
       title="动态与偶像管理"
-      subtitle="挂接订阅源，或为星光阵容添加新偶像"
       onClose={onClose}
       tier="nested"
       tall
@@ -371,7 +371,11 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
         <div class="feed-manage-sources">
           <div class="feed-manage-toolbar">
             <p role="status" aria-live="polite">
-              {feedSourcesLoading.value ? "正在读取订阅源…" : `已配置 ${feedSources.value.length} 个订阅源`}
+              {feedSourcesLoading.value
+                ? "正在读取…"
+                : feedSources.value.length > 0
+                  ? `${feedSources.value.length} 个订阅源`
+                  : "暂无订阅源"}
             </p>
             <div class="feed-manage-toolbar-actions">
               <Button
@@ -450,7 +454,7 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
               ) : null}
               <label class="field">
                 <span class="field-label">名称</span>
-                <input class="input" value={sourceName} maxLength={120} placeholder="留空自动生成：偶像名 · 平台" onInput={(event) => setSourceName((event.currentTarget as HTMLInputElement).value)} />
+                <input class="input" value={sourceName} maxLength={120} placeholder="可选，默认「偶像 · 平台」" onInput={(event) => setSourceName((event.currentTarget as HTMLInputElement).value)} />
               </label>
               <label class="field">
                 <span class="field-label">Feed 地址</span>
@@ -473,7 +477,9 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
           ) : null}
 
           {feedSources.value.length === 0 ? (
-            <p class="feed-manage-empty">还没有订阅源，点上方「添加订阅源」创建第一条 RSS / Atom / JSON Feed。</p>
+            !sourceFormOpen && !feedSourcesLoading.value ? (
+              <p class="feed-manage-empty">暂无订阅源</p>
+            ) : null
           ) : (
             <ul class="feed-source-list">
               {feedSources.value.map((source) => (
@@ -537,8 +543,10 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
           )}
 
           <details class="feed-webhook">
-            <summary>外部 Webhook 接入示例</summary>
-            <p>可用 GitHub Actions、n8n 或自建爬虫向站内幂等推送动态。</p>
+            <summary>
+              <span>Webhook 接入示例</span>
+              <ChevronDown class="feed-webhook-chevron" size={15} strokeWidth={1.5} aria-hidden="true" />
+            </summary>
             <pre class="feed-webhook-code">{webhookExample}</pre>
           </details>
         </div>

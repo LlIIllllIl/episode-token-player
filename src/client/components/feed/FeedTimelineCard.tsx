@@ -24,7 +24,7 @@ import { ImageWithFallback } from "../primitives/ImageWithFallback";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { FeedMedia } from "./FeedMedia";
 import { FeedRichText } from "./FeedRichText";
-import type { IdolFeedPost } from "../../types";
+import type { FeedPlatform, IdolFeedPost } from "../../types";
 
 export interface FeedTimelineCardProps {
   post: IdolFeedPost;
@@ -39,9 +39,19 @@ function extraHashtags(text: string, hashtags: string[]): string[] {
   });
 }
 
+function hasPlatformInName(name: string, platform: FeedPlatform): boolean {
+  const normalized = name.toLowerCase();
+  const label = platformLabel(platform).toLowerCase();
+  if (label.length > 1) {
+    return normalized.includes(label);
+  }
+  return /(?:^|[\s·•\-/|])x(?:$|[\s·•\-/|])/i.test(normalized);
+}
+
 export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
   const idol = findIdol(post.idolId);
   const displayName = feedPostDisplayName(post);
+  const hasPlatform = hasPlatformInName(displayName, post.platform);
   const [expanded, setExpanded] = useState(false);
   const saved = isFeedPostSaved(post.id);
   const liked = isFeedLiked(post.id);
@@ -60,7 +70,7 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
     <article
       class={`feed-card${post.isPinned ? " is-pinned" : ""}`}
       style={{ "--feed-accent": idol?.theme.accentColor || "var(--accent-primary)" } as Record<string, string>}
-      aria-label={`${displayName} 在 ${platformLabel(post.platform)} 发布的动态`}
+      aria-label={hasPlatform ? `${displayName} 发布的动态` : `${displayName} 在 ${platformLabel(post.platform)} 发布的动态`}
     >
       <header class="feed-card-head">
         <span class="feed-card-avatar" aria-hidden="true">
@@ -74,21 +84,18 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
         </span>
         <div class="feed-card-author">
           <strong>{displayName}</strong>
-          <span>
-            <span class={`feed-platform-tag is-${post.platform}`}>
+          <span class="feed-card-meta">
+            <span class={`feed-platform-tag is-${post.platform}`} aria-hidden={hasPlatform ? "true" : undefined}>
               <PlatformMark platform={post.platform} size={12} />
-              {platformLabel(post.platform)}
+              {hasPlatform ? null : platformLabel(post.platform)}
             </span>
-            <span aria-hidden="true"> · </span>
-            {formatRelativeTime(post.publishedAt)}
+            {hasPlatform ? null : <span aria-hidden="true">·</span>}
+            <span>{formatRelativeTime(post.publishedAt)}</span>
             {post.isPinned ? (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span class="feed-pin-tag">
-                  <Pin size={11} strokeWidth={1.6} aria-hidden="true" />
-                  置顶
-                </span>
-              </>
+              <span class="feed-pin-tag" title="置顶">
+                <Pin size={11} strokeWidth={1.6} aria-hidden="true" />
+                <span class="visually-hidden">置顶</span>
+              </span>
             ) : null}
           </span>
         </div>
@@ -119,7 +126,7 @@ export function FeedTimelineCard({ post, onOpenMedia }: FeedTimelineCardProps) {
             aria-expanded={expanded ? "true" : "false"}
             onClick={() => setExpanded((current) => !current)}
           >
-            {expanded ? "收起正文" : "展开全文"}
+            {expanded ? "收起" : "展开全文"}
           </button>
         ) : null}
 

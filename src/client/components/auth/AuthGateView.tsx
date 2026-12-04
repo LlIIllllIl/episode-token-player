@@ -15,6 +15,7 @@ import { Button } from "../primitives/Button";
 export function AuthGateView() {
   const [tokenInput, setTokenInput] = useState(() => token.value || "");
   const inputId = useId();
+  const hintId = useId();
   const messageId = useId();
   const message = loginMessage.value;
   const submitting = loginSubmitting.value;
@@ -46,22 +47,16 @@ export function AuthGateView() {
           type="button"
           class="brand-switch auth-brand"
           aria-haspopup="dialog"
-          aria-label={`选择时代主题，当前为${currentEra.name}`}
+          aria-label={`切换时代主题，当前：${currentEra.name}`}
           onClick={() => openSheet("era-console")}
         >
           <StarlightMark size={19} class="brand-mark" />
-          <span class="brand-copy">
-            <span class="brand-eyebrow">{currentEra.englishName}</span>
-            <span class="brand-name">星光入场</span>
-          </span>
+          <span class="brand-name">{currentEra.name}</span>
           <ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
 
         <header class="auth-hero">
-          <p class="eyebrow auth-date">· 0917 × 0327 ·</p>
-          <h1 class="type-hero auth-title">STARLIGHT SANCTUARY</h1>
-          <p class="auth-subtitle">發發的放映室</p>
-          <p class="auth-tagline">两束聚光灯，为同一个人亮起。</p>
+          <h1 class="type-hero auth-title">發發的放映室</h1>
         </header>
 
         <div class="auth-mascots" role="group" aria-label="双宝吉祥物">
@@ -74,7 +69,7 @@ export function AuthGateView() {
               <span class="mascot-medallion is-idle">
                 <img
                   src={idol.mascotAvatarUrl}
-                  alt={`${idol.mascotName}徽章`}
+                  alt=""
                   loading="eager"
                   decoding="async"
                   draggable={false}
@@ -82,20 +77,19 @@ export function AuthGateView() {
               </span>
               <figcaption>
                 <strong>{idol.mascotName}</strong>
-                <span>{idol.theme.eraName}</span>
               </figcaption>
             </figure>
           ))}
         </div>
 
         <form class="starlight-card auth-pass" onSubmit={handleSubmit}>
-          <div class="auth-pass-head">
-            <span class="auth-pass-label">BACKSTAGE PASS</span>
-            <span class="badge is-foil">黎明换来什么</span>
-          </div>
-
-          <label class="field" for={inputId}>
-            <span class="field-label">通行暗号</span>
+          <div class="field">
+            <div class="auth-field-head">
+              <label class="field-label" for={inputId}>通行暗号</label>
+              <span id={hintId} class="badge is-foil" title="暗号提示">
+                黎明换来什么
+              </span>
+            </div>
             <span class="input-wrap">
               <Lock size={17} strokeWidth={1.5} class="input-icon" aria-hidden="true" />
               <input
@@ -107,37 +101,35 @@ export function AuthGateView() {
                 autoCapitalize="none"
                 spellcheck={false}
                 enterKeyHint="go"
-                placeholder="请输入通行暗号"
-                aria-describedby={messageId}
+                placeholder="输入通行暗号"
+                aria-describedby={message.text ? `${hintId} ${messageId}` : hintId}
                 disabled={submitting}
                 onInput={(event) => setTokenInput(event.currentTarget.value)}
               />
             </span>
-          </label>
+          </div>
 
-          <Button
-            type="submit"
-            variant="foil"
-            block
-            loading={submitting}
-            class="auth-submit"
-          >
-            {submitting ? "正在检票…" : "检票入场 · ENTER"}
-          </Button>
+          <div class="auth-actions">
+            <Button
+              type="submit"
+              variant="foil"
+              block
+              loading={submitting}
+              class="auth-submit"
+            >
+              {submitting ? "正在检票…" : "检票入场"}
+            </Button>
 
-          <p
-            id={messageId}
-            class={`auth-message${message.text ? ` is-${message.tone || "ok"}` : ""}`}
-            role="status"
-            aria-live="polite"
-          >
-            {message.text || "私密通行 · 暗号只在本机与服务器之间传递"}
-          </p>
+            <p
+              id={messageId}
+              class={`auth-message${message.text ? ` is-${message.tone || "ok"}` : ""}`}
+              role="status"
+              aria-live="polite"
+            >
+              {message.text}
+            </p>
+          </div>
         </form>
-
-        <p class="auth-footer">
-          STARLIGHT SANCTUARY · PRIVATE SCREENING ROOM
-        </p>
       </div>
     </div>
   );

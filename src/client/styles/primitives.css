@@ -521,18 +521,9 @@
   animation: scrim-in 220ms ease both;
 }
 
-.sheet-scrim.is-closing {
-  animation: scrim-out 160ms ease both;
-}
-
 @keyframes scrim-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-
-@keyframes scrim-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
 }
 
 .bottom-sheet {
@@ -552,8 +543,8 @@
   touch-action: none;
 }
 
-.bottom-sheet.is-closing {
-  animation: sheet-out 200ms ease-in both;
+.bottom-sheet.is-dragging {
+  animation: none;
 }
 
 .bottom-sheet.is-tall {
@@ -563,11 +554,6 @@
 @keyframes sheet-in {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
-}
-
-@keyframes sheet-out {
-  from { transform: translateY(0); }
-  to { transform: translateY(100%); }
 }
 
 .sheet-handle-area {
@@ -588,18 +574,28 @@
 .sheet-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
   padding: 0 var(--space-4) var(--space-3);
 }
 
+.sheet-head.is-single {
+  padding-bottom: var(--space-2);
+}
+
 .sheet-head-copy {
+  display: grid;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 }
 
 .sheet-title {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-display);
   font-size: 20px;
+  line-height: 1.25;
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -608,9 +604,9 @@
 }
 
 .sheet-subtitle {
-  margin-top: 2px;
   color: var(--ink-muted);
   font-size: var(--text-caption);
+  line-height: 1.4;
 }
 
 .sheet-body {
@@ -908,10 +904,6 @@
   box-shadow: 0 0 24px color-mix(in srgb, var(--accent-foil) 18%, transparent);
 }
 
-.announcement-label {
-  color: var(--accent-foil);
-}
-
 .announcement-title {
   font-family: var(--font-display);
   font-size: 25px;
@@ -949,13 +941,6 @@
   flex: 0 0 auto;
   margin-top: 2px;
   color: var(--accent-foil);
-}
-
-.announcement-footnote {
-  text-align: center;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  color: var(--ink-muted);
 }
 
 /* ---------- 长按快捷菜单 ---------- */
@@ -1182,6 +1167,10 @@ body.has-modal-open {
 
   .sheet-head {
     padding: var(--space-5) var(--space-6) var(--space-4);
+  }
+
+  .sheet-head.is-single {
+    padding: var(--space-4) var(--space-6) var(--space-3);
   }
 
   .sheet-body {

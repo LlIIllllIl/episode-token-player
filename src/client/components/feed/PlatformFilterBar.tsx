@@ -12,9 +12,9 @@ import {
 import { PlatformMark } from "../primitives/PlatformMark";
 import type { FeedPlatform } from "../../types";
 
-const PLATFORM_OPTIONS: Array<{ id: FeedPlatform | "all"; label: string }> = [
-  { id: "all", label: "全部平台" },
-  { id: "instagram", label: "IG" },
+const PLATFORM_OPTIONS: Array<{ id: FeedPlatform | "all"; label: string; ariaLabel?: string }> = [
+  { id: "all", label: "全部", ariaLabel: "全部平台" },
+  { id: "instagram", label: "IG", ariaLabel: "Instagram" },
   { id: "x", label: "X" },
   { id: "weibo", label: "微博" },
   { id: "youtube", label: "YouTube" },
@@ -51,8 +51,8 @@ export function PlatformFilterBar() {
               key={option.id}
               type="button"
               class={`feed-platform-chip is-${option.id}${active ? " is-active" : ""}`}
-              aria-label={option.label}
-              title={option.label}
+              aria-label={option.ariaLabel || option.label}
+              title={option.ariaLabel || option.label}
               aria-pressed={active ? "true" : "false"}
               onClick={() => setFeedPlatformFilter(option.id)}
             >
@@ -77,7 +77,7 @@ export function PlatformFilterBar() {
             class="feed-search-input"
             value={draft}
             maxLength={80}
-            placeholder="搜动态、话题或关键词"
+            placeholder="搜索动态或 #话题"
             aria-label="搜索动态关键词"
             onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
             onKeyDown={(event) => {
@@ -104,13 +104,13 @@ export function PlatformFilterBar() {
         </button>
       </div>
 
-      <p class="feed-filter-status" role="status" aria-live="polite">
+      <span class="visually-hidden" role="status" aria-live="polite">
         {busy
-          ? "正在同步星轨…"
+          ? "正在加载动态"
           : stored > 0
-            ? `已接入 ${stored} 条动态`
-            : "动态流待命中"}
-      </p>
+            ? `共 ${stored} 条动态`
+            : "暂无动态"}
+      </span>
     </div>
   );
 }

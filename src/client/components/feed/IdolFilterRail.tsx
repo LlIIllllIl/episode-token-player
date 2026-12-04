@@ -41,7 +41,6 @@ export function IdolFilterRail() {
               />
             </span>
             <span class="feed-idol-name">{idol.name}</span>
-            <small>{idol.theme.badgeText}</small>
           </button>
         );
       })}

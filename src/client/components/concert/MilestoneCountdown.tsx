@@ -63,10 +63,7 @@ export function MilestoneCountdown() {
   return (
     <section class="concert-module milestone-module" aria-labelledby="milestone-title">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">STARLIGHT COUNTDOWN</p>
-          <h2 id="milestone-title">巡演与生日星光倒计时</h2>
-        </div>
+        <h2 id="milestone-title">巡演与生日倒计时</h2>
         <div class="milestone-head-actions">
           {hiddenBuiltinCount > 0 ? (
             <button
@@ -92,7 +89,17 @@ export function MilestoneCountdown() {
 
       <div class="milestone-rail">
         {list.length === 0 ? (
-          <p class="concert-empty-line">还没有可倒数的星光日期，先添加一个见面日。</p>
+          <div class="concert-empty-line">
+            <span>暂无倒计时</span>
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              onClick={() => setShowAdd(true)}
+            >
+              <Plus size={14} strokeWidth={1.6} aria-hidden="true" />
+              添加站次
+            </button>
+          </div>
         ) : list.map((milestone) => {
           const celebrating = isMilestoneCelebration(milestone);
           const countdown = milestoneCountdown(milestone.targetAt);
@@ -105,21 +112,27 @@ export function MilestoneCountdown() {
               <button
                 type="button"
                 class="milestone-card-main"
-                aria-label={`${milestone.title}${celebrating ? "，今日盛典" : "，查看倒计时"}`}
+                aria-label={`${milestone.title}，${milestone.dateText}${celebrating ? "，今日盛典" : "，查看倒计时"}`}
                 onClick={() => handleCard(milestone)}
               >
-                <span class="milestone-card-eyebrow">
-                  {celebrating
-                    ? milestone.isBirthday ? "HAPPY BIRTHDAY · 今日盛典" : "SHOWTIME · 今夜开演"
-                    : milestone.isBirthday ? "BIRTHDAY · 星光生日" : "NEXT MILESTONE"}
+                <span class="milestone-card-meta">
+                  {milestone.isBirthday ? (
+                    <Cake size={13} strokeWidth={1.6} aria-hidden="true" />
+                  ) : (
+                    <CalendarDays size={13} strokeWidth={1.6} aria-hidden="true" />
+                  )}
+                  <span class="milestone-card-date numeric">{milestone.dateText}</span>
+                  {celebrating ? (
+                    <span class="milestone-live-tag">
+                      {milestone.isBirthday ? "今日生日" : "今夜开演"}
+                    </span>
+                  ) : null}
                 </span>
                 <strong class="milestone-card-title">{milestone.title}</strong>
-                <span class="milestone-card-sub">{milestone.subtitle}</span>
-                <span class="milestone-card-date numeric">{milestone.dateText}</span>
                 {celebrating ? (
                   <span class="milestone-celebrate-badge">
-                    <Cake size={15} strokeWidth={1.5} aria-hidden="true" />
-                    点击点亮庆典
+                    <Sparkles size={14} strokeWidth={1.6} aria-hidden="true" />
+                    点亮庆典祝福
                   </span>
                 ) : (
                   <span class="milestone-countdown numeric" aria-label={`剩余 ${countdown.days} 天 ${countdown.hours} 小时 ${countdown.minutes} 分 ${countdown.seconds} 秒`}>
@@ -151,13 +164,13 @@ export function MilestoneCountdown() {
       {showAdd ? (
         <form class="milestone-add-form" onSubmit={handleAdd}>
           <div class="milestone-add-head">
-            <CalendarDays size={17} strokeWidth={1.5} aria-hidden="true" />
-            <strong>添加见面日 / 巡演站次</strong>
-            <span class="badge is-sm">{customCount} / 6</span>
+            <CalendarDays size={16} strokeWidth={1.5} aria-hidden="true" />
+            <strong>添加站次</strong>
+            <span class="milestone-add-count numeric">{customCount} / 6</span>
           </div>
           <div class="feed-form-row">
             <label class="field">
-              <span class="field-label">站次名称</span>
+              <span class="field-label">名称</span>
               <input
                 class="input"
                 value={title}
@@ -185,8 +198,7 @@ export function MilestoneCountdown() {
 
       <BottomSheet
         open={Boolean(celebration)}
-        title={celebration?.isBirthday ? "生日快乐 · 今日盛典" : "SHOWTIME · 今夜开演"}
-        subtitle="星光祝福卡已为你展开"
+        title={celebration?.isBirthday ? "生日快乐" : "今夜开演"}
         onClose={() => setCelebration(null)}
         tier="nested"
         class="milestone-celebration-sheet"
@@ -204,7 +216,7 @@ export function MilestoneCountdown() {
             </p>
             <span class="milestone-celebration-date numeric">{celebration.dateText}</span>
             <Button variant="foil" block onClick={() => setCelebration(null)}>
-              收下这份星光祝福
+              收下祝福
             </Button>
           </div>
         ) : null}

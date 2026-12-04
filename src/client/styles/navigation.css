@@ -48,31 +48,12 @@
   filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent-foil) 40%, transparent));
 }
 
-.brand-switch .brand-copy {
-  display: grid;
-  gap: 0;
-  min-width: 0;
-  text-align: left;
-}
-
-.brand-switch .brand-eyebrow {
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: var(--accent-foil);
-  text-transform: uppercase;
-  line-height: 1.2;
-  max-width: 148px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .brand-switch .brand-name {
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 600;
   letter-spacing: 0.06em;
-  line-height: 1.1;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
@@ -240,19 +221,41 @@
   gap: var(--space-4);
 }
 
+.era-section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.era-section-heading {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+.era-console-title {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
 .era-wheel {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2);
 }
 
 .era-option {
   position: relative;
-  display: grid;
-  gap: 4px;
-  align-content: center;
-  min-height: 88px;
-  padding: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 12px 28px 12px 14px;
   text-align: left;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-hairline);
@@ -268,8 +271,17 @@
   inset: 0;
   z-index: -1;
   background: linear-gradient(135deg, var(--era-swatch), transparent 72%);
-  opacity: 0.24;
+  opacity: 0.22;
   pointer-events: none;
+}
+
+.era-swatch-dot {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--era-swatch, var(--accent-foil));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--era-swatch, var(--accent-foil)) 24%, transparent);
 }
 
 /* 每张时代卡片按自身真实的浅/深色调预览，一眼分辨浅色纸本与深色黑胶主题。 */
@@ -279,7 +291,6 @@
 }
 
 .era-option[data-era-preview="editorial"] .era-name { color: #2a242b; }
-.era-option[data-era-preview="editorial"] .era-sub { color: #5c525e; }
 
 .era-option[data-era-preview="romanova"] {
   background: #fff7f8;
@@ -287,7 +298,6 @@
 }
 
 .era-option[data-era-preview="romanova"] .era-name { color: #2f1f26; }
-.era-option[data-era-preview="romanova"] .era-sub { color: #644853; }
 
 .era-option[data-era-preview="starlight"] {
   background: linear-gradient(155deg, #211f30, #14151e);
@@ -295,7 +305,6 @@
 }
 
 .era-option[data-era-preview="starlight"] .era-name { color: #f4f0ea; }
-.era-option[data-era-preview="starlight"] .era-sub { color: rgba(244, 240, 234, 0.72); }
 
 .era-option[data-era-preview="sanctuary"] {
   background: linear-gradient(155deg, #19263a, #0f1622);
@@ -303,20 +312,16 @@
 }
 
 .era-option[data-era-preview="sanctuary"] .era-name { color: #eef3fa; }
-.era-option[data-era-preview="sanctuary"] .era-sub { color: rgba(238, 243, 250, 0.72); }
 
 .era-option .era-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--ink-primary);
-}
-
-.era-option .era-sub {
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  line-height: 1.35;
-  color: var(--ink-muted);
 }
 
 .era-option[aria-pressed="true"] {
@@ -327,41 +332,14 @@
 .era-option[aria-pressed="true"]::after {
   content: "";
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 50%;
+  right: 12px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  transform: translateY(-50%);
   background: var(--era-swatch, var(--accent-foil));
   box-shadow: 0 0 8px var(--era-swatch, var(--accent-foil));
-}
-
-.era-note {
-  font-size: var(--text-caption);
-  color: var(--ink-muted);
-  line-height: 1.5;
-}
-
-.era-guest-hint {
-  padding: 10px 12px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-surface-2) 62%, transparent);
-  color: var(--ink-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.55;
-}
-
-.era-console-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--touch-target);
-  color: var(--accent-foil);
-}
-
-.era-console-title .eyebrow {
-  color: var(--accent-foil);
 }
 
 .state-chip {
@@ -380,7 +358,18 @@
 }
 
 .era-settings {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-3);
+}
+
+.era-settings .switch-copy strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.era-console .list-row {
+  border-color: var(--border-hairline);
+  background: var(--bg-surface-2);
 }
 
 .row-icon {
@@ -463,10 +452,6 @@
     border-radius: var(--radius-pill);
     padding: 4px 10px 4px 4px;
     transition: background-color var(--dur-press) ease;
-  }
-
-  .brand-switch .brand-eyebrow {
-    max-width: 180px;
   }
 
   .topbar-nav {

@@ -1,7 +1,9 @@
 import { useEffect } from "preact/hooks";
-import { ChevronRight, KeyRound, Sparkles } from "lucide-preact";
+import { KeyRound, Sparkles } from "lucide-preact";
 import "../../styles/concert.css";
+import { BADGE_DEFINITIONS } from "../../config/fanContent";
 import { LightstickIcon } from "../icons";
+import { unlockedBadgeIds } from "../../stores/journal";
 import {
   concertTab,
   ensureWatchlistLoaded,
@@ -18,6 +20,7 @@ import { LyricChallengeGame } from "./LyricChallengeGame";
 
 export function ConcertHallView() {
   const tab = concertTab.value;
+  const unlockedCount = unlockedBadgeIds.value.length;
 
   useEffect(() => {
     tickMilestones();
@@ -27,17 +30,19 @@ export function ConcertHallView() {
   return (
     <div class="view-container concert-view">
       <header class="concert-head">
-        <p class="eyebrow">STARLIGHT CONCERT HALL · 0917 × 0327</p>
-        <div class="concert-title-row">
-          <h1 class="type-title-lg">超话演唱会企划馆</h1>
-          <span class="badge is-foil">
-            <Sparkles size={11} strokeWidth={1.5} aria-hidden="true" />
-            THE VAULT
+        <h1 class="type-title-lg">超话演唱会企划馆</h1>
+        <button
+          type="button"
+          class="concert-vault-btn"
+          onClick={openVault}
+          aria-label={`打开星章金库，已点亮 ${unlockedCount} / ${BADGE_DEFINITIONS.length} 枚`}
+        >
+          <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" />
+          <span>金库</span>
+          <span class="concert-vault-count numeric" aria-hidden="true">
+            {unlockedCount}/{BADGE_DEFINITIONS.length}
           </span>
-        </div>
-        <p class="concert-sub">
-          荧光棒、3D 烫金电子票、全屏星海灯牌与每日星光签，把线上演唱会搬进手机。
-        </p>
+        </button>
       </header>
 
       <div class="concert-tabs" role="tablist" aria-label="企划馆分区">
@@ -86,17 +91,6 @@ export function ConcertHallView() {
           </div>
         )}
       </section>
-
-      <button type="button" class="concert-vault-entry" onClick={openVault}>
-        <span class="concert-vault-icon" aria-hidden="true">
-          <KeyRound size={22} strokeWidth={1.4} />
-        </span>
-        <span class="concert-vault-copy">
-          <small>THE VAULT · 秘密金库</small>
-          <strong>查看 12 枚星光星章与限定密信</strong>
-        </span>
-        <ChevronRight size={18} strokeWidth={1.5} aria-hidden="true" />
-      </button>
 
       <LedBannerFullscreen />
     </div>

@@ -1,6 +1,7 @@
 import type { ComponentType } from "preact";
 import {
   Bookmark,
+  Check,
   Hash,
   Lock,
   Megaphone,
@@ -56,18 +57,20 @@ export function VaultBadgeGrid({
             key={badge.id}
             class={`vault-badge${lit ? " is-unlocked" : ""}`}
             role="listitem"
-            aria-label={`${badge.name}，${lit ? "已点亮" : badge.hint}`}
+            aria-label={lit ? `${badge.name}，已点亮，${badge.description}` : `${badge.name}，未点亮：${badge.hint}`}
           >
             <span class="vault-badge-icon" aria-hidden="true">
               <Icon size={20} strokeWidth={1.5} aria-hidden />
-              {lit ? null : (
-                <span class="vault-badge-lock">
+              <span class={`vault-badge-lock${lit ? " is-lit" : ""}`}>
+                {lit ? (
+                  <Check size={9} strokeWidth={2.4} aria-hidden="true" />
+                ) : (
                   <Lock size={9} strokeWidth={1.8} aria-hidden="true" />
-                </span>
-              )}
+                )}
+              </span>
             </span>
             <strong>{badge.name}</strong>
-            <small>{lit ? "已点亮" : badge.hint}</small>
+            {lit ? null : <small>{badge.hint}</small>}
           </div>
         );
       })}

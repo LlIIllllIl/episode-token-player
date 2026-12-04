@@ -23,19 +23,23 @@ export function ResumePrompt() {
     return null;
   }
 
+  const timeText = formatMediaTime(prompt.progressSeconds);
+
   return (
     <section
       class="resume-prompt"
-      role="dialog"
+      role="region"
       aria-label="继续观看"
       aria-live="polite"
     >
       <span class="resume-prompt-icon" aria-hidden="true">
-        <History size={18} strokeWidth={1.5} />
+        <History size={17} strokeWidth={1.5} />
       </span>
       <div class="resume-prompt-copy">
-        <strong>上次看到 {formatMediaTime(prompt.progressSeconds)}</strong>
-        <span>{remaining > 0 ? `${remaining} 秒后自动从这里续播` : "马上为你续播…"}</span>
+        <strong class="numeric">上次看到 {timeText}</strong>
+        <span class="resume-prompt-countdown numeric">
+          {remaining > 0 ? `${remaining}s 后续播` : "续播中…"}
+        </span>
       </div>
       <div class="resume-prompt-actions">
         <button
@@ -49,10 +53,11 @@ export function ResumePrompt() {
         <button
           type="button"
           class="resume-prompt-btn is-primary"
+          aria-label={`从 ${timeText} 续播`}
           onClick={() => resolveResumePrompt(prompt.progressSeconds)}
         >
           <Play size={15} strokeWidth={1.5} aria-hidden="true" />
-          从 {formatMediaTime(prompt.progressSeconds)} 续播
+          续播
         </button>
       </div>
     </section>

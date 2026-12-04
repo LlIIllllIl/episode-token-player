@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { LogOut, Music2, NotebookTabs, Sparkles } from "lucide-preact";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { LogOut, NotebookTabs, Sparkles } from "lucide-preact";
 import { vibrate } from "../../services/haptics";
 import { sound } from "../../services/soundEngine";
 import { authStatus, logout } from "../../stores/auth";
@@ -29,6 +29,7 @@ export function EraConsoleSheet() {
   const open = isSheetOpen("era-console");
   const currentEra = era.value;
   const [draftNickname, setDraftNickname] = useState(nickname.value);
+  const themeHeadingId = useId();
   const vaultTapsRef = useRef(0);
   const capabilities = eraConsoleCapabilities(authStatus.value);
 
@@ -96,57 +97,53 @@ export function EraConsoleSheet() {
     <BottomSheet
       open={open}
       title="星光时代控台"
-      subtitle="切换 Era 宇宙、灯效与本机昵称"
       onClose={handleClose}
       tall
     >
       <div class="era-console">
-        <div class="section-head">
-          <button
-            type="button"
-            class="era-console-title"
-            aria-label="星光时代控台标题"
-            onClick={handleVaultTap}
-          >
-            <Music2 size={16} strokeWidth={1.5} aria-hidden="true" />
-            <span class="eyebrow">ERA UNIVERSE</span>
-          </button>
-          <span class="state-chip">{eraOptions.length} 套时代</span>
-        </div>
+        <section class="era-section" aria-labelledby={themeHeadingId}>
+          <h3 id={themeHeadingId} class="era-section-heading">
+            <button
+              type="button"
+              class="era-console-title"
+              onClick={handleVaultTap}
+            >
+              时代主题
+            </button>
+          </h3>
 
-        <div class="era-wheel" role="group" aria-label="选择时代主题">
-          {eraOptions.map((option) => {
-            const checked = option.id === currentEra;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={checked ? "true" : "false"}
-                class="era-option"
-                data-era-preview={option.id}
-                style={{ "--era-swatch": option.swatch } as Record<string, string>}
-                onClick={() => handleEraChange(option.id)}
-              >
-                <span class="era-name">{option.name}</span>
-                <span class="era-sub">{option.englishName}</span>
-                <span class="era-sub">{option.tagline}</span>
-              </button>
-            );
-          })}
-        </div>
+          <div class="era-wheel" role="group" aria-labelledby={themeHeadingId}>
+            {eraOptions.map((option) => {
+              const checked = option.id === currentEra;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={checked ? "true" : "false"}
+                  class="era-option"
+                  data-era-preview={option.id}
+                  style={{ "--era-swatch": option.swatch } as Record<string, string>}
+                  onClick={() => handleEraChange(option.id)}
+                >
+                  <span class="era-swatch-dot" aria-hidden="true" />
+                  <span class="era-name">{option.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         <div class="starlight-card is-soft era-settings">
           <div class="switch-row">
             <span class="switch-copy">
-              <strong>纯净观影模式</strong>
-              <small>收起舞台光束、陪看浮球与营业互动，只留剧情。</small>
+              <strong>纯净观影</strong>
             </span>
             <button
               type="button"
               class="switch"
               role="switch"
               aria-checked={quietMode.value ? "true" : "false"}
-              aria-label="纯净观影模式"
+              aria-label="纯净观影"
               onClick={() => {
                 setQuietMode(!quietMode.value);
                 vibrate("tap");
@@ -156,15 +153,14 @@ export function EraConsoleSheet() {
           <hr class="divider" />
           <div class="switch-row">
             <span class="switch-copy">
-              <strong>聚光灯与粒子动效</strong>
-              <small>关闭后将停用星光粒子、票根反光与 Era 扫光。</small>
+              <strong>粒子与反光动效</strong>
             </span>
             <button
               type="button"
               class="switch"
               role="switch"
               aria-checked={effectsEnabled.value ? "true" : "false"}
-              aria-label="聚光灯与粒子动效"
+              aria-label="粒子与反光动效"
               onClick={() => {
                 setEffectsEnabled(!effectsEnabled.value);
                 vibrate("tap");
@@ -175,7 +171,6 @@ export function EraConsoleSheet() {
           <div class="switch-row">
             <span class="switch-copy">
               <strong>舞台微音效</strong>
-              <small>全部由 Web Audio 现场合成，不加载外链音频。</small>
             </span>
             <button
               type="button"
@@ -196,7 +191,7 @@ export function EraConsoleSheet() {
         </div>
 
         <label class="field">
-          <span class="field-label">本机昵称 · 最多 16 字</span>
+          <span class="field-label">本机昵称</span>
           <input
             class="input"
             type="text"
@@ -227,7 +222,6 @@ export function EraConsoleSheet() {
                 <span class="row-icon" aria-hidden="true"><Sparkles size={18} strokeWidth={1.5} /></span>
                 <span class="row-copy">
                   <strong>VOD 片源管理</strong>
-                  <small>增删片源、启停与优先级调整</small>
                 </span>
                 <span class="row-arrow" aria-hidden="true">›</span>
               </button>
@@ -246,16 +240,11 @@ export function EraConsoleSheet() {
                 <span class="row-icon" aria-hidden="true"><NotebookTabs size={18} strokeWidth={1.5} /></span>
                 <span class="row-copy">
                   <strong>偶像与动态配置</strong>
-                  <small>多偶像档案、站内录入与 RSS 订阅源</small>
                 </span>
                 <span class="row-arrow" aria-hidden="true">›</span>
               </button>
             ) : null}
           </div>
-        ) : null}
-
-        {capabilities.showGuestHint ? (
-          <p class="era-guest-hint">登录后即可管理片源、偶像阵容与同步动态。</p>
         ) : null}
 
         {capabilities.canLogout ? (
@@ -264,10 +253,6 @@ export function EraConsoleSheet() {
             退出放映室
           </Button>
         ) : null}
-
-        <p class="era-note">
-          纪元、纯净模式与音效偏好仅保存在本机；连点控台标题五次，可试听 Vault 的暗门回声。
-        </p>
       </div>
     </BottomSheet>
   );

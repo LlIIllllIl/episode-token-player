@@ -12,10 +12,12 @@ import {
 import type { LyricFilter } from "../../stores/concert";
 import { Button } from "../primitives/Button";
 
+const STREAK_GOAL = 5;
+
 const FILTERS: Array<{ id: LyricFilter; label: string }> = [
   { id: "mixed", label: "双担混战" },
-  { id: "sulong", label: "汪苏泷专场" },
-  { id: "pangbao", label: "林俊杰专场" },
+  { id: "sulong", label: "汪苏泷" },
+  { id: "pangbao", label: "林俊杰" },
 ];
 
 export function LyricChallengeGame() {
@@ -23,23 +25,26 @@ export function LyricChallengeGame() {
   const feedback = lyricFeedback.value;
   const streak = lyricStreak.value;
   const best = lyricBestStreak.value;
+  const reachedGoal = best >= STREAK_GOAL;
 
   return (
     <section class="concert-module lyric-module" aria-labelledby="lyric-title">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">LYRIC CHALLENGE</p>
-          <h2 id="lyric-title">歌词接龙 · 听词猜曲</h2>
-        </div>
+        <h2 id="lyric-title">歌词接龙</h2>
         <div class="lyric-scores">
-          <span class="state-chip">
+          <span
+            class="state-chip numeric"
+            aria-label={reachedGoal ? `当前连击 ${streak}` : `当前连击 ${streak} / ${STREAK_GOAL}，达成 5 连点亮金曲词库王星章`}
+          >
             <Flame size={13} strokeWidth={1.5} aria-hidden="true" />
-            连击 {streak}
+            {reachedGoal ? `连击 ${streak}` : `${streak}/${STREAK_GOAL}`}
           </span>
-          <span class="state-chip">
-            <Trophy size={13} strokeWidth={1.5} aria-hidden="true" />
-            最高 {best}
-          </span>
+          {best > 0 ? (
+            <span class="state-chip numeric" aria-label={`最高连击 ${best}`}>
+              <Trophy size={13} strokeWidth={1.5} aria-hidden="true" />
+              {best}
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -60,11 +65,10 @@ export function LyricChallengeGame() {
       {question ? (
         <div class="lyric-question-card">
           <div class="lyric-question-head">
-            <span class="badge">
-              <Music2 size={12} strokeWidth={1.5} aria-hidden="true" />
-              {question.type === "title" ? "看歌词猜歌名" : "歌词接龙填空"}
+            <span class="lyric-question-type">
+              <Music2 size={13} strokeWidth={1.6} aria-hidden="true" />
+              {question.type === "title" ? "猜歌名" : "接下句"}
             </span>
-            <span class="badge is-sm">{question.artist === "sulong" ? "汪苏泷" : "林俊杰"}</span>
           </div>
           <p class="lyric-question-prompt">{question.prompt}</p>
 
@@ -89,7 +93,7 @@ export function LyricChallengeGame() {
 
           {feedback ? (
             <div class={`lyric-feedback${feedback.correct ? " is-correct" : " is-wrong"}`} role="status" aria-live="polite">
-              <strong>{feedback.correct ? `连击 +1 · 答对了！` : "这次差一点，答案已经亮出来"}</strong>
+              <strong>{feedback.correct ? "答对了 · 连击 +1" : `答案：《${question.songTitle}》`}</strong>
               <p>
                 《{question.songTitle}》 · {question.note}
               </p>
@@ -98,12 +102,10 @@ export function LyricChallengeGame() {
                 <ArrowRight size={15} strokeWidth={1.5} aria-hidden="true" />
               </Button>
             </div>
-          ) : (
-            <p class="lyric-hint">答对累计连击，达到 5 连可点亮「金曲词库王」星章。</p>
-          )}
+          ) : null}
         </div>
       ) : (
-        <p class="concert-empty-line">题库正在校准星轨，稍后再来。</p>
+        <p class="concert-empty-line">暂无题目</p>
       )}
     </section>
   );

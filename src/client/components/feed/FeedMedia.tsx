@@ -102,13 +102,12 @@ export function FeedMedia({
         <span
           class={`${classes} is-fallback`}
           role="img"
-          aria-label={`${idolName} 动态媒体加载失败，占位引语卡`}
+          aria-label={`${idolName} 配图暂无法显示`}
         >
           <span class="feed-media-fallback-mark" aria-hidden="true">
             <PlatformMark platform={platform} size={18} />
           </span>
-          <strong>{idolName}</strong>
-          <small>媒体暂时没连上 · 去原帖看看</small>
+          <small>图片暂无法加载</small>
         </span>
       );
     }
@@ -166,9 +165,7 @@ export function FeedMedia({
           onError={() => setFailed(true)}
         />
       ) : (
-        <span class="feed-video-fallback" role="img" aria-label={`${idolName} 的视频封面暂缺`}>
-          <small>{idolName} 的视频</small>
-        </span>
+        <span class="feed-video-fallback" role="img" aria-label={`${idolName} 视频封面暂缺`} />
       )}
       <span class="feed-video-play" aria-hidden="true">
         <Play size={22} strokeWidth={1.6} fill="currentColor" />
@@ -224,8 +221,7 @@ export function FeedMedia({
           ) : videoError ? (
             <span class="feed-video-error" role="status">
               <PlatformMark platform={badgePlatform} size={22} />
-              <strong>站内播放暂时不可用</strong>
-              <small>视频流可能已过期，可点击下方按钮前往原平台观看</small>
+              <strong>暂无法在站内播放</strong>
             </span>
           ) : (
             <video
@@ -261,15 +257,6 @@ export function FeedMedia({
     );
   }
 
-  const coverContent = (
-    <>
-      {cover}
-      {!inlineVideo && canPlayInline ? (
-        <span class="feed-video-hint">点按播放</span>
-      ) : null}
-    </>
-  );
-
   return (
     <span class={videoClasses}>
       {canPlayInline ? (
@@ -287,7 +274,7 @@ export function FeedMedia({
             }
           }}
         >
-          {coverContent}
+          {cover}
         </button>
       ) : externalUrl ? (
         <a
@@ -297,10 +284,10 @@ export function FeedMedia({
           rel="noopener noreferrer nofollow"
           aria-label={`去 ${providerLabel(media.provider, badgePlatform)} 观看 ${label}`}
         >
-          {coverContent}
+          {cover}
         </a>
       ) : (
-        coverContent
+        cover
       )}
       {externalLink}
     </span>

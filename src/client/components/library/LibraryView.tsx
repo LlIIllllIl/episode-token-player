@@ -75,12 +75,7 @@ export function LibraryView() {
   return (
     <div class="view-container library-view">
       <header class="library-head">
-        <p class="eyebrow">MY PRIVATE LIBRARY · 0917 × 0327</p>
-        <div class="library-title-row">
-          <h1 class="type-title-lg">我的片单册</h1>
-          <span class="badge">本机手账</span>
-        </div>
-        <p class="library-sub">续播、待看、收藏动态与烫金票根，都收在这一册里。</p>
+        <h1 class="type-title-lg">我的片单册</h1>
       </header>
 
       <div

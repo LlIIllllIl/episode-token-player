@@ -149,37 +149,39 @@ function SearchGroup({
   return (
     <section class="chat-result-group" aria-label={`${group.keyword || "片库"} 搜索结果`}>
       <header>
-        <span>片库搜索</span>
-        {group.keyword ? <strong>{group.keyword}</strong> : null}
-        <small>{group.results.length} 条</small>
+        <strong>{group.keyword || "片库结果"}</strong>
+        <small class="numeric">{group.results.length} 条</small>
       </header>
       <div class="chat-result-list">
-        {group.results.map((item, index) => (
-          <button
-            key={`${item.detailUrl}-${index}`}
-            type="button"
-            class="chat-result-card"
-            onClick={() => onPickResult(item)}
-          >
-            {item.cover ? (
-              <span class="chat-result-cover" aria-hidden="true">
-                <ImageWithFallback src={item.cover} alt="" fallbackLabel={item.title} width={48} height={64} />
+        {group.results.map((item, index) => {
+          const metaText = [item.channelName || item.sourceName, item.meta, item.remark]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <button
+              key={`${item.detailUrl}-${index}`}
+              type="button"
+              class="chat-result-card"
+              onClick={() => onPickResult(item)}
+            >
+              {item.cover ? (
+                <span class="chat-result-cover" aria-hidden="true">
+                  <ImageWithFallback src={item.cover} alt="" fallbackLabel={item.title} width={48} height={64} />
+                </span>
+              ) : (
+                <span class="chat-result-cover is-empty" aria-hidden="true">
+                  <Sparkles size={18} strokeWidth={1.5} />
+                </span>
+              )}
+              <span class="chat-result-info">
+                <strong>{item.title}</strong>
+                {metaText ? <small>{metaText}</small> : null}
+                {item.actors ? <span>主演：{item.actors.replace(/^主演[：:]\s*/, "")}</span> : null}
               </span>
-            ) : (
-              <span class="chat-result-cover is-empty" aria-hidden="true">
-                <Sparkles size={18} strokeWidth={1.5} />
-              </span>
-            )}
-            <span class="chat-result-info">
-              <strong>{item.title}</strong>
-              <small>
-                {[item.channelName || item.sourceName, item.meta, item.remark].filter(Boolean).join(" · ") || "站内片库"}
-              </small>
-              {item.actors ? <span>主演：{item.actors.replace(/^主演[：:]\s*/, "")}</span> : null}
-            </span>
-            <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
-        ))}
+              <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          );
+        })}
       </div>
       {pagination && (pagination.previous || pagination.next) ? (
         <nav class="chat-result-pagination" aria-label="搜索结果分页">
@@ -240,29 +242,34 @@ export function ChatMessageItem({ message, onPickResult }: ChatMessageItemProps)
   }, [message.content, message.streaming]);
 
   return (
-    <article class={`chat-message is-${message.role}${message.error ? " is-error" : ""}${message.streaming ? " is-streaming" : ""}`}>
+    <article
+      class={`chat-message is-${message.role}${message.error ? " is-error" : ""}${message.streaming ? " is-streaming" : ""}`}
+      aria-label={assistant ? `${label} 的回复` : "你的消息"}
+    >
       <div class="chat-message-rail" aria-hidden="true">
         <span class={`chat-message-avatar is-${message.role}`}>
           {assistant ? <Sparkles size={15} strokeWidth={1.5} /> : "你"}
         </span>
       </div>
       <div class="chat-message-main">
-        <div class="chat-message-head">
-          <span class="chat-message-label">{label}</span>
-          {canSpeak ? (
-            <button
-              type="button"
-              class={`chat-speak-btn${speaking ? " is-speaking" : ""}`}
-              aria-label={speaking ? "停止朗读" : "朗读这条回复"}
-              aria-pressed={speaking ? "true" : "false"}
-              onClick={() => toggleSpeakMessage(message.id, message.content)}
-            >
-              {speaking
-                ? <VolumeX size={14} strokeWidth={1.5} aria-hidden="true" />
-                : <Volume2 size={14} strokeWidth={1.5} aria-hidden="true" />}
-            </button>
-          ) : null}
-        </div>
+        {assistant ? (
+          <div class="chat-message-head">
+            <span class="chat-message-label">{label}</span>
+            {canSpeak ? (
+              <button
+                type="button"
+                class={`chat-speak-btn${speaking ? " is-speaking" : ""}`}
+                aria-label={speaking ? "停止朗读" : "朗读这条回复"}
+                aria-pressed={speaking ? "true" : "false"}
+                onClick={() => toggleSpeakMessage(message.id, message.content)}
+              >
+                {speaking
+                  ? <VolumeX size={14} strokeWidth={1.5} aria-hidden="true" />
+                  : <Volume2 size={14} strokeWidth={1.5} aria-hidden="true" />}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {message.content.trim() ? (
           <div ref={bubbleRef} class="chat-message-bubble">

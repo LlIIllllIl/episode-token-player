@@ -6,7 +6,6 @@ export function BootGateView() {
       <span class="boot-emblem">
         <StarlightMark size={34} />
       </span>
-      <p class="eyebrow">STARLIGHT SANCTUARY</p>
       <p class="type-title-md">正在核对通行暗号</p>
       <span class="spinner" aria-hidden="true" />
     </div>

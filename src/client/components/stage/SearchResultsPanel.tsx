@@ -244,20 +244,17 @@ function ResultCard({ item }: { item: SearchResultItem }) {
       <ActionMenu
         open={menuOpen}
         title={item.title}
-        subtitle="长按结果也能再次呼出这个快捷菜单"
         onClose={() => setMenuOpen(false)}
         items={[
           {
             id: "play",
             label: "立即播放",
-            description: "解析播放源并进入星光剧场",
             Icon: Play,
             onSelect: () => requestPlayFromSearch(item),
           },
           {
             id: "watchlist",
             label: watchlisted ? "移出待看" : "加入待看",
-            description: watchlisted ? "从服务端待看清单移除" : "同步到所有设备的待看清单",
             Icon: Star,
             onSelect: () => {
               void toggleWatchlist({
@@ -273,7 +270,6 @@ function ResultCard({ item }: { item: SearchResultItem }) {
           {
             id: "copy",
             label: "复制片库地址",
-            description: "复制可直达详情页的链接",
             Icon: Copy,
             onSelect: () => {
               void handleCopy();
@@ -307,32 +303,29 @@ export function SearchResultsPanel() {
 
   return (
     <section class="search-results" aria-labelledby="search-results-title">
-      <div class="search-results-head">
+      <header class="search-results-header">
         <button
           type="button"
-          class="search-back"
+          class="icon-btn is-bordered search-back"
+          aria-label="返回星光大厅"
+          title="返回大厅"
           onClick={clearSearchResults}
         >
           <ArrowLeft size={17} strokeWidth={1.6} aria-hidden="true" />
-          返回大厅
         </button>
-        <span class="eyebrow">SEARCH RESULTS</span>
-      </div>
-
-      <div class="search-results-title-row">
-        <h1 id="search-results-title" class="type-title-lg">
-          「{query || "关键词"}」的搜片结果
-        </h1>
-        {results.length > 0 ? <span class="badge">{results.length} 条本页</span> : null}
-      </div>
-
-      <p
-        class={`search-status${message.tone ? ` is-${message.tone}` : ""}`}
-        role="status"
-        aria-live="polite"
-      >
-        {message.text}
-      </p>
+        <div class="search-results-heading">
+          <h1 id="search-results-title" class="type-title-lg">
+            {query ? `「${query}」` : "搜索结果"}
+          </h1>
+          <p
+            class={`search-status${message.tone ? ` is-${message.tone}` : ""}`}
+            role="status"
+            aria-live="polite"
+          >
+            {message.text}
+          </p>
+        </div>
+      </header>
 
       {loading ? (
         <SearchSkeletonList count={4} />
@@ -341,10 +334,9 @@ export function SearchResultsPanel() {
           <span class="empty-icon" aria-hidden="true">
             <SearchX size={26} strokeWidth={1.5} />
           </span>
-          <strong>星轨里暂时没有这部片</strong>
-          <span>{message.text || "换一个剧名、演员，或试试双宝的暗号。"}</span>
+          <strong>未找到相关影片</strong>
           <button type="button" class="btn btn-ghost" onClick={clearSearchResults}>
-            回大厅重新搜索
+            返回大厅
           </button>
         </div>
       ) : (

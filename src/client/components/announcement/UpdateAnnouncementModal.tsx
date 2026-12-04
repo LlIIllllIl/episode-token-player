@@ -90,7 +90,7 @@ export function UpdateAnnouncementModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={summaryId}
+        aria-describedby={current.summary ? summaryId : undefined}
       >
         <button
           ref={closeButtonRef}
@@ -105,9 +105,10 @@ export function UpdateAnnouncementModal() {
         <div class="announcement-emblem">
           <StarlightMark size={22} />
         </div>
-        <p class="eyebrow announcement-label">{current.label || "星光放映室 · 更新"}</p>
         <h2 id={titleId} class="announcement-title">{current.title}</h2>
-        <p id={summaryId} class="announcement-summary">{current.summary}</p>
+        {current.summary ? (
+          <p id={summaryId} class="announcement-summary">{current.summary}</p>
+        ) : null}
 
         {current.items.length > 0 ? (
           <ul class="announcement-list">
@@ -121,9 +122,8 @@ export function UpdateAnnouncementModal() {
         ) : null}
 
         <Button variant="primary" block onClick={() => dismissAnnouncement()}>
-          知道了 · 入场
+          知道了
         </Button>
-        <p class="announcement-footnote">本设备只会再看到一次这条星光来信。</p>
       </section>
     </div>
   );

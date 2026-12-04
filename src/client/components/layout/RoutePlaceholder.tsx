@@ -6,15 +6,13 @@ import { Button } from "../primitives/Button";
 import { SkeletonCard } from "../primitives/Skeleton";
 
 export function RoutePlaceholder({
-  eyebrow,
   title,
   note,
   Icon,
   immersive = false,
 }: {
-  eyebrow: string;
   title: string;
-  note: string;
+  note?: string;
   Icon?: ComponentType<{ size?: number; strokeWidth?: number }>;
   immersive?: boolean;
 }) {
@@ -24,9 +22,8 @@ export function RoutePlaceholder({
         <div class="placeholder-emblem">
           {Icon ? <Icon size={26} strokeWidth={1.5} /> : <StarlightMark size={28} />}
         </div>
-        <p class="eyebrow">{eyebrow}</p>
         <h1 class="type-title-lg">{title}</h1>
-        <p class="type-caption">{note}</p>
+        {note ? <p class="type-caption">{note}</p> : null}
         {immersive ? (
           <Button variant="ghost" onClick={() => setRoute("stage")}>
             <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />

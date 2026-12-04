@@ -80,11 +80,8 @@ export function StageHero() {
 
   return (
     <section class="stage-hero starlight-card" aria-labelledby="stage-hero-title">
-
       <header class="stage-hero-head">
-        <p class="eyebrow stage-hero-eyebrow">ROMANOVA × SANCTUARY · LIVE</p>
         <h1 id="stage-hero-title" class="type-hero stage-hero-title">忙忙碌碌寻宝藏</h1>
-        <p class="stage-hero-sub">今晚的剧情，双宝陪你把宝藏挖到发光。</p>
       </header>
 
       <div class="stage-hero-cast">
@@ -97,7 +94,7 @@ export function StageHero() {
             <button
               type="button"
               class="mascot-hit"
-              aria-label={`和${idol.mascotName}打招呼，轻点互动，长按有惊喜`}
+              aria-label={`和${idol.mascotName}打招呼，轻点互动，长按触发暗号`}
               onPointerDown={() => handlePointerDown(idol)}
               onPointerUp={clearPressTimer}
               onPointerCancel={clearPressTimer}
@@ -107,7 +104,7 @@ export function StageHero() {
               <span class="mascot-medallion is-idle">
                 <img
                   src={idol.mascotAvatarUrl}
-                  alt={`${idol.mascotName}徽章`}
+                  alt=""
                   loading="eager"
                   decoding="async"
                   draggable={false}
@@ -116,7 +113,6 @@ export function StageHero() {
             </button>
             <figcaption>
               <strong>{idol.mascotName}</strong>
-              <span>{idol.theme.badgeText}</span>
             </figcaption>
           </figure>
         ))}

@@ -19,11 +19,7 @@ export function DailyOracleCard() {
   return (
     <section class="concert-module oracle-module" aria-labelledby="oracle-title">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">DAILY STARLIGHT ORACLE</p>
-          <h2 id="oracle-title">每日星光应援签</h2>
-        </div>
-        <span class="state-chip">{isOracleDrawn.value ? "今日已抽" : "一日一签"}</span>
+        <h2 id="oracle-title">每日星光签</h2>
       </div>
 
       <div class={`oracle-card${flipped ? " is-flipped" : ""}`}>
@@ -33,10 +29,10 @@ export function DailyOracleCard() {
             <span class="oracle-corner is-tr" aria-hidden="true" />
             <span class="oracle-corner is-bl" aria-hidden="true" />
             <span class="oracle-corner is-br" aria-hidden="true" />
-            <MoonStar size={38} strokeWidth={1.2} class="oracle-back-mark" aria-hidden="true" />
-            <p class="oracle-back-eyebrow">STARLIGHT ORACLE</p>
+            <span class="oracle-back-medallion" aria-hidden="true">
+              <MoonStar size={34} strokeWidth={1.3} class="oracle-back-mark" />
+            </span>
             <strong class="oracle-back-title">今日星光签</strong>
-            <p class="oracle-back-note">双宝把今天的运气折进了这张卡背。</p>
             <button
               type="button"
               class="oracle-draw-btn"

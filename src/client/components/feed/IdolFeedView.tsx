@@ -91,18 +91,7 @@ export function IdolFeedView() {
   return (
     <div class={`view-container feed-view is-${viewMode}`}>
       <header class="feed-head">
-        <div class="feed-head-copy">
-          <p class="eyebrow feed-eyebrow">
-            <span>IDOL SOCIAL FEED</span>
-            <span class="feed-eyebrow-sep" aria-hidden="true">·</span>
-            <span class="feed-eyebrow-date">0917 × 0327</span>
-          </p>
-          <div class="feed-title-row">
-            <h1 class="type-title-lg">星光动态志</h1>
-            <span class="badge is-foil">实时营业</span>
-          </div>
-          <p class="feed-sub">双宝的 Ins / X / 微博 / YouTube / B站，一次收进星光时间轴。</p>
-        </div>
+        <h1 class="type-title-lg feed-title">星光动态志</h1>
         <div class="feed-head-actions">
           <div class="feed-view-toggle" role="group" aria-label="动态视图模式">
             <button
@@ -157,12 +146,7 @@ export function IdolFeedView() {
             <span class="feed-empty-icon" aria-hidden="true">
               <RadioTower size={28} strokeWidth={1.5} />
             </span>
-            <strong>{emptyLibrary ? "动态流还是空的" : "这组筛选暂时没有匹配动态"}</strong>
-            <p>
-              {emptyLibrary
-                ? "添加一个 RSS / Atom / JSON 订阅源（支持 YouTube 官方 Feed 与 B站），同步后动态流就会亮起来。"
-                : "换个偶像、平台或关键词，或清除筛选后再看看。"}
-            </p>
+            <strong>{emptyLibrary ? "暂无订阅动态" : "没有匹配的动态"}</strong>
             <div class="feed-empty-actions">
               {emptyLibrary ? null : (
                 <button type="button" class="btn btn-ghost" onClick={resetFilters}>
@@ -208,11 +192,11 @@ export function IdolFeedView() {
             {loadingMore ? (
               <span class="feed-load-more-status" role="status">
                 <span class="spinner" aria-hidden="true" />
-                正在加载更多动态…
+                加载中…
               </span>
             ) : (
               <button type="button" class="btn btn-ghost" onClick={() => loadMoreFeed()}>
-                加载更多动态
+                加载更多
               </button>
             )}
           </div>

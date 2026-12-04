@@ -150,10 +150,7 @@ export function PlayerView() {
         >
           <ArrowLeft size={21} strokeWidth={1.5} aria-hidden="true" />
         </button>
-        <div class="player-top-copy">
-          <p class="player-top-eyebrow">IMMERSIVE THEATER</p>
-          <h1 class="player-top-title">{title || "沉浸观影剧场"}</h1>
-        </div>
+        <h1 class="player-top-title">{title || "观影剧场"}</h1>
         <div class="player-top-actions">
           {episode ? (
             <button
@@ -208,7 +205,7 @@ export function PlayerView() {
                 <AlertTriangle size={20} strokeWidth={1.5} />
               </span>
               <div class="player-error-copy">
-                <strong>星幕暂时暗了一下</strong>
+                <strong>暂时无法播放</strong>
                 <p>{error}</p>
               </div>
               {showRecoveryActions.value ? (
@@ -246,18 +243,20 @@ export function PlayerView() {
               <section class="player-now" aria-label="当前播放信息">
                 <div class="player-now-head">
                   <div class="player-now-copy">
-                    <p class={`player-status${status.tone ? ` is-${status.tone}` : ""}`} role="status" aria-live="polite">
-                      <span class="player-status-dot" aria-hidden="true" />
-                      {status.text || (isPlaying.value ? "正在播放" : "已就绪")}
-                    </p>
                     <h2 class="player-now-title">
                       {episode.title || `第 ${episode.number} 集`}
                     </h2>
-                    <p class="player-now-sub">
-                      {episodeCountText.value}
-                      <span aria-hidden="true"> · </span>
-                      {currentSourceName.value || "默认线路"}
-                    </p>
+                    <div class="player-now-meta">
+                      <span class={`player-status${status.tone ? ` is-${status.tone}` : ""}`} role="status" aria-live="polite">
+                        <span class="player-status-dot" aria-hidden="true" />
+                        {status.text || (isPlaying.value ? "正在播放" : "已就绪")}
+                      </span>
+                      <span class="player-now-sub">
+                        {episodeCountText.value}
+                        <span aria-hidden="true"> · </span>
+                        {currentSourceName.value || "默认线路"}
+                      </span>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -314,10 +313,6 @@ export function PlayerView() {
 
               {sources.length > 0 ? (
                 <section class="player-source-section" aria-label="播放线路">
-                  <div class="player-source-head">
-                    <span class="eyebrow">PLAYBACK LINES</span>
-                    <span>{sources.length} 条线路</span>
-                  </div>
                   <div class="player-source-rail">
                     {sources.map((source) => {
                       const active = source.sourceId === activeSourceId;
@@ -346,13 +341,11 @@ export function PlayerView() {
               {loadingEpisodes ? (
                 <>
                   <span class="spinner" aria-hidden="true" />
-                  <strong>正在导入播放列表</strong>
-                  <span>星幕、线路与选集都在这条星轨上赶来。</span>
+                  <strong>正在加载选集…</strong>
                 </>
               ) : (
                 <>
-                  <strong>还没有选中剧集</strong>
-                  <span>回星光大厅搜一部剧，或者从待看片单重新打开。</span>
+                  <strong>暂未选择剧集</strong>
                   <button type="button" class="btn btn-primary" onClick={() => setRoute("stage")}>
                     去星光大厅
                   </button>
@@ -363,30 +356,30 @@ export function PlayerView() {
         </div>
 
         {episode ? (
-          <aside class="player-sidebar" aria-label="选集与星光陪看">
-            <div
-              ref={tablistRef}
-              class="player-tabs"
-              role="tablist"
-              aria-label="播放器面板"
-              onKeyDown={handleTabKeyDown}
-            >
-              <button
-                type="button"
-                role="tab"
-                id="player-tab-episodes"
-                data-tab="episodes"
-                aria-selected={tab === "episodes" ? "true" : "false"}
-                aria-controls="player-panel-episodes"
-                tabIndex={tab === "episodes" ? 0 : -1}
-                class={`player-tab${tab === "episodes" ? " is-active" : ""}`}
-                onClick={() => setTab("episodes")}
+          <aside class="player-sidebar" aria-label={showCompanion ? "选集与陪看" : "选集"}>
+            {showCompanion ? (
+              <div
+                ref={tablistRef}
+                class="player-tabs"
+                role="tablist"
+                aria-label="播放器面板"
+                onKeyDown={handleTabKeyDown}
               >
-                <ListVideo size={17} strokeWidth={1.5} aria-hidden="true" />
-                选集剧场
-                <span class="player-tab-count">{episodeList.length}</span>
-              </button>
-              {showCompanion ? (
+                <button
+                  type="button"
+                  role="tab"
+                  id="player-tab-episodes"
+                  data-tab="episodes"
+                  aria-selected={tab === "episodes" ? "true" : "false"}
+                  aria-controls="player-panel-episodes"
+                  tabIndex={tab === "episodes" ? 0 : -1}
+                  class={`player-tab${tab === "episodes" ? " is-active" : ""}`}
+                  onClick={() => setTab("episodes")}
+                >
+                  <ListVideo size={17} strokeWidth={1.5} aria-hidden="true" />
+                  选集
+                  <span class="player-tab-count">{episodeList.length}</span>
+                </button>
                 <button
                   type="button"
                   role="tab"
@@ -399,16 +392,17 @@ export function PlayerView() {
                   onClick={() => setTab("companion")}
                 >
                   <Sparkles size={17} strokeWidth={1.5} aria-hidden="true" />
-                  星光陪看席
+                  星光陪看
                 </button>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
 
             <section
-              id={`player-panel-${tab}`}
+              id={`player-panel-${showCompanion ? tab : "episodes"}`}
               class="player-panel"
-              role="tabpanel"
-              aria-labelledby={`player-tab-${tab}`}
+              role={showCompanion ? "tabpanel" : undefined}
+              aria-labelledby={showCompanion ? `player-tab-${tab}` : undefined}
+              aria-label={showCompanion ? undefined : "选集"}
             >
               {tab === "episodes" || !showCompanion ? <EpisodePanel /> : <CompanionPanel />}
             </section>

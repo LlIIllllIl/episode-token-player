@@ -42,12 +42,12 @@ import type { SearchResultItem } from "../../types";
 
 function quickPrompts(): string[] {
   if (chatFeedContext.value) {
-    return ["帮我解读一下这条动态的彩蛋", "这条好帅！陪我夸两句", "用一句话写成应援口号"];
+    return ["解读这条动态的彩蛋", "陪我夸夸这条动态", "写成一句应援口号"];
   }
   if (chatWatchContext.value) {
-    return ["这一集有什么隐藏彩蛋？", "陪我吐槽一下这段剧情", "给我一句追剧应援"];
+    return ["这一集有什么彩蛋？", "陪我吐槽这段剧情", "来一句追剧应援"];
   }
-  return ["今晚有什么好剧推荐？", "给我一句双宝应援口号", "陪我聊聊最近的高能剧情"];
+  return ["今晚有什么好剧推荐？", "来一句双宝应援口号", "聊聊最近的高能剧情"];
 }
 
 export function MascotChatSheet() {
@@ -59,6 +59,8 @@ export function MascotChatSheet() {
   const busy = chatBusy.value;
   const status = chatStatus.value;
   const personaInfo = mode === "dual_theater" ? DUAL_PERSONA : PERSONAS[persona];
+  const hasContext = Boolean(chatWatchContext.value || chatFeedContext.value);
+  const prompts = quickPrompts();
   const [draft, setDraft] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -197,13 +199,13 @@ export function MascotChatSheet() {
           </button>
         )}
       </div>
-      <p
-        class="chat-composer-hint"
-        role="status"
-        aria-live="polite"
-      >
-        {status.text || (busy ? "正在接收星光回复…" : "Enter 发送，Shift + Enter 换行")}
-      </p>
+      <div class="chat-composer-live" role="status" aria-live="polite">
+        {status.text ? (
+          <p class={`chat-composer-status${status.tone ? ` is-${status.tone}` : ""}`}>
+            {status.text}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 
@@ -211,7 +213,6 @@ export function MascotChatSheet() {
     <BottomSheet
       open={open}
       title={mode === "dual_theater" ? DUAL_PERSONA.title : PERSONAS[persona].title}
-      subtitle="只带上你愿意分享的剧集或动态上下文"
       onClose={closeChatSheet}
       tier="modal"
       tall
@@ -272,34 +273,46 @@ export function MascotChatSheet() {
       <ChatWatchContextPill />
       <ChatFeedContextPill />
 
-      <div class="chat-quick-row" role="group" aria-label="快捷提问">
-        {quickPrompts().map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            class="chat-quick-chip"
-            disabled={busy}
-            onClick={() => void submit(prompt)}
-          >
-            {prompt}
-          </button>
-        ))}
-      </div>
-
       {messages.length === 0 ? (
-        <section class="chat-greeting" aria-label="AI 应援搭子问候">
+        <section class="chat-greeting" aria-label={`${personaInfo.name} 快捷开始`}>
           <span class="chat-greeting-avatar" aria-hidden="true">
             <ImageWithFallback
               src={personaInfo.avatar}
               alt=""
               fallbackLabel={personaInfo.name}
-              width={64}
-              height={64}
+              width={56}
+              height={56}
             />
           </span>
           <strong>{personaInfo.name}</strong>
-          <p>{personaInfo.greeting}</p>
+          <div class="chat-greeting-prompts" role="group" aria-label="快捷提问">
+            {prompts.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                class="chat-quick-chip"
+                disabled={busy}
+                onClick={() => void submit(prompt)}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
         </section>
+      ) : hasContext ? (
+        <div class="chat-quick-row" role="group" aria-label="快捷提问">
+          {prompts.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              class="chat-quick-chip"
+              disabled={busy}
+              onClick={() => void submit(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
       ) : null}
 
       <div

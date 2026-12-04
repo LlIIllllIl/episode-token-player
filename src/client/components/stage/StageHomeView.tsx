@@ -56,13 +56,13 @@ export function StageHomeView() {
                   setRoute("concert");
                 }}
               >
-                <span class="business-icon" aria-hidden="true">
-                  <Sparkles size={20} strokeWidth={1.5} />
+                <span class="business-card-top" aria-hidden="true">
+                  <span class="business-icon">
+                    <Sparkles size={20} strokeWidth={1.5} />
+                  </span>
+                  <ChevronRight size={16} strokeWidth={1.6} class="business-arrow" />
                 </span>
-                <span class="business-eyebrow">DAILY ORACLE</span>
                 <strong>今日星光签</strong>
-                <span class="business-copy">撕开双宝为你抽的今日寄语</span>
-                <span class="business-foot">按签去搜一部好剧</span>
               </button>
 
               <button
@@ -70,13 +70,13 @@ export function StageHomeView() {
                 class="business-card is-concert"
                 onClick={() => setRoute("concert")}
               >
-                <span class="business-icon" aria-hidden="true">
-                  <LightstickIcon size={22} strokeWidth={1.5} />
+                <span class="business-card-top" aria-hidden="true">
+                  <span class="business-icon">
+                    <LightstickIcon size={22} strokeWidth={1.5} />
+                  </span>
+                  <ChevronRight size={16} strokeWidth={1.6} class="business-arrow" />
                 </span>
-                <span class="business-eyebrow">STARLIGHT CONCERT</span>
                 <strong>演唱会企划</strong>
-                <span class="business-copy">荧光棒、电子票与星海灯牌</span>
-                <span class="business-foot">今夜一起点亮大屏</span>
               </button>
             </div>
           </section>

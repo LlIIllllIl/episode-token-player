@@ -194,6 +194,8 @@ export function BottomSheet({
     .filter(Boolean)
     .join(" ");
 
+  const cleanSubtitle = typeof subtitle === "string" ? subtitle.trim() : "";
+
   const layer = (
     <div id={id} class={layerClass}>
       <div
@@ -207,7 +209,7 @@ export function BottomSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={subtitle ? subtitleId : undefined}
+        aria-describedby={cleanSubtitle ? subtitleId : undefined}
         style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
       >
         <div
@@ -220,11 +222,15 @@ export function BottomSheet({
         >
           <span class="sheet-handle" />
         </div>
-        <header class="sheet-head">
-          <div class="sheet-head-copy">
+        <header class={`sheet-head${cleanSubtitle ? "" : " is-single"}`}>
+          {cleanSubtitle ? (
+            <div class="sheet-head-copy">
+              <h2 id={titleId} class="sheet-title">{title}</h2>
+              <p id={subtitleId} class="sheet-subtitle">{cleanSubtitle}</p>
+            </div>
+          ) : (
             <h2 id={titleId} class="sheet-title">{title}</h2>
-            {subtitle ? <p id={subtitleId} class="sheet-subtitle">{subtitle}</p> : null}
-          </div>
+          )}
           <button
             ref={closeButtonRef}
             type="button"

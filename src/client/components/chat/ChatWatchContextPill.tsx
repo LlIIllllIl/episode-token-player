@@ -6,18 +6,16 @@ export function ChatWatchContextPill() {
   if (!context) {
     return null;
   }
+  const detail = [context.episodeTitle, context.progressText].filter(Boolean).join(" · ");
+
   return (
-    <div class="chat-context-pill is-watch" role="status">
+    <div class="chat-context-pill is-watch" role="status" aria-label="当前观看上下文">
       <span class="chat-context-icon" aria-hidden="true">
         <Clapperboard size={15} strokeWidth={1.5} />
       </span>
       <span class="chat-context-copy">
-        <small>正在看</small>
-        <strong>
-          {context.dramaName || "沉浸剧场"}
-          {context.episodeTitle ? ` · ${context.episodeTitle}` : ""}
-          {context.progressText ? ` · ${context.progressText}` : ""}
-        </strong>
+        <strong>{context.dramaName || "沉浸剧场"}</strong>
+        {detail ? <small>{detail}</small> : null}
       </span>
       <button
         type="button"

@@ -318,7 +318,7 @@ export function TheaterControlsOverlay() {
           {feedback.kind === "info"
             ? feedback.label
             : feedback.kind === "boost"
-              ? "2.0× 倍速播放中"
+              ? "2.0× 倍速"
               : feedback.kind === "back"
                 ? "« 10 秒"
                 : "10 秒 »"}
@@ -326,10 +326,6 @@ export function TheaterControlsOverlay() {
       ) : null}
 
       <div class={`theater-ui${visible ? " is-visible" : ""}`} aria-hidden={visible ? undefined : "true"}>
-        <div class="theater-ui-top">
-          <span class="theater-mode-chip">{seekable ? "剧场直连" : "星幕"}</span>
-        </div>
-
         {!buffering ? (
           <button
             type="button"

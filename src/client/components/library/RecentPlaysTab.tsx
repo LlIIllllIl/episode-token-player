@@ -31,41 +31,49 @@ export function RecentPlaysTab() {
   const message = recentMessage.value;
   const busyId = recentBusyId.value;
 
+  const showToolbar = items.length > 0 || loading || Boolean(message.text);
+
   return (
     <div class="library-tab-panel recent-panel">
-      <div class="library-toolbar">
-        <p
-          class={`library-status${message.tone ? ` is-${message.tone}` : ""}`}
-          role="status"
-          aria-live="polite"
-        >
-          {message.text || `${items.length} 条播放记录`}
-        </p>
-        <div class="library-toolbar-actions">
-          <button
-            type="button"
-            class="icon-btn is-bordered"
-            aria-label="刷新最近播放"
-            disabled={loading}
-            onClick={() => void loadRecentPlays({ loading: true })}
+      {showToolbar ? (
+        <div class="library-toolbar">
+          <p
+            class={`library-status${message.tone ? ` is-${message.tone}` : ""}`}
+            role="status"
+            aria-live="polite"
           >
-            {loading ? (
-              <span class="spinner" aria-hidden="true" />
-            ) : (
-              <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            class="btn btn-danger"
-            disabled={items.length === 0 || loading || busyId === "__all__"}
-            onClick={() => void clearRecentPlays()}
-          >
-            <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-            清空
-          </button>
+            {message.text || (items.length > 0 ? `${items.length} 条记录` : "")}
+          </p>
+          <div class="library-toolbar-actions">
+            <button
+              type="button"
+              class="icon-btn is-bordered"
+              aria-label="刷新最近播放"
+              disabled={loading}
+              onClick={() => void loadRecentPlays({ loading: true })}
+            >
+              {loading ? (
+                <span class="spinner" aria-hidden="true" />
+              ) : (
+                <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+              )}
+            </button>
+            {items.length > 0 ? (
+              <button
+                type="button"
+                class="btn btn-danger"
+                disabled={loading || busyId === "__all__"}
+                onClick={() => void clearRecentPlays()}
+              >
+                <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                清空
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : (
+        <p class="visually-hidden" role="status" aria-live="polite" />
+      )}
 
       {loading && items.length === 0 ? (
         <LibrarySkeletonList count={4} />
@@ -74,11 +82,20 @@ export function RecentPlaysTab() {
           <span class="empty-icon" aria-hidden="true">
             <Clock3 size={26} strokeWidth={1.5} />
           </span>
-          <strong>还没有播放记录</strong>
-          <span>在星光大厅搜一部剧，开场后这里会自动续播。</span>
-          <button type="button" class="btn btn-ghost" onClick={() => setRoute("stage")}>
-            去星光大厅
-          </button>
+          <strong>暂无播放记录</strong>
+          <div class="library-empty-actions">
+            <button type="button" class="btn btn-primary" onClick={() => setRoute("stage")}>
+              去星光大厅
+            </button>
+            <button
+              type="button"
+              class="icon-btn is-bordered"
+              aria-label="刷新最近播放"
+              onClick={() => void loadRecentPlays({ loading: true })}
+            >
+              <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       ) : (
         <div class="recent-list">

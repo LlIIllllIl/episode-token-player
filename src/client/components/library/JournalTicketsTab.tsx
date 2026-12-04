@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentType } from "preact";
 import {
-  Bookmark,
   ChevronLeft,
   ChevronRight,
   Coffee,
@@ -9,7 +8,6 @@ import {
   Leaf,
   Lock,
   Sparkles,
-  Star,
   Ticket,
   Trash2,
   Upload,
@@ -216,7 +214,7 @@ export function JournalTicketsTab() {
             >
               <article class={`journal-ticket${ticketStyleClass(ticket)}`}>
                 <header class="journal-ticket-head">
-                  <span class="journal-ticket-brand">發發的放映室 · ADMIT ONE</span>
+                  <span class="journal-ticket-brand">發發的放映室</span>
                   <span class="journal-ticket-serial numeric">{ticket.serial}</span>
                 </header>
 
@@ -267,15 +265,15 @@ export function JournalTicketsTab() {
                 </div>
 
                 <label class="journal-ticket-note">
-                  <span>纪念短评 · 最多 {TICKET_NOTE_MAX} 字</span>
+                  <span class="visually-hidden">纪念短评（最多 {TICKET_NOTE_MAX} 字）</span>
                   <input
                     type="text"
                     maxLength={TICKET_NOTE_MAX}
                     value={ticket.note}
-                    placeholder="写一句这一集的心情"
+                    placeholder="写一句纪念短评…"
                     onInput={(event) => updateTicketNote(ticket.id, event.currentTarget.value)}
                   />
-                  <small class="numeric">{ticket.note.length}/{TICKET_NOTE_MAX}</small>
+                  <small class="numeric" aria-hidden="true">{ticket.note.length}/{TICKET_NOTE_MAX}</small>
                 </label>
 
                 <div class="journal-ticket-barcode" aria-hidden="true" />
@@ -316,19 +314,17 @@ export function JournalTicketsTab() {
             onClick={() => void handlePoster()}
           >
             <Sparkles size={17} strokeWidth={1.5} aria-hidden="true" />
-            {posterBusy ? "正在烫金海报…" : "生成高清纪念票根海报"}
+            {posterBusy ? "正在生成…" : "导出票根海报"}
           </Button>
-          <p class="journal-poster-note">750 × 1334 PNG · 依据当前 Era 生成暗夜烫金或高定画报风格</p>
         </section>
       ) : (
         <div class="empty-state journal-empty">
           <span class="empty-icon" aria-hidden="true">
             <Ticket size={27} strokeWidth={1.5} />
           </span>
-          <strong>手账还空着</strong>
-          <span>播放任意一集，进度走过大半或点一下打孔，就会收到第一张纪念票根。</span>
-          <button type="button" class="btn btn-ghost" onClick={handleSignFromRecent}>
-            {recentPlays.value.length > 0 ? "从最近播放补签一张票根" : "去星光大厅找一部剧"}
+          <strong>暂无纪念票根</strong>
+          <button type="button" class="btn btn-primary" onClick={handleSignFromRecent}>
+            {recentPlays.value.length > 0 ? "补签最近播放" : "去星光大厅"}
           </button>
         </div>
       )}
@@ -336,7 +332,6 @@ export function JournalTicketsTab() {
       <section class="journal-stats" aria-labelledby="journal-stats-title">
         <div class="section-head">
           <h2 id="journal-stats-title">手账统计</h2>
-          <span class="state-chip">0917 × 0327</span>
         </div>
         <div class="journal-numbers">
           <div>
@@ -356,37 +351,29 @@ export function JournalTicketsTab() {
 
       <section class="vault-wall" aria-labelledby="vault-wall-title">
         <div class="section-head">
-          <div class="vault-wall-title">
-            <h2 id="vault-wall-title">The Vault · 星章墙</h2>
-            <span class="badge is-foil">限定</span>
-          </div>
-          <span class="vault-wall-actions">
-            <button
-              type="button"
-              class="icon-btn is-bordered"
-              aria-label="打开 The Vault 秘密金库"
-              title="打开秘密金库"
-              onClick={() => openSheet("vault")}
-            >
-              <Lock size={16} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <span class="state-chip">{unlocked.size} / {BADGE_DEFINITIONS.length}</span>
-          </span>
+          <h2 id="vault-wall-title">星章墙</h2>
+          <button
+            type="button"
+            class="vault-wall-entry"
+            aria-label={`打开秘密金库，已点亮 ${unlocked.size} / ${BADGE_DEFINITIONS.length} 枚星章`}
+            onClick={() => openSheet("vault")}
+          >
+            <Lock size={14} strokeWidth={1.6} aria-hidden="true" />
+            <span>金库</span>
+            <span class="numeric" aria-hidden="true">{unlocked.size}/{BADGE_DEFINITIONS.length}</span>
+          </button>
         </div>
-        <p class="vault-wall-sub">搜索暗号、深夜追剧、双宝互动与企划馆玩法，都会在这里点亮星章。</p>
         <VaultBadgeGrid unlockedIds={unlocked} ariaLabel="Vault 星章" />
       </section>
 
       <section class="journal-manage" aria-labelledby="journal-manage-title">
         <div class="section-head">
           <h2 id="journal-manage-title">本机手账备份</h2>
-          <span class="badge">JSON</span>
         </div>
-        <p>票根、收藏与星章只保存在这台设备；退出登录不会清空，换设备请先导出备份。</p>
         <div class="journal-manage-actions">
           <Button variant="ghost" onClick={handleExportJson}>
             <Download size={16} strokeWidth={1.5} aria-hidden="true" />
-            导出手账 JSON
+            导出备份
           </Button>
           <Button variant="ghost" onClick={() => fileInputRef.current?.click()}>
             <Upload size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -394,7 +381,7 @@ export function JournalTicketsTab() {
           </Button>
           <Button variant="danger" block onClick={() => void clearJournal()}>
             <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
-            清空本机手账
+            清空手账
           </Button>
         </div>
         <input
@@ -409,10 +396,6 @@ export function JournalTicketsTab() {
             void handleImportFile(file);
           }}
         />
-        <div class="journal-manage-mini">
-          <span><Star size={13} strokeWidth={1.5} aria-hidden="true" /> 收藏动态随 JSON 一起备份</span>
-          <span><Bookmark size={13} strokeWidth={1.5} aria-hidden="true" /> 徽章解锁后永久留在本机</span>
-        </div>
       </section>
     </div>
   );

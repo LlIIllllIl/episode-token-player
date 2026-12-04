@@ -7,16 +7,26 @@ import { formatRelativeTime } from "../../utils/time";
 import { safeExternalUrl } from "../../utils/url";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { FeedMedia } from "./FeedMedia";
-import type { IdolFeedPost } from "../../types";
+import type { FeedPlatform, IdolFeedPost } from "../../types";
 
 export interface FeedLookbookCardProps {
   post: IdolFeedPost;
   onOpen: () => void;
 }
 
+function hasPlatformInName(name: string, platform: FeedPlatform): boolean {
+  const normalized = name.toLowerCase();
+  const label = platformLabel(platform).toLowerCase();
+  if (label.length > 1) {
+    return normalized.includes(label);
+  }
+  return /(?:^|[\s·•\-/|])x(?:$|[\s·•\-/|])/i.test(normalized);
+}
+
 export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
   const idol = findIdol(post.idolId);
   const displayName = feedPostDisplayName(post);
+  const hasPlatform = hasPlatformInName(displayName, post.platform);
   const saved = isFeedPostSaved(post.id);
   const cover = post.media[0];
   const videoUrl = cover?.type === "video" ? safeExternalUrl(cover.url) : "";
@@ -36,7 +46,7 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
       <button
         type="button"
         class="feed-lookbook-open"
-        aria-label={`打开 ${displayName} 的画报动态`}
+        aria-label={hasPlatform ? `打开 ${displayName} 的画报动态` : `打开 ${displayName} 在 ${platformLabel(post.platform)} 的画报动态`}
         onClick={onOpen}
       >
         {cover ? (
@@ -48,9 +58,11 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
               interactive={false}
               eager={false}
             />
-            <span class="feed-lookbook-platform">
-              <PlatformMark platform={post.platform} size={14} />
-            </span>
+            {cover.type !== "video" ? (
+              <span class="feed-lookbook-platform" aria-hidden="true">
+                <PlatformMark platform={post.platform} size={14} />
+              </span>
+            ) : null}
           </span>
         ) : (
           <span class="feed-lookbook-quote-mark" aria-hidden="true">“</span>
@@ -58,13 +70,19 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
         <span class="feed-lookbook-copy">
           <span class="feed-lookbook-text">{plainFeedSummary(post.textContent)}</span>
           <span class="feed-lookbook-meta">
-            <span>{displayName}</span>
-            <span>{platformLabel(post.platform)}</span>
+            <span class="feed-lookbook-author">
+              {!cover ? (
+                <span class={`feed-platform-tag is-${post.platform}`} aria-hidden="true">
+                  <PlatformMark platform={post.platform} size={12} />
+                </span>
+              ) : null}
+              <span>{displayName}</span>
+            </span>
+            <span class="feed-lookbook-time">
+              {post.isPinned ? <Pin size={11} strokeWidth={1.6} aria-hidden="true" /> : null}
+              {formatRelativeTime(post.publishedAt)}
+            </span>
           </span>
-        </span>
-        <span class="feed-lookbook-stamp" aria-hidden="true">
-          {post.isPinned ? <Pin size={12} strokeWidth={1.5} /> : null}
-          {formatRelativeTime(post.publishedAt)}
         </span>
       </button>
 
@@ -97,7 +115,6 @@ export function FeedLookbookCard({ post, onOpen }: FeedLookbookCardProps) {
             <ExternalLink size={12} strokeWidth={1.5} aria-hidden="true" />
           </a>
         ) : null}
-        {post.hashtags[0] ? <span class="feed-lookbook-hashtag">#{post.hashtags[0]}</span> : null}
       </footer>
     </article>
   );

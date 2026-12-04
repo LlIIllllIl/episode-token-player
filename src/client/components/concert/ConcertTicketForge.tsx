@@ -45,14 +45,10 @@ export function ConcertTicketForge() {
   return (
     <section class="concert-module forge-module" aria-labelledby="forge-title">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">3D GOLDEN TICKET FORGE</p>
-          <h2 id="forge-title">3D 烫金演唱会电子票</h2>
-        </div>
-        <span class="badge is-foil">750 × 1334 PNG</span>
+        <h2 id="forge-title">3D 烫金电子票</h2>
       </div>
 
-      <FoilCard class="forge-ticket" label="可实时倾斜查看反光的演唱会电子票预览">
+      <FoilCard class="forge-ticket" label="可倾斜查看反光的演唱会电子票预览">
         <div
           class={`forge-ticket-face is-${forgeStyle.value}`}
           style={{ "--forge-accent": era.swatch } as Record<string, string>}
@@ -62,13 +58,12 @@ export function ConcertTicketForge() {
           <header class="forge-ticket-head">
             <span class="forge-ticket-brand">
               <Ticket size={15} strokeWidth={1.5} aria-hidden="true" />
-              STARLIGHT GALA
+              {era.name}
             </span>
             <span class="forge-ticket-serial numeric">{serial}</span>
           </header>
 
           <div class="forge-ticket-main">
-            <p class="forge-ticket-eyebrow">{era.englishName} · {era.name}</p>
             <h3>{ticketIdols.map((idol) => idol.name).join(" × ")}</h3>
             <p class="forge-ticket-tagline">{ticket.episodeTitle}</p>
 
@@ -83,11 +78,11 @@ export function ConcertTicketForge() {
 
             <dl class="forge-ticket-meta">
               <div>
-                <dt>HOLDER</dt>
+                <dt>持票人</dt>
                 <dd>{forgeNickname.value || nickname.value}</dd>
               </div>
               <div>
-                <dt>ZONE</dt>
+                <dt>座区</dt>
                 <dd>{forgeSeat.value}</dd>
               </div>
             </dl>
@@ -109,8 +104,8 @@ export function ConcertTicketForge() {
 
       <div class="forge-controls">
         <div class="forge-control-group">
-          <span class="field-label">票面主题</span>
-          <div class="forge-era-rail" role="group" aria-label="票面 Era 主题">
+          <span class="field-label">主题</span>
+          <div class="forge-era-rail" role="group" aria-label="票面主题">
             {ERA_ORDER.map((eraId) => (
               <button
                 key={eraId}
@@ -128,7 +123,7 @@ export function ConcertTicketForge() {
         </div>
 
         <div class="forge-control-group">
-          <span class="field-label">所属偶像 · 默认双担</span>
+          <span class="field-label">偶像</span>
           <div class="forge-idol-rail" role="group" aria-label="选择票面偶像">
             {idols.map((idol) => {
               const active = selectedIds.includes(idol.id);
@@ -150,7 +145,7 @@ export function ConcertTicketForge() {
 
         <div class="feed-form-row">
           <label class="field">
-            <span class="field-label">持票人昵称</span>
+            <span class="field-label">持票人</span>
             <input
               class="input"
               value={forgeNickname.value}
@@ -159,7 +154,7 @@ export function ConcertTicketForge() {
             />
           </label>
           <label class="field">
-            <span class="field-label">专属座区</span>
+            <span class="field-label">座区</span>
             <select
               class="select"
               value={forgeSeat.value}
@@ -173,7 +168,10 @@ export function ConcertTicketForge() {
         </div>
 
         <label class="field">
-          <span class="field-label">巡演主题 / 应援宣言（≤24 字）</span>
+          <span class="forge-field-head">
+            <span class="field-label">巡演主题</span>
+            <small class="numeric" aria-hidden="true">{forgeTagline.value.length}/24</small>
+          </span>
           <input
             class="input"
             value={forgeTagline.value}
@@ -183,13 +181,13 @@ export function ConcertTicketForge() {
           />
         </label>
 
-        <label class="feed-checkbox-row">
+        <label class="forge-checkbox">
           <input
             type="checkbox"
             checked={forgeKeep.value}
             onChange={(event) => { forgeKeep.value = (event.currentTarget as HTMLInputElement).checked; }}
           />
-          <span>同时收藏这张电子票进我的手账</span>
+          <span>同步存入手账</span>
         </label>
 
         <Button
@@ -199,11 +197,8 @@ export function ConcertTicketForge() {
           onClick={() => void generateConcertPoster()}
         >
           <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
-          生成高清烫金电子票
+          导出烫金电子票
         </Button>
-        <p class="forge-hint">
-          手指在票面滑动即可查看 3D 倾角反光；导出时按需加载 Canvas 绘制模块，不占用首屏包体。
-        </p>
       </div>
     </section>
   );

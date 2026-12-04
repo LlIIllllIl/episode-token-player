@@ -9,8 +9,7 @@ export function TicketPreviewSheet() {
   return (
     <BottomSheet
       open={Boolean(preview)}
-      title="票根海报已烫金完成"
-      subtitle="长按图片，选择「存储到照片」即可保存到相册"
+      title="长按保存票根"
       onClose={closeTicketPreview}
       tier="nested"
       tall
@@ -25,7 +24,6 @@ export function TicketPreviewSheet() {
             height={1334}
             decoding="async"
           />
-          <p class="ticket-preview-note numeric">750 × 1334 · {preview.fileName}</p>
           <Button variant="ghost" block onClick={closeTicketPreview}>
             完成
           </Button>

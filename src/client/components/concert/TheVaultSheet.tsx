@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
 import "../../styles/concert.css";
 import { BADGE_DEFINITIONS } from "../../config/fanContent";
 import { setActiveLibraryTab } from "../../stores/library";
@@ -17,10 +17,11 @@ import { VaultBadgeGrid } from "../primitives/VaultBadgeGrid";
 export function TheVaultSheet() {
   const open = isSheetOpen("vault");
   const unlocked = new Set(unlockedBadgeIds.value);
+  const secretInputId = useId();
   const [draft, setDraft] = useState("");
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(() => (
     vaultSecretCode.value
-      ? { ok: true, message: "Vault 密信已经开启，限定双宝密信保存在这台设备。" }
+      ? { ok: true, message: "限定双宝密信已解锁。" }
       : null
   ));
 
@@ -42,22 +43,27 @@ export function TheVaultSheet() {
   return (
     <BottomSheet
       open={open}
-      title="The Vault · 秘密金库"
-      subtitle="12 枚烫金星章、彩蛋与限定密信都收藏在这里"
+      title="秘密金库"
       onClose={closeVault}
       tier="modal"
       tall
       class="vault-sheet"
     >
       <div class="vault-sheet-progress">
-        <div>
-          <p class="eyebrow">STARLIGHT VAULT</p>
+        <div class="vault-progress-head">
+          <span>已点亮星章</span>
           <strong class="numeric">{unlocked.size} / {BADGE_DEFINITIONS.length}</strong>
         </div>
-        <span class="vault-progress-track" aria-hidden="true">
+        <span
+          class="vault-progress-track"
+          role="progressbar"
+          aria-label="星章点亮进度"
+          aria-valuenow={unlocked.size}
+          aria-valuemin={0}
+          aria-valuemax={BADGE_DEFINITIONS.length}
+        >
           <span style={{ width: `${(unlocked.size / BADGE_DEFINITIONS.length) * 100}%` }} />
         </span>
-        <p>搜索暗号、追剧票根、双宝互动与企划馆玩法，都会在这里点亮星章。</p>
       </div>
 
       <VaultBadgeGrid unlockedIds={unlocked} ariaLabel="Vault 十二星章" />
@@ -70,27 +76,29 @@ export function TheVaultSheet() {
       ) : null}
 
       <form class="vault-secret-form" onSubmit={handleSecret}>
-        <label class="field">
-          <span class="field-label">Vault 密码彩蛋</span>
-          <input
-            class="input vault-secret-input"
-            type="password"
-            value={draft}
-            maxLength={32}
-            autoComplete="off"
-            placeholder="09170327 / ROMANOVA / SANCTUARY"
-            onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
-          />
-        </label>
-        <Button type="submit" variant="foil" size="sm" disabled={!draft.trim()}>
-          开启密信
-        </Button>
+        <div class="field">
+          <label class="field-label" htmlFor={secretInputId}>暗号密信</label>
+          <div class="vault-secret-row">
+            <input
+              id={secretInputId}
+              class="input vault-secret-input"
+              type="password"
+              value={draft}
+              maxLength={32}
+              autoComplete="off"
+              placeholder="09170327 / ROMANOVA / SANCTUARY"
+              onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
+            />
+            <Button type="submit" variant="foil" size="sm" disabled={!draft.trim()}>
+              解锁
+            </Button>
+          </div>
+        </div>
       </form>
 
       <div class="vault-sheet-footer">
-        <p>星章与密信只保存在这台设备；换设备前请导出手账 JSON 备份。</p>
-        <Button variant="ghost" size="sm" onClick={openJournalBackup}>
-          去手账备份恢复
+        <Button variant="ghost" block onClick={openJournalBackup}>
+          备份或恢复手账数据
         </Button>
       </div>
     </BottomSheet>

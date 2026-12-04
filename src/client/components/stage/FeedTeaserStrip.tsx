@@ -28,9 +28,7 @@ export function FeedTeaserStrip() {
   return (
     <section class="stage-section feed-teaser-section" aria-labelledby="feed-teaser-title">
       <div class="section-head">
-        <div class="stage-section-title">
-          <h2 id="feed-teaser-title">偶像最新动态</h2>
-        </div>
+        <h2 id="feed-teaser-title">偶像最新动态</h2>
         <button
           type="button"
           class="section-link"
@@ -58,12 +56,12 @@ export function FeedTeaserStrip() {
                 <small>{formatRelativeTime(post.publishedAt)}</small>
               </span>
               {post.isPinned ? <span class="badge is-foil">置顶</span> : null}
+              <ChevronRight size={15} strokeWidth={1.5} class="feed-teaser-chevron" aria-hidden="true" />
             </span>
             <span class="feed-teaser-text">{plainFeedSummary(post.textContent)}</span>
-            <span class="feed-teaser-foot">
-              <span>{post.locationLabel || "舞台幕后"}</span>
-              <span class="feed-teaser-open">阅读全文</span>
-            </span>
+            {post.locationLabel ? (
+              <span class="feed-teaser-location">{post.locationLabel}</span>
+            ) : null}
           </button>
         ))}
       </div>

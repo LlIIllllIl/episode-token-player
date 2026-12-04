@@ -143,7 +143,6 @@ export function VodSourceSheet() {
     <BottomSheet
       open={open}
       title="VOD 片源管理"
-      subtitle="聚合影库线路、启停状态与公开演员搜索"
       onClose={closeVodSourceSheet}
       tall
       class="vod-source-sheet"
@@ -165,7 +164,7 @@ export function VodSourceSheet() {
 
           <div class="vod-form-grid">
             <label class="field vod-field-full">
-              <span class="field-label">来源名称 · 必填</span>
+              <span class="field-label">来源名称</span>
               <input
                 class="input"
                 type="text"
@@ -189,15 +188,14 @@ export function VodSourceSheet() {
                 readOnly={Boolean(editing)}
                 autoCapitalize="none"
                 spellcheck={false}
-                placeholder="例如 dytt"
+                placeholder="dytt（小写字母/数字/_/-）"
                 disabled={saving}
                 onInput={(event) => setSourceId(event.currentTarget.value.toLowerCase())}
               />
-              <small class="field-hint">小写字母开头，仅含字母、数字、下划线与短横线。</small>
             </label>
 
             <label class="field">
-              <span class="field-label">搜索优先级</span>
+              <span class="field-label">优先级（越小越靠前）</span>
               <input
                 class="input"
                 type="number"
@@ -209,11 +207,10 @@ export function VodSourceSheet() {
                 disabled={saving}
                 onInput={(event) => setPriority(event.currentTarget.value)}
               />
-              <small class="field-hint">0–10000，数值越小越靠前。</small>
             </label>
 
             <label class="field vod-field-full">
-              <span class="field-label">采集 API 地址 · 必填</span>
+              <span class="field-label">采集 API 地址</span>
               <input
                 class="input"
                 type="url"
@@ -224,7 +221,6 @@ export function VodSourceSheet() {
                 disabled={saving}
                 onInput={(event) => setApiBaseUrl(event.currentTarget.value)}
               />
-              <small class="field-hint">仅支持 http/https，不含账号、查询参数或 # 片段。</small>
             </label>
           </div>
 
@@ -232,7 +228,6 @@ export function VodSourceSheet() {
             <div class="switch-row">
               <span class="switch-copy">
                 <strong>参与聚合搜索</strong>
-                <small>关闭后保留配置，但不再请求该片源。</small>
               </span>
               <button
                 type="button"
@@ -247,15 +242,14 @@ export function VodSourceSheet() {
             <hr class="divider" />
             <div class="switch-row">
               <span class="switch-copy">
-                <strong>公开站演员搜索补充</strong>
-                <small>当 API 搜不到时，从站点页面补充演员相关结果。</small>
+                <strong>公开站演员搜索</strong>
               </span>
               <button
                 type="button"
                 class="switch"
                 role="switch"
                 aria-checked={publicSearchEnabled ? "true" : "false"}
-                aria-label="启用公开站演员搜索补充"
+                aria-label="公开站演员搜索"
                 disabled={saving}
                 onClick={() => setPublicSearchEnabled((value) => !value)}
               />
@@ -264,7 +258,7 @@ export function VodSourceSheet() {
 
           {publicSearchEnabled ? (
             <label class="field">
-              <span class="field-label">公开站点地址 · 启用时必填</span>
+              <span class="field-label">公开站点地址</span>
               <input
                 class="input"
                 type="url"
@@ -275,25 +269,26 @@ export function VodSourceSheet() {
                 disabled={saving}
                 onInput={(event) => setPublicSearchOrigin(event.currentTarget.value)}
               />
-              <small class="field-hint">只填站点源地址，不含路径、参数与账号信息。</small>
             </label>
           ) : null}
 
-          <p
-            class={`status-banner${formMessage.tone ? ` is-${formMessage.tone}` : ""}`}
-            role="status"
-            aria-live="polite"
-          >
-            {formMessage.text || "保存后会立即刷新聚合片源。"}
-          </p>
+          <div class="vod-form-footer">
+            <div class="vod-form-status" role="status" aria-live="polite">
+              {formMessage.text ? (
+                <p class={`status-banner${formMessage.tone ? ` is-${formMessage.tone}` : ""}`}>
+                  {formMessage.text}
+                </p>
+              ) : null}
+            </div>
 
-          <div class="vod-form-actions">
-            <Button variant="ghost" disabled={saving} onClick={cancelVodSourceEditor}>
-              取消
-            </Button>
-            <Button type="submit" variant="primary" loading={saving}>
-              {editing ? "保存修改" : "新增片源"}
-            </Button>
+            <div class="vod-form-actions">
+              <Button variant="ghost" disabled={saving} onClick={cancelVodSourceEditor}>
+                取消
+              </Button>
+              <Button type="submit" variant="primary" loading={saving}>
+                {editing ? "保存修改" : "新增片源"}
+              </Button>
+            </div>
           </div>
         </form>
       ) : (
@@ -337,8 +332,7 @@ export function VodSourceSheet() {
               <span class="empty-icon" aria-hidden="true">
                 <Database size={25} strokeWidth={1.5} />
               </span>
-              <strong>还没有采集片源</strong>
-              <span>新增第一个 VOD API 片源，星光大厅就能开始聚合搜片。</span>
+              <strong>暂无采集片源</strong>
               <Button variant="ghost" onClick={() => openVodSourceEditor()}>
                 新增片源
               </Button>
@@ -358,14 +352,15 @@ export function VodSourceSheet() {
                         <span class="numeric">{source.sourceId}</span>
                       </div>
                       <span class={`badge${source.enabled ? " is-accent" : ""}`}>
-                        {source.enabled ? "参与搜索" : "已停用"}
+                        {source.enabled ? "已启用" : "已停用"}
                       </span>
                     </div>
                     <p class="vod-source-url">{source.apiBaseUrl}</p>
                     <div class="vod-source-meta">
                       <span>优先级 {source.priority}</span>
-                      {source.publicSearchEnabled ? <span>演员搜索</span> : null}
-                      <span>{source.publicSearchOrigin || "仅 API 搜索"}</span>
+                      {source.publicSearchEnabled ? (
+                        <span>{source.publicSearchOrigin || "公开站补充"}</span>
+                      ) : null}
                     </div>
                     <div class="vod-source-actions">
                       <button
@@ -396,10 +391,6 @@ export function VodSourceSheet() {
               })}
             </div>
           )}
-
-          <p class="vod-note">
-            片源配置保存在服务器数据库；修改后所有设备即时生效。公开站搜索只用于结果补充，不会上传你的通行暗号。
-          </p>
         </>
       )}
     </BottomSheet>

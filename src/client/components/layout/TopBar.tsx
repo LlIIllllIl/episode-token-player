@@ -29,10 +29,7 @@ export function TopBar() {
           onClick={() => openSheet("era-console")}
         >
           <StarlightMark size={20} class="brand-mark" />
-          <span class="brand-copy">
-            <span class="brand-eyebrow">{currentEra.englishName}</span>
-            <span class="brand-name">發發的放映室</span>
-          </span>
+          <span class="brand-name">發發的放映室</span>
           <ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
 

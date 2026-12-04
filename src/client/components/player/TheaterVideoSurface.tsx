@@ -57,12 +57,8 @@ export function TheaterVideoSurface() {
       {showSpinner ? (
         <div class="theater-buffering" role="status" aria-live="polite">
           <span class="spinner" aria-hidden="true" />
-          <span>星幕加载中…</span>
+          <span>加载中…</span>
         </div>
-      ) : null}
-
-      {mode === "iframe" ? (
-        <span class="theater-iframe-badge">网页播放源</span>
       ) : null}
 
       <AutoplayCountdown />

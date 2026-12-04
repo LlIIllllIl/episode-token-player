@@ -15,11 +15,11 @@ export function SavedFeedTab() {
 
   return (
     <div class="library-tab-panel saved-feed-panel">
-      <div class="library-toolbar">
-        <p class="library-status" role="status" aria-live="polite">
-          {posts.length > 0 ? `${posts.length} 条已收藏动态` : "收藏的偶像动态会留在这里"}
-        </p>
-        {posts.length > 0 ? (
+      {posts.length > 0 ? (
+        <div class="library-toolbar">
+          <p class="library-status" role="status" aria-live="polite">
+            {posts.length} 条收藏
+          </p>
           <div class="library-toolbar-actions">
             <button
               type="button"
@@ -29,18 +29,17 @@ export function SavedFeedTab() {
               去动态流
             </button>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {posts.length === 0 ? (
         <div class="empty-state library-empty">
           <span class="empty-icon" aria-hidden="true">
             <Star size={26} strokeWidth={1.5} />
           </span>
-          <strong>还没有收藏动态</strong>
-          <span>在动态流点亮星标「收藏」，想反复看的营业瞬间就会收进手账。</span>
-          <button type="button" class="btn btn-ghost" onClick={() => setRoute("feed")}>
-            打开动态流
+          <strong>暂无收藏动态</strong>
+          <button type="button" class="btn btn-primary" onClick={() => setRoute("feed")}>
+            去动态流
           </button>
         </div>
       ) : (
@@ -49,6 +48,9 @@ export function SavedFeedTab() {
             const displayName = feedPostDisplayName(post);
             const expanded = expandedId === post.id;
             const originalUrl = safeExternalUrl(post.originalUrl);
+            const footerMeta = post.hashtags.length > 0
+              ? post.hashtags.slice(0, 3).map((tag) => `#${tag}`).join("  ")
+              : post.locationLabel;
             return (
               <article key={post.id} class="saved-feed-card">
                 <header class="saved-feed-head">
@@ -58,7 +60,7 @@ export function SavedFeedTab() {
                   <span class="saved-feed-author">
                     <strong>{displayName}</strong>
                     <small>
-                      {platformLabel(post.platform)} · 收藏于 {formatRelativeTime(post.savedAt)}
+                      {platformLabel(post.platform)} · {formatRelativeTime(post.savedAt)}
                     </small>
                   </span>
                   <button
@@ -78,7 +80,7 @@ export function SavedFeedTab() {
                   onClick={() => setExpandedId(expanded ? "" : post.id)}
                 >
                   <span class={expanded ? "is-expanded" : ""}>{post.textContent}</span>
-                  <span class="saved-feed-expand">{expanded ? "收起" : "展开全文"}</span>
+                  <span class="saved-feed-expand">{expanded ? "收起" : "展开"}</span>
                 </button>
 
                 {post.media.length > 0 ? (
@@ -99,26 +101,22 @@ export function SavedFeedTab() {
                   </div>
                 ) : null}
 
-                <footer class="saved-feed-foot">
-                  {post.hashtags.length > 0 ? (
-                    <span class="saved-feed-tags">
-                      {post.hashtags.slice(0, 3).map((tag) => `#${tag}`).join("  ")}
-                    </span>
-                  ) : (
-                    <span class="saved-feed-tags">{post.locationLabel || "营业记录"}</span>
-                  )}
-                  {originalUrl ? (
-                    <a
-                      class="saved-feed-origin"
-                      href={originalUrl}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                    >
-                      原帖
-                      <ExternalLink size={13} strokeWidth={1.5} aria-hidden="true" />
-                    </a>
-                  ) : null}
-                </footer>
+                {footerMeta || originalUrl ? (
+                  <footer class="saved-feed-foot">
+                    <span class="saved-feed-tags">{footerMeta}</span>
+                    {originalUrl ? (
+                      <a
+                        class="saved-feed-origin"
+                        href={originalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                      >
+                        原帖
+                        <ExternalLink size={13} strokeWidth={1.5} aria-hidden="true" />
+                      </a>
+                    ) : null}
+                  </footer>
+                ) : null}
               </article>
             );
           })}
