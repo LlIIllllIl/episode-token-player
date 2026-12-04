@@ -245,3 +245,38 @@ test("可信代理跳数默认关闭并拒绝非法取值", () => {
     assert.throws(() => assertConfig(bad), /ACCESS_LOG_TRUSTED_PROXY_HOPS/);
   }
 });
+
+test("图片代理磁盘缓存配置提供安全默认值并支持关闭与校验", () => {
+  const defaults = loadConfig({ PLAYER_TOKEN: "test-token" });
+  assert.match(defaults.idolFeedMediaCacheDir, /tmp[/\\]media-cache$/);
+  assert.equal(defaults.idolFeedMediaCacheMaxBytes, 512 * 1024 * 1024);
+  assert.equal(defaults.idolFeedMediaCacheTtlMs, 7 * 24 * 60 * 60 * 1000);
+  assert.doesNotThrow(() => assertConfig(defaults));
+
+  const disabled = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    IDOL_FEED_MEDIA_CACHE_DIR: "",
+    IDOL_FEED_MEDIA_CACHE_MAX_BYTES: "0",
+  });
+  assert.equal(disabled.idolFeedMediaCacheDir, "");
+  assert.equal(disabled.idolFeedMediaCacheMaxBytes, 0);
+  assert.doesNotThrow(() => assertConfig(disabled));
+
+  const emptyMaxBytesFallsBack = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    IDOL_FEED_MEDIA_CACHE_MAX_BYTES: "",
+  });
+  assert.equal(emptyMaxBytesFallsBack.idolFeedMediaCacheMaxBytes, 512 * 1024 * 1024);
+
+  const badMax = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    IDOL_FEED_MEDIA_CACHE_MAX_BYTES: "-10",
+  });
+  assert.throws(() => assertConfig(badMax), /IDOL_FEED_MEDIA_CACHE_MAX_BYTES/);
+
+  const badTtl = loadConfig({
+    PLAYER_TOKEN: "test-token",
+    IDOL_FEED_MEDIA_CACHE_TTL_MS: "500",
+  });
+  assert.throws(() => assertConfig(badTtl), /IDOL_FEED_MEDIA_CACHE_TTL_MS/);
+});

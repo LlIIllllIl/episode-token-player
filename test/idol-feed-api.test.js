@@ -381,16 +381,25 @@ test("Ingest 支持独立 Token 的 Bearer 通道且不影响普通接口鉴权"
   });
 });
 
-test("图片代理在 Bearer 鉴权之前按签名放行 GET/HEAD，其他方法返回 405", async () => {
+test("图片代理在 Bearer 鉴权之前按签名放行 GET/HEAD，透传 If-None-Match 并支持 304，其他方法返回 405", async () => {
   const calls = [];
+  const optionsLog = [];
   const proxyUrl = `${"https://tvax2.sinaimg.cn/a.jpg"}`;
   await withApiServer({
     idolFeedMediaProxyService: {
-      async proxy(input) {
+      async proxy(input, options) {
         calls.push(input);
+        optionsLog.push(options);
+        if (options?.ifNoneMatch === '"etag-1"') {
+          return {
+            status: 304,
+            headers: { "content-type": "image/png", etag: '"etag-1"' },
+            body: null,
+          };
+        }
         return {
           status: 200,
-          headers: { "content-type": "image/png" },
+          headers: { "content-type": "image/png", etag: '"etag-1"' },
           body: Buffer.from([1, 2, 3]),
         };
       },
@@ -401,18 +410,26 @@ test("图片代理在 Bearer 鉴权之前按签名放行 GET/HEAD，其他方法
     const get = await fetch(requestUrl);
     assert.equal(get.status, 200, "图片代理不得要求 Bearer 鉴权");
     assert.equal(get.headers.get("content-type"), "image/png");
+    assert.equal(get.headers.get("etag"), '"etag-1"');
     assert.deepEqual([...new Uint8Array(await get.arrayBuffer())], [1, 2, 3]);
     assert.deepEqual(calls[0], { url: proxyUrl, sig: "abc", method: "GET" });
+
+    const notModified = await fetch(requestUrl, {
+      headers: { "If-None-Match": '"etag-1"' },
+    });
+    assert.equal(notModified.status, 304);
+    assert.equal((await notModified.arrayBuffer()).byteLength, 0, "304 不得返回响应体");
+    assert.equal(optionsLog[1]?.ifNoneMatch, '"etag-1"');
 
     const head = await fetch(requestUrl, { method: "HEAD" });
     assert.equal(head.status, 200);
     assert.equal((await head.arrayBuffer()).byteLength, 0, "HEAD 不得返回响应体");
-    assert.equal(calls[1].method, "HEAD");
+    assert.equal(calls[2].method, "HEAD");
 
     const post = await fetch(requestUrl, { method: "POST" });
     assert.equal(post.status, 405);
     assert.equal(post.headers.get("allow"), "GET, HEAD");
-    assert.equal(calls.length, 2, "非 GET/HEAD 不得调用代理服务");
+    assert.equal(calls.length, 3, "非 GET/HEAD 不得调用代理服务");
   });
 });
 

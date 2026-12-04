@@ -72,6 +72,24 @@ function isValidAiBaseUrl(value) {
   }
 }
 
+function parseOptionalNonNegativeInt(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return fallback;
+  }
+  return Number(value);
+}
+
+function resolveMediaCacheDir(value, rootDir) {
+  if (value === undefined) {
+    return path.join(rootDir, "tmp", "media-cache");
+  }
+  const trimmed = String(value).trim();
+  if (!trimmed) {
+    return "";
+  }
+  return path.resolve(rootDir, trimmed);
+}
+
 function loadConfig(env = process.env) {
   const rootDir = path.resolve(__dirname, "../..");
   const nodeEnv = String(env.NODE_ENV || "development").trim().toLowerCase();
@@ -107,6 +125,15 @@ function loadConfig(env = process.env) {
     aiRateLimitWindowMs: Number(env.AI_RATE_LIMIT_WINDOW_MS || 60 * 1000),
     idolFeedIngestToken: String(env.IDOL_FEED_INGEST_TOKEN || "").trim(),
     idolFeedMediaProxyBase: String(env.IDOL_FEED_MEDIA_PROXY_BASE || "").trim(),
+    idolFeedMediaCacheDir: resolveMediaCacheDir(env.IDOL_FEED_MEDIA_CACHE_DIR, rootDir),
+    idolFeedMediaCacheMaxBytes: parseOptionalNonNegativeInt(
+      env.IDOL_FEED_MEDIA_CACHE_MAX_BYTES,
+      512 * 1024 * 1024,
+    ),
+    idolFeedMediaCacheTtlMs: parseOptionalNonNegativeInt(
+      env.IDOL_FEED_MEDIA_CACHE_TTL_MS,
+      7 * 24 * 60 * 60 * 1000,
+    ),
     idolFeedAllowedPrivateHosts: parseAllowedPrivateHostList(env.IDOL_FEED_ALLOWED_PRIVATE_HOSTS),
     idolFeedSyncTimeoutMs: Number(env.IDOL_FEED_SYNC_TIMEOUT_MS || 15000),
     idolFeedSyncRateMax: Number(env.IDOL_FEED_SYNC_RATE_MAX || 6),
@@ -212,6 +239,21 @@ function assertConfig(config) {
     } catch {
       throw new Error("启动失败：IDOL_FEED_MEDIA_PROXY_BASE 必须是不含凭据和片段的 http/https 地址");
     }
+  }
+
+  if (
+    !Number.isSafeInteger(config.idolFeedMediaCacheMaxBytes)
+    || config.idolFeedMediaCacheMaxBytes < 0
+  ) {
+    throw new Error("启动失败：IDOL_FEED_MEDIA_CACHE_MAX_BYTES 必须是大于等于 0 的整数");
+  }
+
+  if (
+    !Number.isSafeInteger(config.idolFeedMediaCacheTtlMs)
+    || config.idolFeedMediaCacheTtlMs < 1000
+    || config.idolFeedMediaCacheTtlMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new Error(`启动失败：IDOL_FEED_MEDIA_CACHE_TTL_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
   }
 
   // 内网 RSS 白名单必须逐项精确合法；元数据/链路本地地址永远不可放行。

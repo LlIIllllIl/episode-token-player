@@ -1,15 +1,22 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 const {
+  MEDIA_BROWSER_CACHE_CONTROL,
   createIdolFeedMediaProxyService,
+  deriveWeiboMediumUrl,
   deriveWeiboThumbUrl,
   isProxyableMediaUrl,
   rewritePostMediaForProxy,
   signMediaProxyUrl,
   verifyMediaProxySignature,
 } = require("../src/server/services/idol-feed-media-proxy");
+const { createMediaDiskCache, hashCacheKey } = require("../src/server/services/media-disk-cache");
 
 const SECRET = "media-proxy-test-token";
 const WEIBO_IMAGE = "https://tvax2.sinaimg.cn/large/abc.jpg";
@@ -82,9 +89,23 @@ test("图片代理按图床注入 Referer，并返回安全响应头", async () 
   assert.equal(weibo.headers["x-content-type-options"], "nosniff");
   assert.match(weibo.headers["content-security-policy"], /default-src 'none'/);
   assert.equal(weibo.headers["referrer-policy"], "no-referrer");
-  assert.equal(weibo.headers["cache-control"], "private, max-age=86400");
+  assert.equal(weibo.headers["cache-control"], MEDIA_BROWSER_CACHE_CONTROL);
+  assert.match(weibo.headers.etag, /^"[a-f0-9]{24}"$/);
   assert.deepEqual([...weibo.body], [9, 8, 7]);
   assert.equal(requests[0].init.headers.referer, "https://weibo.com/");
+
+  const notModified = await service.proxy(
+    {
+      url: WEIBO_IMAGE,
+      sig: signMediaProxyUrl(WEIBO_IMAGE, SECRET),
+      method: "GET",
+    },
+    { ifNoneMatch: weibo.headers.etag },
+  );
+  assert.equal(notModified.status, 304);
+  assert.equal(notModified.body, null);
+  assert.equal(notModified.headers.etag, weibo.headers.etag);
+  assert.equal(requests.length, 1, "ETag 命中 304 不得回源");
   assert.match(requests[0].init.headers["user-agent"], /Mozilla\/5\.0/);
   assert.match(requests[0].init.headers.accept, /image\/avif/);
   assert.equal(requests[0].init.redirect, "manual");
@@ -353,7 +374,7 @@ test("图片代理错误响应同样带 nosniff 与 no-referrer 安全头", asyn
   }
 });
 
-test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图并保留原图供大图查看", () => {
+test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图与 mw1024 中大图，并保留原图按需查看", () => {
   assert.equal(
     deriveWeiboThumbUrl("https://tvax2.sinaimg.cn/mw2000/abc.jpg"),
     "https://tvax2.sinaimg.cn/orj480/abc.jpg",
@@ -370,6 +391,23 @@ test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图并�
     deriveWeiboThumbUrl("https://scontent.cdninstagram.com/v/large/abc.jpg"),
     "",
   );
+  assert.equal(
+    deriveWeiboMediumUrl("https://tvax2.sinaimg.cn/mw2000/abc.jpg"),
+    "https://tvax2.sinaimg.cn/mw1024/abc.jpg",
+  );
+  assert.equal(
+    deriveWeiboMediumUrl("https://tvax2.sinaimg.cn/large/abc.jpg"),
+    "https://tvax2.sinaimg.cn/mw1024/abc.jpg",
+  );
+  assert.equal(
+    deriveWeiboMediumUrl("https://tvax2.sinaimg.cn/mw1024/abc.jpg"),
+    "",
+    "本身已是 mw1024 时不再派生重复档",
+  );
+  assert.equal(
+    deriveWeiboMediumUrl("https://scontent.cdninstagram.com/v/large/abc.jpg"),
+    "",
+  );
 
   const post = {
     id: "p-wb",
@@ -382,14 +420,17 @@ test("rewritePostMediaForProxy 为微博大图自动派生 orj480 缩略图并�
 
   const rewritten = rewritePostMediaForProxy(post, { secret: SECRET });
   const fullUrl = new URL(rewritten.media[0].url, "http://localhost").searchParams.get("url");
+  const mediumUrl = new URL(rewritten.media[0].mediumUrl, "http://localhost").searchParams.get("url");
   const thumbUrl = new URL(rewritten.media[0].thumbUrl, "http://localhost").searchParams.get("url");
   assert.equal(fullUrl, "https://tvax1.sinaimg.cn/mw2000/photo.jpg", "url 保留原图");
+  assert.equal(mediumUrl, "https://tvax1.sinaimg.cn/mw1024/photo.jpg", "自动派生 mw1024 中大图供灯箱默认查看");
   assert.equal(thumbUrl, "https://tvax1.sinaimg.cn/orj480/photo.jpg", "自动派生轻量 orj480 缩略图");
   assert.equal(
     new URL(rewritten.media[1].thumbUrl, "http://localhost").searchParams.get("url"),
     "https://tvax3.sinaimg.cn/orj480/poster.jpg",
     "微博视频封面同步降级为 orj480",
   );
+  assert.equal(rewritten.media[2].mediumUrl, undefined, "非微博图床不派生 mediumUrl");
   assert.equal(rewritten.media[2].thumbUrl, undefined, "非微博图床不强行改写缩略图");
 });
 
@@ -476,4 +517,104 @@ test("图片代理上游超时返回 504 而不是误报超过大小上限", asy
   assert.equal(result.status, 504);
   const payload = JSON.parse(result.body.toString("utf8"));
   assert.match(payload.message, /超时/);
+});
+
+test("图片代理 L2 本地磁盘缓存跨实例持久化，支持大图落盘、ETag 304、LRU 淘汰、过期与损坏自愈", async () => {
+  const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "etp-media-cache-"));
+  let clock = 1_700_000_000_000;
+  try {
+    let fetchCount = 0;
+    const bigBytes = Uint8Array.from({ length: 2048 }, (_, idx) => idx % 251);
+    const serviceA = createIdolFeedMediaProxyService({
+      secret: SECRET,
+      resolver: publicResolver,
+      // L1 单图上限设为 128 字节，验证超过 L1 上限的大图仍会稳定进入 L2 磁盘缓存。
+      cacheMaxBytes: 512,
+      cacheMaxEntryBytes: 128,
+      diskCacheDir: tempDir,
+      diskCacheMaxBytes: 8192,
+      diskCacheTtlMs: 60_000,
+      now: () => clock,
+      fetchImpl: async () => {
+        fetchCount += 1;
+        return imageResponse(bigBytes, "image/webp");
+      },
+    });
+
+    const sig = signMediaProxyUrl(WEIBO_IMAGE, SECRET);
+    const first = await serviceA.proxy({ url: WEIBO_IMAGE, sig, method: "GET" });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers["content-type"], "image/webp");
+    assert.equal(first.body.length, 2048);
+    assert.equal(fetchCount, 1);
+
+    // 模拟进程重启：新建实例指向同一缓存目录，不访问上游即命中磁盘缓存与 304。
+    let coldFetchCount = 0;
+    const serviceB = createIdolFeedMediaProxyService({
+      secret: SECRET,
+      resolver: publicResolver,
+      cacheMaxBytes: 0,
+      diskCacheDir: tempDir,
+      diskCacheMaxBytes: 8192,
+      diskCacheTtlMs: 60_000,
+      now: () => clock + 1000,
+      fetchImpl: async () => {
+        coldFetchCount += 1;
+        return imageResponse([7, 7, 7], "image/jpeg");
+      },
+    });
+
+    const fromDisk = await serviceB.proxy({ url: WEIBO_IMAGE, sig, method: "GET" });
+    assert.equal(fromDisk.status, 200);
+    assert.equal(fromDisk.headers["content-type"], "image/webp");
+    assert.equal(fromDisk.headers.etag, first.headers.etag);
+    assert.deepEqual([...fromDisk.body], [...bigBytes]);
+    assert.equal(coldFetchCount, 0, "冷启动命中磁盘缓存时不得回源");
+
+    const diskNotModified = await serviceB.proxy(
+      { url: WEIBO_IMAGE, sig, method: "GET" },
+      { ifNoneMatch: first.headers.etag },
+    );
+    assert.equal(diskNotModified.status, 304);
+    assert.equal(diskNotModified.body, null);
+    assert.equal(coldFetchCount, 0);
+
+    // 磁盘缓存损坏时自动清理并回源重建，不向客户端抛错。
+    const cacheFile = path.join(tempDir, `${hashCacheKey(WEIBO_IMAGE)}.cache`);
+    await fsp.writeFile(cacheFile, Buffer.from("corrupted-bytes"));
+    const recovered = await serviceB.proxy({ url: WEIBO_IMAGE, sig, method: "GET" });
+    assert.equal(recovered.status, 200);
+    assert.deepEqual([...recovered.body], [7, 7, 7]);
+    assert.equal(coldFetchCount, 1, "损坏缓存文件应回源重建");
+
+    // 超过 TTL 后自动失效并重新回源。
+    clock += 120_000;
+    const expired = await serviceB.proxy({ url: WEIBO_IMAGE, sig, method: "GET" });
+    assert.equal(expired.status, 200);
+    assert.equal(coldFetchCount, 2, "过期后应重新抓取");
+
+    // 独立验证磁盘 LRU 按容量上限淘汰最旧文件。
+    const lruDir = path.join(tempDir, "lru");
+    const diskCache = createMediaDiskCache({
+      dir: lruDir,
+      maxBytes: 1200,
+      maxEntryBytes: 600,
+      ttlMs: 60_000,
+      now: () => clock,
+    });
+    const chunkA = Buffer.alloc(400, 1);
+    const chunkB = Buffer.alloc(400, 2);
+    const chunkC = Buffer.alloc(400, 3);
+    assert.equal(await diskCache.set("url-a", { mime: "image/jpeg", body: chunkA }), true);
+    assert.equal(await diskCache.set("url-b", { mime: "image/jpeg", body: chunkB }), true);
+    // 读取 url-a 提升为最近使用，写入 url-c 时应淘汰更旧的 url-b。
+    assert.ok(await diskCache.get("url-a"));
+    assert.equal(await diskCache.set("url-c", { mime: "image/jpeg", body: chunkC }), true);
+    assert.ok(await diskCache.get("url-a"), "最近访问过的 url-a 应保留");
+    assert.equal(await diskCache.get("url-b"), null, "最久未访问的 url-b 应被淘汰");
+    assert.ok(await diskCache.get("url-c"), "新写入的 url-c 应保留");
+    assert.equal(fs.existsSync(path.join(lruDir, `${hashCacheKey("url-b")}.cache`)), false);
+  } finally {
+    await fsp.rm(tempDir, { recursive: true, force: true });
+  }
 });

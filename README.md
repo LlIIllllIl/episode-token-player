@@ -198,7 +198,7 @@ npm test              # 运行全量 node:test 测试套件（含 API、安全�
 2. **内建防盗链图片代理（开箱即用）**
    - 微博（`sinaimg.cn` / `sinaimg.com`）、B 站（`hdslb.com` / `biliimg.com`）等图床对外部页面存在严格的 `Referer` 与 `User-Agent` 防盗链校验，浏览器直接加载外链会出现 403 裂图。
    - 后端默认启用 `/api/idol-feed/media-proxy`：在 `GET /api/idol-feed` 返回响应时，对命中白名单（`sinaimg.cn`、`sinaimg.com`、`hdslb.com`、`biliimg.com`、`cdninstagram.com`、`fbcdn.net`、`pbs.twimg.com`、`ytimg.com`）的图片地址自动附带基于 `PLAYER_TOKEN` 派生的 HMAC-SHA256 确定性签名，**不修改 MySQL 原始图片地址**，存量动态也会立即生效。
-   - 代理接口拒绝非图片响应、拒绝 `image/svg+xml`、限制单图最大 10MB、限制重定向次数并逐跳防 SSRF，且设置长效浏览器缓存。
+   - 代理接口拒绝非图片响应、拒绝 `image/svg+xml`、限制单图最大 10MB、限制重定向次数并逐跳防 SSRF；微博图片自动派生 `orj480`（列表缩略图）与 `mw1024`（灯箱默认中大图），原图按需加载，同时内置 L1 内存热缓存 + L2 本地磁盘 LRU 缓存（默认 `tmp/media-cache`，512MB / 7 天）并支持 `ETag` / `304` 协商缓存与 7 天浏览器缓存。
    - 若你部署了独立的外部图片反代，可设置 `IDOL_FEED_MEDIA_PROXY_BASE`（如 `https://img-proxy.example.com/?url=`）优先使用外部代理。
 
 3. **外部 Webhook 推送**
@@ -340,6 +340,9 @@ POST /api/chat                                                           # AI �
 | --- | --- | --- |
 | `IDOL_FEED_INGEST_TOKEN` | 空 | Webhook 推送专用密钥（`X-Ingest-Token`）；留空复用 `PLAYER_TOKEN` |
 | `IDOL_FEED_MEDIA_PROXY_BASE` | 空 | 可选外部图片代理前缀；留空时自动使用内建 `/api/idol-feed/media-proxy` |
+| `IDOL_FEED_MEDIA_CACHE_DIR` | `tmp/media-cache` | 内建图片代理本地磁盘 LRU 缓存目录；显式设空可关闭落盘 |
+| `IDOL_FEED_MEDIA_CACHE_MAX_BYTES` | `536870912` | 内建图片代理磁盘缓存总上限（字节，默认 512MB）；`0` 关闭 |
+| `IDOL_FEED_MEDIA_CACHE_TTL_MS` | `604800000` | 内建图片代理磁盘缓存过期时间（ms，默认 7 天） |
 | `IDOL_FEED_ALLOWED_PRIVATE_HOSTS` | 空 | 允许同步的内网 RSS 白名单（逗号分隔，如 `127.0.0.1:1200,localhost:1200`）；留空拦截全部私网 |
 | `IDOL_FEED_SYNC_TIMEOUT_MS` | `15000` | 订阅源单次拉取超时（ms） |
 | `IDOL_FEED_SYNC_RATE_MAX` | `6` | 单 IP 同步接口限流次数 |

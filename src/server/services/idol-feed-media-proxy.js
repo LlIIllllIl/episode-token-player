@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const dns = require("node:dns");
 const { safeCompare } = require("../utils/auth");
 const { resolveAndValidateFeedUrl } = require("./idol-feed-sync");
+const { createMediaDiskCache } = require("./media-disk-cache");
 
 const MEDIA_PROXY_PATH = "/api/idol-feed/media-proxy";
 // 签名派生上下文：与目标 URL 一起参与 HMAC，避免把 PLAYER_TOKEN 直接暴露在图片地址里。
@@ -13,9 +14,14 @@ const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_CONCURRENT_FETCHES = 8;
-const DEFAULT_CACHE_MAX_BYTES = 24 * 1024 * 1024;
-const DEFAULT_CACHE_MAX_ENTRY_BYTES = 1536 * 1024;
-const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+// L1 内存热缓存：提高单图上限到 6MB，让活跃灯箱里的微博原图也能命中热缓存，
+// 更长期的大容量持久化交给 L2 磁盘 LRU 缓存。
+const DEFAULT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const DEFAULT_CACHE_MAX_ENTRY_BYTES = 6 * 1024 * 1024;
+const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_DISK_CACHE_MAX_BYTES = 512 * 1024 * 1024;
+const DEFAULT_DISK_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MEDIA_BROWSER_CACHE_CONTROL = "private, max-age=604800";
 // 浏览器 UA 是绕过微博/B站图床防盗链的必要条件；带自定义 UA 会被直接 403。
 const BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
   + "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
@@ -122,7 +128,7 @@ function buildMediaProxyUrl(rawUrl, secret) {
 }
 
 // 微博原图（mw2000 / large 等）单张可达 2~6MB，时间轴/画报并发加载会打满服务器带宽；
-// 在不改写数据库原值的前提下派生轻量 orj480 缩略图供列表使用，原图留给 Lightbox。
+// 在不改写数据库原值的前提下派生轻量 orj480 缩略图供列表使用、mw1024 中大图供灯箱默认查看，原图按需加载。
 function deriveWeiboThumbUrl(rawUrl) {
   const parsed = parseProxyableMediaUrl(rawUrl);
   if (!parsed) {
@@ -134,6 +140,26 @@ function deriveWeiboThumbUrl(rawUrl) {
   const nextPath = parsed.url.pathname.replace(
     /^\/(?:large|mw2000|mw1024|mw690)\//i,
     "/orj480/",
+  );
+  if (nextPath === parsed.url.pathname) {
+    return "";
+  }
+  const clone = new URL(parsed.url.toString());
+  clone.pathname = nextPath;
+  return clone.toString();
+}
+
+function deriveWeiboMediumUrl(rawUrl) {
+  const parsed = parseProxyableMediaUrl(rawUrl);
+  if (!parsed) {
+    return "";
+  }
+  if (parsed.rule.domain !== "sinaimg.cn" && parsed.rule.domain !== "sinaimg.com") {
+    return "";
+  }
+  const nextPath = parsed.url.pathname.replace(
+    /^\/(?:large|mw2000)\//i,
+    "/mw1024/",
   );
   if (nextPath === parsed.url.pathname) {
     return "";
@@ -182,6 +208,14 @@ function rewritePostMediaForProxy(post, { secret, mediaProxyBase } = {}) {
       if (rawUrl) {
         next.url = rewrite(rawUrl);
       }
+      if (typeof next.mediumUrl === "string" && next.mediumUrl.trim()) {
+        next.mediumUrl = rewrite(next.mediumUrl);
+      } else if (rawUrl) {
+        const derivedMedium = deriveWeiboMediumUrl(rawUrl);
+        if (derivedMedium) {
+          next.mediumUrl = rewrite(derivedMedium);
+        }
+      }
       if (typeof next.thumbUrl === "string" && next.thumbUrl.trim()) {
         next.thumbUrl = rewrite(next.thumbUrl);
       } else if (rawUrl) {
@@ -217,14 +251,47 @@ function errorResult(status, message, extraHeaders = {}) {
   };
 }
 
-function successHeaders(mime, length) {
+function computeImageEtag(body) {
+  if (!Buffer.isBuffer(body) || body.length === 0) {
+    return "";
+  }
+  const digest = crypto.createHash("sha256").update(body).digest("hex").slice(0, 24);
+  return `"${digest}"`;
+}
+
+function matchesIfNoneMatch(headerValue, etag) {
+  if (!headerValue || !etag) {
+    return false;
+  }
+  const normalizedTarget = String(etag).trim().replace(/^W\//i, "");
+  return String(headerValue)
+    .split(",")
+    .some((part) => {
+      const token = part.trim();
+      return token === "*" || token.replace(/^W\//i, "") === normalizedTarget;
+    });
+}
+
+function successHeaders(mime, length, etag = "") {
   return {
     "content-type": mime,
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'none'; sandbox",
     "referrer-policy": "no-referrer",
-    "cache-control": "private, max-age=86400",
+    "cache-control": MEDIA_BROWSER_CACHE_CONTROL,
+    ...(etag ? { etag } : {}),
     ...(length > 0 ? { "content-length": String(length) } : {}),
+  };
+}
+
+function notModifiedHeaders(mime, etag) {
+  return {
+    ...(mime ? { "content-type": mime } : {}),
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+    "referrer-policy": "no-referrer",
+    "cache-control": MEDIA_BROWSER_CACHE_CONTROL,
+    ...(etag ? { etag } : {}),
   };
 }
 
@@ -293,6 +360,10 @@ function createIdolFeedMediaProxyService({
   cacheMaxBytes = DEFAULT_CACHE_MAX_BYTES,
   cacheMaxEntryBytes = DEFAULT_CACHE_MAX_ENTRY_BYTES,
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
+  diskCache = null,
+  diskCacheDir = "",
+  diskCacheMaxBytes = DEFAULT_DISK_CACHE_MAX_BYTES,
+  diskCacheTtlMs = DEFAULT_DISK_CACHE_TTL_MS,
   now = Date.now,
 } = {}) {
   if (typeof fetchImpl !== "function") {
@@ -311,8 +382,18 @@ function createIdolFeedMediaProxyService({
     ? cacheMaxEntryBytes
     : DEFAULT_CACHE_MAX_ENTRY_BYTES;
   const ttlMs = Number.isFinite(cacheTtlMs) && cacheTtlMs > 0 ? cacheTtlMs : DEFAULT_CACHE_TTL_MS;
+  const resolvedDiskCache = diskCache
+    || (diskCacheDir && Number.isSafeInteger(diskCacheMaxBytes) && diskCacheMaxBytes > 0
+      ? createMediaDiskCache({
+        dir: diskCacheDir,
+        maxBytes: diskCacheMaxBytes,
+        maxEntryBytes: limit,
+        ttlMs: diskCacheTtlMs,
+        now,
+      })
+      : null);
 
-  // 有界 LRU 热缓存 + 进行中请求去重 + 上游并发限流，避免同屏多图打爆小带宽服务器。
+  // L1 有界内存 LRU 热缓存 + L2 有界本地磁盘 LRU + 进行中请求去重 + 上游并发限流。
   const cache = new Map();
   let cacheBytes = 0;
   const inflight = new Map();
@@ -346,7 +427,7 @@ function createIdolFeedMediaProxyService({
     return entry;
   }
 
-  function setCachedImage(key, mime, body) {
+  function setCachedImage(key, mime, body, etag = "") {
     if (maxCacheTotal <= 0 || !body || body.length === 0 || body.length > maxCacheEntry || body.length > maxCacheTotal) {
       return;
     }
@@ -360,10 +441,20 @@ function createIdolFeedMediaProxyService({
     }
     cache.set(key, {
       mime,
+      etag,
       body,
       expiresAt: Number(now()) + ttlMs,
     });
     cacheBytes += body.length;
+  }
+
+  function buildImageResponse({ mime, body, etag }, method, ifNoneMatch) {
+    if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) {
+      return { status: 304, headers: notModifiedHeaders(mime, etag), body: null };
+    }
+    return method === "HEAD"
+      ? { status: 200, headers: successHeaders(mime, 0, etag), body: null }
+      : { status: 200, headers: successHeaders(mime, body.length, etag), body };
   }
 
   function releaseSlot() {
@@ -523,12 +614,21 @@ function createIdolFeedMediaProxyService({
         }
         return errorResult(timedOut ? 504 : 502, timedOut ? "图片读取超时" : "图片上游读取中断");
       }
-      setCachedImage(targetUrl, mime, bodyResult.buffer);
+      const etag = computeImageEtag(bodyResult.buffer);
+      setCachedImage(targetUrl, mime, bodyResult.buffer, etag);
+      if (resolvedDiskCache) {
+        await resolvedDiskCache.set(targetUrl, {
+          mime,
+          etag,
+          body: bodyResult.buffer,
+        });
+      }
       return {
         status: 200,
-        headers: successHeaders(mime, bodyResult.buffer.length),
+        headers: successHeaders(mime, bodyResult.buffer.length, etag),
         body: bodyResult.buffer,
         mime,
+        etag,
       };
     } finally {
       clearTimeout(timer);
@@ -597,7 +697,7 @@ function createIdolFeedMediaProxyService({
 
   async function proxy(
     { url = "", sig = "", method = "GET", signal: inputSignal } = {},
-    { signal: optionSignal } = {},
+    { signal: optionSignal, ifNoneMatch = "" } = {},
   ) {
     const signal = optionSignal || inputSignal;
     if (method !== "GET" && method !== "HEAD") {
@@ -620,9 +720,19 @@ function createIdolFeedMediaProxyService({
     const targetUrl = String(url).trim();
     const cached = getCachedImage(targetUrl);
     if (cached) {
-      return method === "HEAD"
-        ? { status: 200, headers: successHeaders(cached.mime, 0), body: null }
-        : { status: 200, headers: successHeaders(cached.mime, cached.body.length), body: cached.body };
+      return buildImageResponse(cached, method, ifNoneMatch);
+    }
+
+    if (resolvedDiskCache) {
+      const diskCached = await resolvedDiskCache.get(targetUrl);
+      if (signal?.aborted) {
+        return errorResult(499, "客户端已取消");
+      }
+      if (diskCached) {
+        const etag = diskCached.etag || computeImageEtag(diskCached.body);
+        setCachedImage(targetUrl, diskCached.mime, diskCached.body, etag);
+        return buildImageResponse({ ...diskCached, etag }, method, ifNoneMatch);
+      }
     }
 
     if (method === "HEAD") {
@@ -630,7 +740,11 @@ function createIdolFeedMediaProxyService({
       if (inflight.has(targetUrl)) {
         const shared = await joinOrStartInflight(targetUrl, signal);
         if (shared.status === 200 && shared.mime) {
-          return { status: 200, headers: successHeaders(shared.mime, 0), body: null };
+          return buildImageResponse(
+            { mime: shared.mime, body: shared.body || Buffer.alloc(0), etag: shared.etag || "" },
+            "HEAD",
+            ifNoneMatch,
+          );
         }
         return { status: shared.status, headers: shared.headers, body: null };
       }
@@ -646,17 +760,27 @@ function createIdolFeedMediaProxyService({
     }
 
     const result = await joinOrStartInflight(targetUrl, signal);
+    if (result.status === 200 && result.etag && matchesIfNoneMatch(ifNoneMatch, result.etag)) {
+      return { status: 304, headers: notModifiedHeaders(result.mime, result.etag), body: null };
+    }
     return { status: result.status, headers: result.headers, body: result.body };
   }
 
-  return { proxy };
+  return {
+    proxy,
+    diskCacheStats: () => (resolvedDiskCache ? resolvedDiskCache.stats() : null),
+  };
 }
 
 module.exports = {
+  DEFAULT_DISK_CACHE_MAX_BYTES,
+  DEFAULT_DISK_CACHE_TTL_MS,
   DEFAULT_MAX_BYTES,
+  MEDIA_BROWSER_CACHE_CONTROL,
   MEDIA_PROXY_PATH,
   buildMediaProxyUrl,
   createIdolFeedMediaProxyService,
+  deriveWeiboMediumUrl,
   deriveWeiboThumbUrl,
   isProxyableMediaUrl,
   matchMediaHost,

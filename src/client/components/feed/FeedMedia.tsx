@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ExternalLink, Play, RefreshCw, X } from "lucide-preact";
 import { activeFeedVideoKey, setActiveFeedVideo } from "../../stores/feed";
+import {
+  isImageLoaded,
+  markImageLoaded,
+  resolveFeedImagePlan,
+} from "../../services/feedMediaPreload";
 import { PlatformMark, platformLabel } from "../primitives/PlatformMark";
 import { safeExternalUrl } from "../../utils/url";
 import type { FeedMedia as FeedMediaItem, FeedPlatform, FeedVideoProvider } from "../../types";
@@ -13,8 +18,12 @@ export interface FeedMediaProps {
   onClick?: () => void;
   alt?: string;
   eager?: boolean;
-  /** Lightbox 大图模式优先加载原图 url，失败时再回退到 thumbUrl。 */
+  /** Lightbox 大图模式优先加载中大图（如微博 mw1024）或原图 url，失败时自动降级。 */
   preferFullRes?: boolean;
+  /** 用户主动点击「查看原图」时强制优先加载最高清原始地址。 */
+  forceOriginal?: boolean;
+  /** 目标图完成加载（或直接命中已解码缓存）后回调，供 Lightbox 触发相邻预加载。 */
+  onImageReady?: (loadedSrc: string) => void;
   /** 时间轴内联播放：点击封面后原位切换播放器。 */
   inlineVideo?: boolean;
   /** 时间轴内联播放的稳定键；传入后由 activeFeedVideoKey 控制单实例互斥。 */
@@ -79,35 +88,44 @@ export function FeedMedia({
   alt,
   eager = false,
   preferFullRes = false,
+  forceOriginal = false,
+  onImageReady,
   inlineVideo = false,
   videoKey,
   interactive = true,
   autoPlayVideo = false,
 }: FeedMediaProps) {
   const isVideo = media.type === "video";
-  const thumbSrc = String(media.thumbUrl || "").trim();
-  const fullSrc = isVideo ? "" : String(media.url || "").trim();
-  const imageCandidates = isVideo
-    ? (thumbSrc ? [thumbSrc] : [])
-    : preferFullRes
-      ? [fullSrc, thumbSrc].filter((value, index, list) => Boolean(value) && list.indexOf(value) === index)
-      : [thumbSrc, fullSrc].filter((value, index, list) => Boolean(value) && list.indexOf(value) === index);
+  const plan = resolveFeedImagePlan(media, { preferFullRes, forceOriginal });
+  const imageCandidates = plan.candidates;
+  const planIdentity = `${plan.primarySrc}|${media.streamUrl || ""}|${preferFullRes ? 1 : 0}|${forceOriginal ? 1 : 0}`;
 
+  const [stateIdentity, setStateIdentity] = useState(planIdentity);
   const [candidateIndex, setCandidateIndex] = useState(0);
   const [autoRetried, setAutoRetried] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState("");
   const [videoError, setVideoError] = useState(false);
   const [playing, setPlaying] = useState(autoPlayVideo);
   const retryTimerRef = useRef<number | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
   const keyedVideo = inlineVideo && Boolean(videoKey);
+
+  // 切图或切换「查看原图」当帧立刻按新计划从第 0 个候选开始，避免 1 帧旧索引串台。
+  const stateFresh = stateIdentity === planIdentity;
+  const effectiveCandidateIndex = stateFresh ? candidateIndex : 0;
+  const effectiveRetrying = stateFresh ? retrying : false;
+  const effectiveFailed = stateFresh ? failed : false;
+  const effectiveRetryNonce = stateFresh ? retryNonce : 0;
 
   useEffect(() => {
     if (retryTimerRef.current !== null) {
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
+    setStateIdentity(planIdentity);
     setCandidateIndex(0);
     setAutoRetried(false);
     setRetrying(false);
@@ -121,19 +139,52 @@ export function FeedMedia({
         retryTimerRef.current = null;
       }
     };
-  }, [thumbSrc, fullSrc, media.streamUrl, preferFullRes, autoPlayVideo]);
+  }, [planIdentity, autoPlayVideo]);
 
-  const coverSrc = imageCandidates[candidateIndex] || "";
+  const coverSrc = imageCandidates[effectiveCandidateIndex] || "";
+  const alreadyCached = Boolean(coverSrc && isImageLoaded(coverSrc));
+  const isTargetReady = Boolean(coverSrc) && (alreadyCached || loadedSrc === coverSrc);
+  const placeholderSrc = preferFullRes && plan.placeholderSrc && plan.placeholderSrc !== coverSrc
+    ? plan.placeholderSrc
+    : "";
   const classes = ["feed-media", className || ""].filter(Boolean).join(" ");
   const label = alt || media.alt || `${idolName} 的动态配图`;
 
+  // 若图片已在缓存中同步就绪（含预加载命中或浏览器 HTTP 缓存同步完成），立即通知外层。
+  useEffect(() => {
+    if (!coverSrc || isVideo || effectiveFailed || effectiveRetrying) {
+      return;
+    }
+    if (isTargetReady) {
+      onImageReady?.(coverSrc);
+      return;
+    }
+    const img = imageRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      markImageLoaded(coverSrc);
+      setLoadedSrc(coverSrc);
+      onImageReady?.(coverSrc);
+    }
+  }, [coverSrc, effectiveRetryNonce, isVideo, effectiveFailed, effectiveRetrying, isTargetReady, onImageReady]);
+
+  const handleImageLoad = () => {
+    if (!coverSrc) {
+      return;
+    }
+    markImageLoaded(coverSrc);
+    setLoadedSrc(coverSrc);
+    onImageReady?.(coverSrc);
+  };
+
   const handleImageError = () => {
-    // 优先切换备用地址（如缩略图降级/原图回退），再进行一次短暂自动重试。
-    if (candidateIndex + 1 < imageCandidates.length) {
-      setCandidateIndex((current) => current + 1);
+    // 优先切换备用地址（如原图回退到中大图/缩略图），再进行一次短暂自动重试。
+    if (effectiveCandidateIndex + 1 < imageCandidates.length) {
+      setStateIdentity(planIdentity);
+      setCandidateIndex(effectiveCandidateIndex + 1);
       return;
     }
     if (!autoRetried && imageCandidates.length > 0) {
+      setStateIdentity(planIdentity);
       setAutoRetried(true);
       setRetrying(true);
       retryTimerRef.current = window.setTimeout(() => {
@@ -143,6 +194,7 @@ export function FeedMedia({
       }, IMAGE_RETRY_DELAY_MS);
       return;
     }
+    setStateIdentity(planIdentity);
     setFailed(true);
   };
 
@@ -152,14 +204,16 @@ export function FeedMedia({
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
+    setStateIdentity(planIdentity);
     setCandidateIndex(0);
+    setAutoRetried(false);
     setFailed(false);
     setRetrying(false);
     setRetryNonce((value) => value + 1);
   };
 
   if (!isVideo) {
-    if (retrying) {
+    if (effectiveRetrying) {
       return (
         <span
           class={`${classes} is-fallback`}
@@ -174,7 +228,7 @@ export function FeedMedia({
       );
     }
 
-    if (!coverSrc || failed) {
+    if (!coverSrc || effectiveFailed) {
       if (interactive && imageCandidates.length > 0) {
         return (
           <button
@@ -204,17 +258,53 @@ export function FeedMedia({
       );
     }
 
-    const image = (
+    const image = preferFullRes ? (
+      <span class={`feed-media-progressive${isTargetReady ? " is-ready" : " is-loading"}`}>
+        {placeholderSrc && !isTargetReady ? (
+          <img
+            class={`${classes} is-placeholder`}
+            src={placeholderSrc}
+            alt=""
+            aria-hidden="true"
+            loading="eager"
+            decoding="sync"
+            referrerPolicy="no-referrer"
+            draggable={false}
+          />
+        ) : null}
+        <img
+          ref={imageRef}
+          key={`${coverSrc}#${effectiveRetryNonce}`}
+          class={`${classes} is-target${isTargetReady ? " is-ready" : " is-pending"}`}
+          src={coverSrc}
+          alt={label}
+          loading={eager ? "eager" : "lazy"}
+          fetchPriority={eager ? "high" : "low"}
+          decoding={alreadyCached ? "sync" : "async"}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onLoad={handleImageLoad}
+          onError={handleImageError}
+        />
+        {!isTargetReady && !placeholderSrc ? (
+          <span class="feed-media-loading-indicator" role="status" aria-label="图片加载中">
+            <span class="spinner" aria-hidden="true" />
+          </span>
+        ) : null}
+      </span>
+    ) : (
       <img
-        key={`${coverSrc}#${retryNonce}`}
+        ref={imageRef}
+        key={`${coverSrc}#${effectiveRetryNonce}`}
         class={classes}
         src={coverSrc}
         alt={label}
         loading={eager ? "eager" : "lazy"}
         fetchPriority={eager ? "high" : "low"}
-        decoding="async"
+        decoding={alreadyCached ? "sync" : "async"}
         referrerPolicy="no-referrer"
         draggable={false}
+        onLoad={handleImageLoad}
         onError={handleImageError}
       />
     );
@@ -246,18 +336,19 @@ export function FeedMedia({
   const videoClasses = ["feed-video", className || ""].filter(Boolean).join(" ");
 
   const cover = (
-    <span class={`feed-video-cover${coverSrc && !failed && !retrying ? "" : " is-fallback"}`}>
-      {coverSrc && !failed && !retrying ? (
+    <span class={`feed-video-cover${coverSrc && !effectiveFailed && !effectiveRetrying ? "" : " is-fallback"}`}>
+      {coverSrc && !effectiveFailed && !effectiveRetrying ? (
         <img
-          key={`${coverSrc}#${retryNonce}`}
+          key={`${coverSrc}#${effectiveRetryNonce}`}
           class="feed-video-poster"
           src={coverSrc}
           alt={label}
           loading={eager ? "eager" : "lazy"}
           fetchPriority={eager ? "high" : "low"}
-          decoding="async"
+          decoding={alreadyCached ? "sync" : "async"}
           referrerPolicy="no-referrer"
           draggable={false}
+          onLoad={handleImageLoad}
           onError={handleImageError}
         />
       ) : (
@@ -326,7 +417,7 @@ export function FeedMedia({
               playsInline
               preload="metadata"
               src={playableVideoSrc}
-              poster={coverSrc && !failed ? coverSrc : undefined}
+              poster={coverSrc && !effectiveFailed ? coverSrc : undefined}
               onError={() => setVideoError(true)}
             />
           )}

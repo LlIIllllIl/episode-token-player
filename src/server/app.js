@@ -92,7 +92,12 @@ function createApp(config, dependencies = {}) {
   // 图床防盗链需要服务端代取；签名密钥从 PLAYER_TOKEN 派生，不把口令写进图片 URL。
   const idolFeedMediaProxyService = dependencies.idolFeedMediaProxyService
     || (config.playerToken
-      ? createIdolFeedMediaProxyService({ secret: config.playerToken })
+      ? createIdolFeedMediaProxyService({
+        secret: config.playerToken,
+        diskCacheDir: config.idolFeedMediaCacheDir,
+        diskCacheMaxBytes: config.idolFeedMediaCacheMaxBytes,
+        diskCacheTtlMs: config.idolFeedMediaCacheTtlMs,
+      })
       : null);
   const idolFeedVideoProxyService = dependencies.idolFeedVideoProxyService
     || (idolFeedStore && config.playerToken

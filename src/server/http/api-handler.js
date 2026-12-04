@@ -386,7 +386,12 @@ function createApiHandler({
   // 图片代理走独立签名，不依赖 Bearer；无口令（单元测试）时不创建服务。
   const mediaProxyService = idolFeedMediaProxyService
     || (config.playerToken
-      ? createIdolFeedMediaProxyService({ secret: config.playerToken })
+      ? createIdolFeedMediaProxyService({
+        secret: config.playerToken,
+        diskCacheDir: config.idolFeedMediaCacheDir,
+        diskCacheMaxBytes: config.idolFeedMediaCacheMaxBytes,
+        diskCacheTtlMs: config.idolFeedMediaCacheTtlMs,
+      })
       : null);
   const videoProxyService = idolFeedVideoProxyService
     || (idolFeedStore && typeof idolFeedStore.getPost === "function" && config.playerToken
@@ -454,12 +459,13 @@ function createApiHandler({
           method: req.method,
         }, {
           signal: controller.signal,
+          ifNoneMatch: req.headers["if-none-match"] || "",
         });
         if (res.destroyed || res.writableEnded) {
           return;
         }
         res.writeHead(result.status, result.headers);
-        if (req.method === "HEAD" || !result.body) {
+        if (req.method === "HEAD" || result.status === 304 || !result.body) {
           res.end();
         } else {
           res.end(result.body);

@@ -1,4 +1,5 @@
 import { computed, effect, signal } from "@preact/signals";
+import { resetFeedMediaPreloadCache } from "../services/feedMediaPreload";
 import { readJson, STORAGE_KEYS, writeJson } from "../services/storage";
 import { openChatSheet } from "./chat";
 import { activeIdolId, findIdol } from "./idols";
@@ -502,6 +503,7 @@ export function resetFeed(): void {
   feedKeywordQuery.value = "";
   likedFeedIds.value = readLikedIds();
   activeFeedVideoKey.value = null;
+  resetFeedMediaPreloadCache();
 }
 
 registerSessionReset(resetFeed);

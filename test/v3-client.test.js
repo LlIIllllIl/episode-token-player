@@ -165,6 +165,7 @@ let urlUtils;
 let feedRichText;
 let routerStore;
 let episodeDisplay;
+let feedMediaPreload;
 
 function resetJournal() {
   journalStore.journalState.value = journalStore.normalizeJournalState({});
@@ -229,6 +230,7 @@ test.before(async () => {
   feedRichText = await server.ssrLoadModule("/services/feedRichText.ts");
   routerStore = await server.ssrLoadModule("/stores/router.ts");
   episodeDisplay = await server.ssrLoadModule("/utils/episodeDisplay.ts");
+  feedMediaPreload = await server.ssrLoadModule("/services/feedMediaPreload.ts");
 });
 
 test.after(async () => {
@@ -1585,4 +1587,120 @@ test("v3 动态流网络容错：订阅源拉取失败保留已有列表并可�
 
   const manageSource = read("components/feed/FeedManageSheet.tsx");
   assert.match(manageSource, /feedSourcesError\.value/);
+});
+
+test("v3 动态流大图看图：分级尺寸、缩略图无感占位、相邻预加载与按需原图", () => {
+  feedMediaPreload.resetFeedMediaPreloadCache();
+
+  const weiboPhoto = {
+    type: "image",
+    thumbUrl: "/api/idol-feed/media-proxy?url=orj480-1&sig=aaa",
+    mediumUrl: "/api/idol-feed/media-proxy?url=mw1024-1&sig=bbb",
+    url: "/api/idol-feed/media-proxy?url=mw2000-1&sig=ccc",
+  };
+
+  // 列表态优先缩略图，回退顺序 thumb -> medium -> full。
+  const cardPlan = feedMediaPreload.resolveFeedImagePlan(weiboPhoto, { preferFullRes: false });
+  assert.deepEqual(cardPlan.candidates, [weiboPhoto.thumbUrl, weiboPhoto.mediumUrl, weiboPhoto.url]);
+  assert.equal(cardPlan.placeholderSrc, "");
+
+  // 灯箱默认优先加载 mw1024 中大图；缩略图未加载过时不发冗余双请求占位。
+  const coldLightboxPlan = feedMediaPreload.resolveFeedImagePlan(weiboPhoto, { preferFullRes: true });
+  assert.deepEqual(coldLightboxPlan.candidates, [weiboPhoto.mediumUrl, weiboPhoto.url, weiboPhoto.thumbUrl]);
+  assert.equal(coldLightboxPlan.placeholderSrc, "", "未加载过缩略图时不得额外触发缩略图请求");
+  assert.equal(coldLightboxPlan.hasOriginalUpgrade, true);
+  assert.equal(coldLightboxPlan.usingOriginal, false);
+
+  // 缩略图已在列表载入后，灯箱切图立刻拿它做零开销底图占位。
+  feedMediaPreload.markImageLoaded(weiboPhoto.thumbUrl);
+  const warmThumbPlan = feedMediaPreload.resolveFeedImagePlan(weiboPhoto, { preferFullRes: true });
+  assert.equal(warmThumbPlan.placeholderSrc, weiboPhoto.thumbUrl);
+
+  // 点击「查看原图」时切向 mw2000，并保留已载入的 mw1024 做无缝底图。
+  feedMediaPreload.markImageLoaded(weiboPhoto.mediumUrl);
+  const originalPlan = feedMediaPreload.resolveFeedImagePlan(weiboPhoto, {
+    preferFullRes: true,
+    forceOriginal: true,
+  });
+  assert.deepEqual(originalPlan.candidates, [weiboPhoto.url, weiboPhoto.mediumUrl, weiboPhoto.thumbUrl]);
+  assert.equal(originalPlan.placeholderSrc, weiboPhoto.mediumUrl);
+  assert.equal(originalPlan.usingOriginal, true);
+
+  // 一旦原图在当前会话载入完成，后续再切回该图自动直出原图，不再回退中大图。
+  feedMediaPreload.markImageLoaded(weiboPhoto.url);
+  const revisitedPlan = feedMediaPreload.resolveFeedImagePlan(weiboPhoto, { preferFullRes: true });
+  assert.equal(revisitedPlan.primarySrc, weiboPhoto.url);
+  assert.equal(revisitedPlan.usingOriginal, true);
+
+  // 相邻索引计算：单图不预取、双图去重、多图按 next -> prev -> next2 顺序环绕。
+  assert.deepEqual(feedMediaPreload.getLightboxNeighborIndexes(1, 0, true), []);
+  assert.deepEqual(feedMediaPreload.getLightboxNeighborIndexes(2, 0, true), [1]);
+  assert.deepEqual(feedMediaPreload.getLightboxNeighborIndexes(5, 0, false), [1, 4]);
+  assert.deepEqual(feedMediaPreload.getLightboxNeighborIndexes(5, 0, true), [1, 4, 2]);
+  assert.deepEqual(feedMediaPreload.getLightboxNeighborIndexes(5, 4, true), [0, 3, 1]);
+
+  // 模拟浏览器 Image 构造函数，验证相邻预加载、已加载去重与 LRU 数量上限。
+  const originalImage = globalThis.Image;
+  const createdImages = [];
+  globalThis.Image = class FakeImage {
+    constructor() {
+      this.decoding = "";
+      this.referrerPolicy = "";
+      this.onload = null;
+      this.onerror = null;
+      this._src = "";
+      createdImages.push(this);
+    }
+    set src(value) {
+      this._src = value;
+    }
+    get src() {
+      return this._src;
+    }
+    decode() {
+      return Promise.resolve();
+    }
+  };
+  try {
+    feedMediaPreload.resetFeedMediaPreloadCache();
+    const gallery = [0, 1, 2, 3].map((idx) => ({
+      type: "image",
+      thumbUrl: `/thumb-${idx}.jpg`,
+      mediumUrl: `/medium-${idx}.jpg`,
+      url: `/full-${idx}.jpg`,
+    }));
+    const queued = feedMediaPreload.preloadFeedLightboxNeighbors(gallery, 0, { includeSecondNext: true });
+    assert.deepEqual(queued, ["/medium-1.jpg", "/medium-3.jpg", "/medium-2.jpg"]);
+    assert.deepEqual(createdImages.map((img) => img.src), ["/medium-1.jpg", "/medium-3.jpg", "/medium-2.jpg"]);
+    assert.equal(createdImages[0].referrerPolicy, "no-referrer");
+
+    // 触发 onload 后自动记为已加载；重复调用不重复建 Image。
+    createdImages[0].onload();
+    assert.equal(feedMediaPreload.isImageLoaded("/medium-1.jpg"), true);
+    feedMediaPreload.preloadFeedLightboxNeighbors(gallery, 0, { includeSecondNext: true });
+    assert.equal(createdImages.length, 3, "已在预加载队列中的图片不得重复请求");
+
+    // 超过 MAX_PRELOADED_IMAGES 时自动淘汰最旧引用，内存有界。
+    for (let i = 0; i < feedMediaPreload.MAX_PRELOADED_IMAGES + 6; i += 1) {
+      feedMediaPreload.preloadImage(`/extra-${i}.jpg`);
+    }
+    assert.equal(feedMediaPreload.getPreloadedImageCount(), feedMediaPreload.MAX_PRELOADED_IMAGES);
+  } finally {
+    globalThis.Image = originalImage;
+    feedMediaPreload.resetFeedMediaPreloadCache();
+  }
+
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+  const lightboxSource = read("components/feed/MediaLightbox.tsx");
+  assert.match(lightboxSource, /preloadFeedLightboxNeighbors/);
+  assert.match(lightboxSource, /查看原图/);
+  assert.match(lightboxSource, /forceOriginal/);
+
+  const mediaSource = read("components/feed/FeedMedia.tsx");
+  assert.match(mediaSource, /feed-media-progressive/);
+  assert.match(mediaSource, /markImageLoaded/);
+
+  const feedCss = read("styles/feed.css");
+  assert.match(feedCss, /\.feed-lightbox-stage\s+\.feed-media-progressive/);
+  assert.match(feedCss, /\.feed-lightbox-original/);
 });
