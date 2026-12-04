@@ -1,25 +1,32 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Maximize, Pause, PictureInPicture2, Play } from "lucide-preact";
+import { Maximize, Pause, PictureInPicture2, Play, Volume2, VolumeX } from "lucide-preact";
 import {
+  adjustPlayerVolume,
   canSeekPlayback,
   currentTime,
   duration,
   isBuffering,
+  isMuted,
   isPlaying,
   playbackRate,
   requestPlayerFullscreen,
   restorePlaybackRate,
   seekBySeconds,
   seekToSeconds,
+  setPlayerVolume,
   setTemporaryPlaybackRate,
+  toggleMute,
   togglePictureInPicture,
   togglePlayback,
+  volume,
 } from "../../stores/player";
+import { activeSheet } from "../../stores/sheets";
+import { hasOpenSheet } from "../primitives/BottomSheet";
 import { formatMediaTime } from "../../utils/time";
 
 type TapFeedback =
-  | { kind: "back" | "forward" }
-  | { kind: "boost" };
+  | { kind: "back" | "forward" | "boost" }
+  | { kind: "info"; label: string };
 
 const SYSTEM_EDGE_PX = 24;
 const LONG_PRESS_MS = 400;
@@ -29,6 +36,7 @@ const AUTO_HIDE_MS = 3_500;
 
 export function TheaterControlsOverlay() {
   const [visible, setVisible] = useState(true);
+  const [activityTick, setActivityTick] = useState(0);
   const [feedback, setFeedback] = useState<TapFeedback | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const [scrubValue, setScrubValue] = useState(0);
@@ -36,11 +44,14 @@ export function TheaterControlsOverlay() {
   const longPressTimer = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const lastTapAt = useRef(0);
+  const lastMouseMoveAt = useRef(0);
   const pointerStart = useRef<{ x: number; y: number; at: number } | null>(null);
   const longPressTriggered = useRef(false);
   const boosting = useRef(false);
 
   const playing = isPlaying.value;
+  const muted = isMuted.value;
+  const currentVolume = muted ? 0 : volume.value;
   const seekable = canSeekPlayback();
   const total = duration.value;
   const position = scrubbing ? scrubValue : currentTime.value;
@@ -80,15 +91,84 @@ export function TheaterControlsOverlay() {
   };
   const interact = () => {
     setVisible(true);
+    setActivityTick((value) => value + 1);
   };
 
   useEffect(() => {
-    if (!visible || !playing) {
+    if (!visible || !playing || scrubbing) {
       return undefined;
     }
     const timer = globalThis.setTimeout(() => setVisible(false), AUTO_HIDE_MS);
     return () => globalThis.clearTimeout(timer);
-  }, [visible, playing]);
+  }, [visible, playing, scrubbing, activityTick]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (activeSheet.value !== null || hasOpenSheet.value) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target
+        && (
+          target.tagName === "INPUT"
+          || target.tagName === "TEXTAREA"
+          || target.tagName === "SELECT"
+          || target.isContentEditable
+          || (target.tagName === "BUTTON" && event.key === " ")
+        )
+      ) {
+        return;
+      }
+      if (event.key === " " || event.key === "k" || event.key === "K") {
+        event.preventDefault();
+        interact();
+        togglePlayback();
+      } else if (event.key === "ArrowLeft") {
+        if (!canSeekPlayback()) {
+          return;
+        }
+        event.preventDefault();
+        interact();
+        if (seekBySeconds(-10)) {
+          showFeedback({ kind: "back" });
+        }
+      } else if (event.key === "ArrowRight") {
+        if (!canSeekPlayback()) {
+          return;
+        }
+        event.preventDefault();
+        interact();
+        if (seekBySeconds(10)) {
+          showFeedback({ kind: "forward" });
+        }
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        interact();
+        const next = adjustPlayerVolume(0.1);
+        showFeedback({ kind: "info", label: `音量 ${Math.round(next * 100)}%` });
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        interact();
+        const next = adjustPlayerVolume(-0.1);
+        showFeedback({ kind: "info", label: next === 0 ? "已静音" : `音量 ${Math.round(next * 100)}%` });
+      } else if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        interact();
+        const nowMuted = toggleMute();
+        showFeedback({ kind: "info", label: nowMuted ? "已静音" : `音量 ${Math.round(volume.value * 100)}%` });
+      } else if (event.key === "f" || event.key === "F") {
+        event.preventDefault();
+        interact();
+        requestPlayerFullscreen();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   useEffect(() => () => {
     clearSingleTap();
@@ -99,6 +179,21 @@ export function TheaterControlsOverlay() {
     endBoost();
   }, []);
 
+  const handleControlsMouseMove = () => {
+    const now = Date.now();
+    if (now - lastMouseMoveAt.current < 180) {
+      return;
+    }
+    lastMouseMoveAt.current = now;
+    interact();
+  };
+
+  const handleControlsMouseLeave = () => {
+    if (playing && !scrubbing) {
+      setVisible(false);
+    }
+  };
+
   const handlePointerDown = (event: PointerEvent) => {
     if (event.pointerType === "mouse" && event.button !== 0) {
       return;
@@ -107,14 +202,18 @@ export function TheaterControlsOverlay() {
       ? event.currentTarget.getBoundingClientRect()
       : null;
     // 左右各留 24px 给 iOS/Android 系统返回手势，绝不拦截边缘。
-    if (rect && (event.clientX - rect.left < SYSTEM_EDGE_PX || rect.right - event.clientX < SYSTEM_EDGE_PX)) {
+    if (
+      event.pointerType !== "mouse"
+      && rect
+      && (event.clientX - rect.left < SYSTEM_EDGE_PX || rect.right - event.clientX < SYSTEM_EDGE_PX)
+    ) {
       pointerStart.current = null;
       return;
     }
     pointerStart.current = { x: event.clientX, y: event.clientY, at: Date.now() };
     longPressTriggered.current = false;
     clearLongPress();
-    if (playing && seekable) {
+    if (event.pointerType !== "mouse" && playing && seekable) {
       longPressTimer.current = globalThis.setTimeout(() => {
         longPressTimer.current = null;
         longPressTriggered.current = true;
@@ -153,6 +252,23 @@ export function TheaterControlsOverlay() {
       return;
     }
     const now = Date.now();
+    if (event.pointerType === "mouse") {
+      if (now - lastTapAt.current <= DOUBLE_TAP_MS) {
+        clearSingleTap();
+        lastTapAt.current = 0;
+        interact();
+        requestPlayerFullscreen();
+        return;
+      }
+      lastTapAt.current = now;
+      clearSingleTap();
+      singleTapTimer.current = globalThis.setTimeout(() => {
+        singleTapTimer.current = null;
+        interact();
+        togglePlayback();
+      }, 210);
+      return;
+    }
     if (now - lastTapAt.current <= DOUBLE_TAP_MS) {
       clearSingleTap();
       lastTapAt.current = 0;
@@ -183,7 +299,11 @@ export function TheaterControlsOverlay() {
   };
 
   return (
-    <div class="theater-controls">
+    <div
+      class="theater-controls"
+      onMouseMove={handleControlsMouseMove}
+      onMouseLeave={handleControlsMouseLeave}
+    >
       <div
         class="theater-hit-area"
         aria-hidden="true"
@@ -195,7 +315,13 @@ export function TheaterControlsOverlay() {
 
       {feedback ? (
         <div class={`theater-tap-feedback is-${feedback.kind}`} role="status" aria-live="polite">
-          {feedback.kind === "boost" ? "2.0× 倍速播放中" : feedback.kind === "back" ? "« 10 秒" : "10 秒 »"}
+          {feedback.kind === "info"
+            ? feedback.label
+            : feedback.kind === "boost"
+              ? "2.0× 倍速播放中"
+              : feedback.kind === "back"
+                ? "« 10 秒"
+                : "10 秒 »"}
         </div>
       ) : null}
 
@@ -269,12 +395,52 @@ export function TheaterControlsOverlay() {
           </div>
 
           <div class="theater-control-row">
-            <span class="theater-rate-label">{rate}×</span>
+            <div class="theater-control-left">
+              <span class="theater-rate-label">{rate}×</span>
+              <div class="theater-volume">
+                <button
+                  type="button"
+                  class="theater-icon-btn theater-volume-btn"
+                  aria-label={muted ? "取消静音" : "静音"}
+                  title={muted ? "取消静音 (M)" : "静音 (M)"}
+                  onClick={() => {
+                    interact();
+                    toggleMute();
+                  }}
+                >
+                  {muted || currentVolume === 0 ? (
+                    <VolumeX size={18} strokeWidth={1.6} aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={18} strokeWidth={1.6} aria-hidden="true" />
+                  )}
+                </button>
+                <label class="theater-volume-slider">
+                  <span class="visually-hidden">音量</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={currentVolume}
+                    style={{ "--theater-volume": `${Math.round(currentVolume * 100)}%` } as Record<string, string>}
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      interact();
+                    }}
+                    onInput={(event) => {
+                      interact();
+                      setPlayerVolume(Number((event.currentTarget as HTMLInputElement).value));
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
             <div class="theater-control-actions">
               <button
                 type="button"
                 class="theater-icon-btn"
                 aria-label="画中画"
+                title="画中画"
                 onClick={() => {
                   interact();
                   togglePictureInPicture();
@@ -286,6 +452,7 @@ export function TheaterControlsOverlay() {
                 type="button"
                 class="theater-icon-btn"
                 aria-label="全屏播放"
+                title="全屏播放 (F)"
                 onClick={() => {
                   interact();
                   requestPlayerFullscreen();

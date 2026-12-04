@@ -2,7 +2,7 @@
 
 一个带口令门禁保护的个人追剧、多偶像动态聚合与应援互动全栈 Web 应用。
 
-项目前端采用 **Preact 11 + Signals + TypeScript + Vite 8** 构建（移动端优先单栏手账视觉，播放页在桌面端自动拓宽），后端基于零框架的 **Node.js 原生 HTTP 服务 + MySQL** 实现。服务端负责口令鉴权、多片源并行聚合搜剧、数据持久化、动态订阅同步、防盗链图床签名代理与 AI 应援对话流式转发；**所有视频流均由浏览器直连播放，服务端不中转视频流量**。
+项目前端采用 **Preact 11 + Signals + TypeScript + Vite 8** 构建（支持移动端手账视图与桌面/宽屏自适应布局，含顶栏导航、分栏动态流与双栏剧场播放器），后端基于零框架的 **Node.js 原生 HTTP 服务 + MySQL** 实现。服务端负责口令鉴权、多片源并行聚合搜剧、数据持久化、动态订阅同步、防盗链图床签名代理与 AI 应援对话流式转发；**视频流默认由浏览器直连播放，仅微博 RSS 视频经签名代理按需中转**。
 
 ---
 
@@ -33,7 +33,7 @@
 - **双模式对话**：支持与单角色对话或开启「双宝小剧场」，通过 SSE 流式返回回复与心跳保活。
 - **OpenAI Responses API 与工具调用**：对接 `POST {AI_BASE_URL}/responses`，默认启用 `web_search`（联网检索）、`image_generation`（画图）与 `drama_search`（站内搜剧，返回结果卡片并可一键跳回搜剧）。
 - **多模态与语音**：支持上传图片（客户端自动压缩至最长边 1568px / 1MB 以内）与基于浏览器 Web Speech API 的本地语音朗读。
-- **隐私边界**：对话上下文仅保存在浏览器内存中（刷新即清空）；后端仅将用户文本消息异步落库至 `chat_user_messages` 用于审计，不保存图片内容和模型回复。
+- **隐私边界**：对话上下文仅保存在浏览器内存中（刷新即清空）；后端会将本次新增的用户文本写入 `chat_user_messages` 用于审计（写入失败会中止本次对话），不保存图片内容和模型回复。
 
 ### 5. 主题系统与更新公告
 - **4 套 Era 主题**：内置**奶油手账**（`editorial`）、**樱粉漫画刊**（`romanova`）、**雾面黑胶**（`starlight`）、**午夜海盐**（`sanctuary`）四套完整配色与排版，支持纯净模式与主题控制台实时切换。
@@ -45,7 +45,7 @@
 
 | 层级 | 技术选型 | 说明 |
 | --- | --- | --- |
-| 前端应用 | Preact 11、@preact/signals、TypeScript、Vite 8 | 构建产物输出至 `dist/client/`，移动端优先 460px 框架，播放页宽屏自适应 |
+| 前端应用 | Preact 11、@preact/signals、TypeScript、Vite 8 | 构建产物输出至 `dist/client/`，响应式适配移动端手账与桌面宽屏（最大 1280px / 播放页 1480px 双栏剧场） |
 | 图标与播放 | `lucide-preact`、原生 `<video>`、`hls.js` 1.6.16 | `hls.js` 动态按需加载，不阻塞首屏；异常自动切源或降级 iframe |
 | 后端服务 | Node.js（>= 18，CommonJS 原生 `http` 模块） | 零外部 Web 框架，内置静态资源缓存、SSE 流式转发与优雅关闭 |
 | 数据存储 | MySQL（`mysql2/promise` 连接池） | 启动时自动建表与幂等补列，关键结构升级使用 MySQL 命名锁防并发冲突 |
@@ -123,12 +123,12 @@ FLUSH PRIVILEGES;
 | `vod_api_sources` / `vod_api_registry_meta` | 采集片源配置与元数据 |
 | `source_quality_metrics` / `source_quality_sessions` | 片源播放成功率、起播耗时统计与去重会话 |
 | `idols` | 多偶像档案配置 |
-| `idol_feed_posts` / `idol_feed_sources` | 偶像动态条目与 RSS/Atom/JSON 订阅源（含 `source_id` 级联关联） |
+| `idol_feed_posts` / `idol_feed_sources` | 偶像动态条目与 RSS/Atom/JSON 订阅源（动态通过 `source_id` 关联，删除源时级联清理） |
 | `chat_user_messages` | AI 聊天用户文本审计记录 |
 | `update_announcements` | 前端版本更新公告 |
 | `access_logs` | HTTP 访问日志（与 `logs/access.log` 双写） |
 
-> 如果是从不含进度字段的早期历史库升级，可先参考 [migrations/README.md](migrations/README.md) 执行幂等迁移脚本 `node --env-file=.runtime.env scripts/migrate-playback-progress.js`。
+> 如果是从不含进度字段的早期历史库升级，可先参考 [migrations/README.md](migrations/README.md) 执行幂等迁移脚本。Node.js 20.6+ 可直接使用 `node --env-file=.runtime.env scripts/migrate-playback-progress.js`；Node.js 18 需先导出 `MYSQL_*` 环境变量，再执行 `node scripts/migrate-playback-progress.js`。
 
 ### 4. 配置 `.runtime.env`
 
@@ -299,12 +299,12 @@ POST /api/chat                                                           # AI �
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PLAYER_TOKEN` | 无（**必填**） | 主站访问口令，同时作为内置图片代理签名派生密钥 |
+| `PLAYER_TOKEN` | 无（**必填**） | 主站访问口令，同时作为内置图片代理与微博视频代理的 HMAC 签名派生密钥 |
 | `HOST` | `0.0.0.0` | HTTP 服务监听地址 |
 | `PORT` | `3000` | HTTP 服务监听端口 |
 | `NODE_ENV` | `development` | 运行环境标识（`development` / `production`） |
 | `FRONTEND_MODE` | 自动 | 默认优先托管 `dist/client/`；设为 `legacy` 切回 `public/` |
-| `SHUTDOWN_TIMEOUT_MS` | `10000` | 收到 `SIGINT` / `SIGTERM` 后优雅停机的最大等待时间（ms） |
+| `SHUTDOWN_TIMEOUT_MS` | `5000` | 收到 `SIGINT` / `SIGTERM` 后优雅停机的最大等待时间（ms） |
 
 ### MySQL 数据库
 
@@ -415,7 +415,7 @@ WantedBy=multi-user.target
 
 ### 动态订阅源定时同步
 
-仓库内置 `deploy/systemd/episode-feed-sync.service` 与 `.timer`，由 `scripts/sync-idol-feed.sh` 每小时调用一次 `POST /api/idol-feed/sync`，同步所有已启用的订阅源。脚本会从 `.runtime.env` 读取 `PLAYER_TOKEN`、`HOST` 与 `PORT`，无需把口令写进 unit 文件。
+仓库内置 `deploy/systemd/episode-feed-sync.service` 与 `.timer`，由 `scripts/sync-idol-feed.sh` 每小时调用一次 `POST /api/idol-feed/sync`，同步所有已启用的订阅源。脚本所需 `PLAYER_TOKEN`、`HOST`、`PORT` 由 systemd 的 `EnvironmentFile` 从 `.runtime.env` 注入，无需把口令写进 unit 文件；本地手动执行时脚本会改用 `node` + 项目内 `dotenv` 读取 `.runtime.env`，不会把该文件当作 shell 脚本 `source`。Token 通过 `curl --config -`（stdin）传入，不会出现在进程 argv 中。
 
 ```bash
 sudo install -m 644 deploy/systemd/episode-feed-sync.service /etc/systemd/system/

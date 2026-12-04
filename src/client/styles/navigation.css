@@ -76,10 +76,20 @@
   white-space: nowrap;
 }
 
+.topbar-nav {
+  display: none;
+}
+
 .topbar-actions {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+.topbar-action-label,
+.topbar-era-dot,
+.topbar-mascot-badge {
+  display: none;
 }
 
 /* ---------- Main content ---------- */
@@ -366,5 +376,241 @@
   background: var(--status-ok);
   border: 2px solid var(--bg-surface-1);
   box-shadow: 0 0 8px color-mix(in srgb, var(--status-ok) 60%, transparent);
+}
+
+/* ---------- Phablet & Desktop Navigation ---------- */
+@media (min-width: 520px) and (max-width: 767px) {
+  .topbar,
+  .tabbar {
+    width: min(100%, 560px);
+  }
+
+  .companion-orb {
+    right: max(14px, calc((100vw - 560px) / 2 + 14px));
+  }
+}
+
+@media (min-width: 768px) {
+  .topbar {
+    left: 0;
+    transform: none;
+    width: 100%;
+    max-width: none;
+  }
+
+  .topbar-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+    width: 100%;
+    max-width: var(--desktop-max-width);
+    margin: 0 auto;
+    padding: 0 var(--space-6);
+  }
+
+  .brand-switch {
+    justify-self: start;
+    border-radius: var(--radius-pill);
+    padding: 4px 10px 4px 4px;
+    transition: background-color var(--dur-press) ease;
+  }
+
+  .brand-switch .brand-eyebrow {
+    max-width: 180px;
+  }
+
+  .topbar-nav {
+    justify-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-hairline);
+    background: color-mix(in srgb, var(--bg-surface-2) 66%, transparent);
+  }
+
+  .topbar-nav-item {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 0 15px;
+    border-radius: var(--radius-pill);
+    color: var(--ink-muted);
+    font-size: 13.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    transition: color var(--dur-press) ease, background-color var(--dur-press) ease, box-shadow var(--dur-press) ease;
+  }
+
+  .topbar-nav-item.is-active {
+    color: var(--ink-primary);
+    font-weight: 600;
+    background: var(--bg-surface-1);
+    box-shadow:
+      inset 0 0 0 1px var(--border-strong),
+      0 3px 10px rgba(0, 0, 0, 0.08);
+  }
+
+  .topbar-nav-item.is-active svg {
+    color: var(--accent-foil);
+  }
+
+  .topbar-actions {
+    justify-self: end;
+    gap: 8px;
+  }
+
+  .tabbar {
+    display: none;
+  }
+
+  .app-main {
+    padding-bottom: var(--space-8);
+  }
+
+  .view-container {
+    width: 100%;
+    max-width: var(--desktop-max-width);
+    margin: 0 auto;
+    padding: var(--space-6) var(--space-6) var(--space-8);
+    gap: var(--space-6);
+  }
+
+  .companion-orb {
+    right: 24px;
+    bottom: 24px;
+    width: 56px;
+    height: 56px;
+  }
+
+  .orb-mascot {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .topbar-inner {
+    padding: 0 var(--space-8);
+  }
+
+  .topbar-nav-item {
+    min-height: 40px;
+    padding: 0 18px;
+    font-size: 14px;
+  }
+
+  .topbar-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: auto;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-hairline);
+    background: color-mix(in srgb, var(--bg-surface-2) 68%, transparent);
+    color: var(--ink-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .topbar-action-label {
+    display: inline;
+  }
+
+  .topbar-action-btn.is-era .topbar-era-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-surface-1) 80%, transparent);
+  }
+
+  .topbar-action-btn.is-era .topbar-era-icon {
+    display: none;
+  }
+
+  .topbar-action-btn.is-chat:has(.topbar-mascot-badge) {
+    padding-left: 8px;
+  }
+
+  .topbar-action-btn.is-chat:has(.topbar-mascot-badge) .topbar-chat-icon {
+    display: none;
+  }
+
+  .topbar-mascot-badge {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-surface-1);
+    overflow: visible;
+  }
+
+  .topbar-mascot-badge img {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+  }
+
+  .topbar-mascot-online {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--status-ok);
+    border: 1.5px solid var(--bg-surface-1);
+  }
+
+  .view-container {
+    padding: var(--space-6) var(--space-8) 48px;
+  }
+
+  /* 桌面端顶栏已常驻带吉祥物徽章的 AI 搭子入口，隐藏右下角悬浮球以免遮挡卡片与星章。 */
+  .companion-orb {
+    display: none;
+  }
+}
+
+@media (hover: hover) {
+  .brand-switch:hover {
+    background: color-mix(in srgb, var(--ink-primary) 5%, transparent);
+  }
+
+  .topbar-nav-item:hover:not(.is-active) {
+    color: var(--ink-primary);
+    background: color-mix(in srgb, var(--ink-primary) 5%, transparent);
+  }
+
+  .topbar-action-btn:hover {
+    color: var(--ink-primary);
+    border-color: var(--border-strong);
+    background: var(--bg-surface-1);
+  }
+
+  .companion-orb:hover {
+    transform: translateY(-2px) scale(1.03);
+    border-color: color-mix(in srgb, var(--accent-foil) 56%, var(--border-strong));
+  }
+
+  .era-option:hover {
+    border-color: var(--border-strong);
+    background: color-mix(in srgb, var(--bg-surface-2) 70%, var(--bg-surface-1));
+  }
 }
 

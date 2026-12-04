@@ -51,6 +51,8 @@ export function PlatformFilterBar() {
               key={option.id}
               type="button"
               class={`feed-platform-chip is-${option.id}${active ? " is-active" : ""}`}
+              aria-label={option.label}
+              title={option.label}
               aria-pressed={active ? "true" : "false"}
               onClick={() => setFeedPlatformFilter(option.id)}
             >
@@ -59,7 +61,7 @@ export function PlatformFilterBar() {
                   ? <Sparkles size={14} strokeWidth={1.5} />
                   : <PlatformMark platform={option.id} size={14} />}
               </span>
-              {option.label}
+              <span class="feed-platform-label">{option.label}</span>
             </button>
           );
         })}

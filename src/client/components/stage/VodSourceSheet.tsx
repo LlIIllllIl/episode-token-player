@@ -146,6 +146,7 @@ export function VodSourceSheet() {
       subtitle="聚合影库线路、启停状态与公开演员搜索"
       onClose={closeVodSourceSheet}
       tall
+      class="vod-source-sheet"
     >
       {formOpen ? (
         <form class="vod-form" onSubmit={handleSubmit}>

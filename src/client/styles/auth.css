@@ -186,7 +186,7 @@
   opacity: 0.72;
 }
 
-@media (max-height: 720px) {
+@media (max-height: 720px) and (max-width: 899px) {
   .auth-gate-inner {
     gap: var(--space-4);
   }
@@ -207,5 +207,86 @@
   .auth-tagline,
   .auth-footer {
     display: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .auth-gate {
+    padding: var(--space-8);
+  }
+
+  .auth-gate-inner {
+    max-width: 920px;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 412px);
+    grid-template-areas:
+      "brand brand"
+      "hero pass"
+      "mascots pass"
+      "footer footer";
+    align-items: center;
+    column-gap: 56px;
+    row-gap: var(--space-5);
+    padding-top: 0;
+  }
+
+  .auth-brand {
+    grid-area: brand;
+  }
+
+  .auth-hero {
+    grid-area: hero;
+    justify-items: start;
+    text-align: left;
+    gap: 10px;
+    padding-top: 0;
+  }
+
+  .auth-title {
+    font-size: clamp(36px, 3.6vw, 48px);
+    letter-spacing: 0.06em;
+  }
+
+  .auth-subtitle {
+    font-size: 24px;
+  }
+
+  .auth-tagline {
+    font-size: 14px;
+  }
+
+  .auth-mascots {
+    grid-area: mascots;
+    justify-content: flex-start;
+    gap: 36px;
+    padding-block: var(--space-2);
+  }
+
+  .auth-mascot .mascot-medallion {
+    width: 94px;
+    height: 94px;
+  }
+
+  .auth-mascot figcaption strong {
+    font-size: 13px;
+  }
+
+  .auth-mascot figcaption span {
+    font-size: 11px;
+  }
+
+  .auth-pass {
+    grid-area: pass;
+    padding: var(--space-6);
+    gap: var(--space-4);
+  }
+
+  .auth-pass-label {
+    font-size: 11px;
+  }
+
+  .auth-footer {
+    grid-area: footer;
+    padding-top: var(--space-4);
+    font-size: 10.5px;
   }
 }

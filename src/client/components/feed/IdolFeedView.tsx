@@ -88,7 +88,7 @@ export function IdolFeedView() {
   };
 
   return (
-    <div class="view-container feed-view">
+    <div class={`view-container feed-view is-${viewMode}`}>
       <header class="feed-head">
         <div class="feed-head-copy">
           <p class="eyebrow feed-eyebrow">
@@ -136,82 +136,86 @@ export function IdolFeedView() {
         </div>
       </header>
 
-      <IdolFilterRail />
-      <PlatformFilterBar />
+      <aside class="feed-controls" aria-label="动态筛选">
+        <IdolFilterRail />
+        <PlatformFilterBar />
+      </aside>
 
-      {message.text ? (
-        <p class={`feed-message is-${message.tone || "warn"}`} role="status">
-          {message.text}
-        </p>
-      ) : null}
-
-      {loading && !loaded ? (
-        <FeedSkeletonList count={3} />
-      ) : posts.length === 0 ? (
-        <section class="feed-empty" aria-live="polite">
-          <span class="feed-empty-icon" aria-hidden="true">
-            <RadioTower size={28} strokeWidth={1.5} />
-          </span>
-          <strong>{emptyLibrary ? "动态流还是空的" : "这组筛选暂时没有匹配动态"}</strong>
-          <p>
-            {emptyLibrary
-              ? "添加一个 RSS / Atom / JSON 订阅源（支持 YouTube 官方 Feed 与 B站），同步后动态流就会亮起来。"
-              : "换个偶像、平台或关键词，或清除筛选后再看看。"}
+      <div class="feed-content">
+        {message.text ? (
+          <p class={`feed-message is-${message.tone || "warn"}`} role="status">
+            {message.text}
           </p>
-          <div class="feed-empty-actions">
-            {emptyLibrary ? null : (
-              <button type="button" class="btn btn-ghost" onClick={resetFilters}>
-                清除筛选
+        ) : null}
+
+        {loading && !loaded ? (
+          <FeedSkeletonList count={3} />
+        ) : posts.length === 0 ? (
+          <section class="feed-empty" aria-live="polite">
+            <span class="feed-empty-icon" aria-hidden="true">
+              <RadioTower size={28} strokeWidth={1.5} />
+            </span>
+            <strong>{emptyLibrary ? "动态流还是空的" : "这组筛选暂时没有匹配动态"}</strong>
+            <p>
+              {emptyLibrary
+                ? "添加一个 RSS / Atom / JSON 订阅源（支持 YouTube 官方 Feed 与 B站），同步后动态流就会亮起来。"
+                : "换个偶像、平台或关键词，或清除筛选后再看看。"}
+            </p>
+            <div class="feed-empty-actions">
+              {emptyLibrary ? null : (
+                <button type="button" class="btn btn-ghost" onClick={resetFilters}>
+                  清除筛选
+                </button>
+              )}
+              <button
+                type="button"
+                class="btn btn-primary"
+                onClick={() => openManage(emptyLibrary ? "add-source" : null)}
+              >
+                {emptyLibrary
+                  ? <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+                  : <Settings2 size={15} strokeWidth={1.5} aria-hidden="true" />}
+                {emptyLibrary ? "添加订阅源" : "管理动态"}
+              </button>
+            </div>
+          </section>
+        ) : viewMode === "timeline" ? (
+          <div class="feed-timeline">
+            {posts.map((post) => (
+              <FeedTimelineCard
+                key={post.id}
+                post={post}
+                onOpenMedia={(index) => setLightbox({ post, index })}
+              />
+            ))}
+          </div>
+        ) : (
+          <div class="feed-lookbook" aria-label="画报视图">
+            {posts.map((post) => (
+              <FeedLookbookCard
+                key={post.id}
+                post={post}
+                onOpen={() => setLightbox({ post, index: 0 })}
+              />
+            ))}
+          </div>
+        )}
+
+        {hasMore ? (
+          <div class="feed-load-more" ref={loadMoreSentinelRef}>
+            {loadingMore ? (
+              <span class="feed-load-more-status" role="status">
+                <span class="spinner" aria-hidden="true" />
+                正在加载更多动态…
+              </span>
+            ) : (
+              <button type="button" class="btn btn-ghost" onClick={() => loadMoreFeed()}>
+                加载更多动态
               </button>
             )}
-            <button
-              type="button"
-              class="btn btn-primary"
-              onClick={() => openManage(emptyLibrary ? "add-source" : null)}
-            >
-              {emptyLibrary
-                ? <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
-                : <Settings2 size={15} strokeWidth={1.5} aria-hidden="true" />}
-              {emptyLibrary ? "添加订阅源" : "管理动态"}
-            </button>
           </div>
-        </section>
-      ) : viewMode === "timeline" ? (
-        <div class="feed-timeline">
-          {posts.map((post) => (
-            <FeedTimelineCard
-              key={post.id}
-              post={post}
-              onOpenMedia={(index) => setLightbox({ post, index })}
-            />
-          ))}
-        </div>
-      ) : (
-        <div class="feed-lookbook" aria-label="画报视图">
-          {posts.map((post) => (
-            <FeedLookbookCard
-              key={post.id}
-              post={post}
-              onOpen={() => setLightbox({ post, index: 0 })}
-            />
-          ))}
-        </div>
-      )}
-
-      {hasMore ? (
-        <div class="feed-load-more" ref={loadMoreSentinelRef}>
-          {loadingMore ? (
-            <span class="feed-load-more-status" role="status">
-              <span class="spinner" aria-hidden="true" />
-              正在加载更多动态…
-            </span>
-          ) : (
-            <button type="button" class="btn btn-ghost" onClick={() => loadMoreFeed()}>
-              加载更多动态
-            </button>
-          )}
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       <FeedManageSheet
         open={manageOpen}

@@ -1442,3 +1442,43 @@ test("v3 动态流：多图失败占位卡保持画廊宽度与比例，不被�
   assert.ok(grid, "网格失败占位卡必须保持 1:1");
   assert.match(grid[1], /aspect-ratio:\s*1\s*\/\s*1/);
 });
+
+test("v3 宽屏桌面端适配：顶栏导航、剧场分栏、弹窗抽屉与音量状态", () => {
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+
+  const tokens = read("styles/tokens.css");
+  assert.match(tokens, /--desktop-max-width:\s*1280px/);
+  assert.match(tokens, /--player-max-width:\s*1480px/);
+
+  const topbar = read("components/layout/TopBar.tsx");
+  assert.match(topbar, /class="topbar-nav"/, "顶栏需提供桌面端主导航");
+  assert.match(topbar, /NAV_TABS/);
+
+  const navigation = read("styles/navigation.css");
+  assert.match(navigation, /@media\s*\(min-width:\s*768px\)/);
+  assert.match(navigation, /\.topbar-nav\s*\{[\s\S]*display:\s*inline-flex/);
+  assert.match(navigation, /\.tabbar\s*\{[\s\S]*display:\s*none/);
+
+  const primitives = read("styles/primitives.css");
+  assert.match(primitives, /@media\s*\(min-width:\s*768px\)[\s\S]*\.sheet-handle-area\s*\{\s*display:\s*none;/);
+
+  const chatCss = read("styles/chat.css");
+  assert.match(chatCss, /@media\s*\(min-width:\s*900px\)[\s\S]*\.sheet-layer:has\(\.mascot-chat-sheet\)/);
+
+  const feedCss = read("styles/feed.css");
+  assert.match(feedCss, /\.feed-view\.is-timeline[\s\S]*grid-template-columns:/);
+  assert.match(feedCss, /\.feed-lightbox-panel[\s\S]*grid-template-columns:/);
+
+  const playerView = read("components/player/PlayerView.tsx");
+  assert.match(playerView, /player-workspace/);
+  assert.match(playerView, /player-sidebar/);
+  assert.match(playerView, /player-layout-btn/);
+
+  const playerCss = read("styles/player.css");
+  assert.match(playerCss, /@media\s*\(min-width:\s*1080px\)[\s\S]*\.player-workspace/);
+  assert.match(playerCss, /\.player-workspace\.is-theater-wide/);
+
+  const playerStoreSource = read("stores/player.ts");
+  assert.match(playerStoreSource, /export function toggleMute\(/);
+  assert.match(playerStoreSource, /export function setPlayerVolume\(/);
+});

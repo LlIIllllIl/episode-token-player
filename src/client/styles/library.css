@@ -1171,3 +1171,214 @@
     padding-inline: 4px;
   }
 }
+
+@media (min-width: 600px) {
+  .watch-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (min-width: 768px) {
+  .library-view {
+    gap: var(--space-5);
+  }
+
+  .library-sub {
+    font-size: 13.5px;
+  }
+
+  .library-tabs {
+    top: calc(var(--topbar-height) + 10px);
+    display: inline-flex;
+    width: fit-content;
+    max-width: 100%;
+    gap: 4px;
+    padding: 5px;
+    border-radius: var(--radius-pill);
+  }
+
+  .library-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 0 18px;
+    border-radius: var(--radius-pill);
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: color var(--dur-press) ease, background var(--dur-press) ease;
+  }
+
+  .library-tab-count {
+    position: static;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    line-height: 18px;
+    font-size: 11px;
+  }
+
+  .library-status {
+    font-size: 13px;
+  }
+
+  .recent-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .recent-item {
+    transition: transform 180ms var(--ease-out), border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .recent-art {
+    width: 52px;
+    height: 68px;
+  }
+
+  .recent-copy strong {
+    font-size: 15px;
+  }
+
+  .recent-sub,
+  .recent-time {
+    font-size: 12px;
+  }
+
+  .watch-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .watch-card {
+    transition: transform 180ms var(--ease-out), border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .watch-card-copy {
+    padding: 11px 12px 13px;
+    gap: 4px;
+  }
+
+  .watch-card-copy strong {
+    font-size: 14px;
+  }
+
+  .watch-card-copy span {
+    font-size: 12px;
+  }
+
+  .saved-feed-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+
+  .saved-feed-card {
+    padding: 16px;
+    gap: 10px;
+  }
+
+  .saved-feed-author strong {
+    font-size: 13.5px;
+  }
+
+  .saved-feed-text {
+    font-size: 13px;
+  }
+}
+
+@media (min-width: 960px) {
+  .journal-panel {
+    grid-template-columns: minmax(328px, 376px) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 24px;
+    row-gap: 16px;
+  }
+
+  .journal-ticket-section,
+  .journal-empty {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    position: sticky;
+    top: calc(var(--topbar-height) + 76px);
+  }
+
+  .journal-stats,
+  .vault-wall,
+  .journal-manage {
+    grid-column: 2;
+    padding: 18px 20px;
+    gap: 12px;
+  }
+
+  .journal-numbers strong {
+    font-size: 26px;
+  }
+
+  .vault-badge-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .journal-manage-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .journal-manage-actions .btn {
+    font-size: 12.5px;
+    padding-inline: 12px;
+  }
+
+  .journal-manage-actions .btn-block {
+    grid-column: auto;
+  }
+}
+
+@media (min-width: 1180px) {
+  .recent-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .watch-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .saved-feed-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .vault-badge-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (hover: hover) {
+  .library-tab:hover:not(.is-active) {
+    color: var(--ink-primary);
+    background: color-mix(in srgb, var(--ink-primary) 5%, transparent);
+  }
+
+  .recent-item:hover,
+  .watch-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-card);
+  }
+
+  .recent-remove:hover:not(:disabled),
+  .watch-card-remove:hover:not(:disabled),
+  .saved-feed-remove:hover {
+    color: var(--status-danger);
+  }
+
+  .journal-pager-btn:hover:not(:disabled) {
+    color: var(--ink-primary);
+    border-color: var(--border-strong);
+  }
+}

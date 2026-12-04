@@ -84,7 +84,7 @@
   opacity: 0.22;
 }
 
-/* 桌面兜底：460px 星光移动剧场框 */
+/* 响应式舞台框：手机全宽、窄屏平板温和居中、桌面端无缝铺开 */
 .app-frame {
   position: relative;
   z-index: var(--z-content);
@@ -102,16 +102,25 @@
       radial-gradient(46% 50% at 82% 6%, var(--spotlight-right), transparent 70%),
       var(--bg-canvas);
   }
+}
 
+@media (min-width: 520px) and (max-width: 767px) {
   .app-frame {
-    max-width: var(--mobile-max-width);
+    max-width: 560px;
     border-inline: 1px solid var(--border-hairline);
-    box-shadow: 0 0 80px rgba(0, 0, 0, 0.45);
   }
 
   .app-frame.is-broad {
     max-width: none;
     border-inline: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  .app-frame {
+    max-width: none;
+    border-inline: 0;
+    box-shadow: none;
   }
 }
 

@@ -41,7 +41,7 @@ export function ContinueWatchingRail() {
         <RailSkeleton count={2} />
       ) : (
         <div class="scroll-row continue-rail">
-          {items.slice(0, 6).map((item) => {
+          {items.slice(0, 8).map((item) => {
             const percent = progressPercent(item.progressSeconds, item.durationSeconds);
             return (
               <button

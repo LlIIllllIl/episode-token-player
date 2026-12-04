@@ -155,6 +155,8 @@ export const isPlaying = signal(false);
 export const isBuffering = signal(false);
 export const canSeek = signal(false);
 export const playbackRate = signal(readPlaybackRate());
+export const isMuted = signal(false);
+export const volume = signal(1);
 export const playerReady = signal(false);
 export const playerError = signal("");
 export const switchingSourceId = signal("");
@@ -471,6 +473,7 @@ function unbindVideoEvents(video: HTMLVideoElement): void {
   video.removeEventListener("seeking", handleVideoSeeking);
   video.removeEventListener("seeked", handleVideoSeeked);
   video.removeEventListener("ended", handleVideoEnded);
+  video.removeEventListener("volumechange", handleVideoVolumeChange);
 }
 
 function bindVideoEvents(video: HTMLVideoElement): void {
@@ -484,6 +487,7 @@ function bindVideoEvents(video: HTMLVideoElement): void {
   video.addEventListener("seeking", handleVideoSeeking);
   video.addEventListener("seeked", handleVideoSeeked);
   video.addEventListener("ended", handleVideoEnded);
+  video.addEventListener("volumechange", handleVideoVolumeChange);
 }
 
 export function attachVideoElement(video: HTMLVideoElement): void {
@@ -492,6 +496,8 @@ export function attachVideoElement(video: HTMLVideoElement): void {
       unbindVideoEvents(videoElement);
     }
     videoElement = video;
+    video.volume = volume.value;
+    video.muted = isMuted.value;
     bindVideoEvents(video);
   }
   if (currentSession && surfaceMode.value === "video" && mediaEpoch.value !== attachedEpoch) {
@@ -764,6 +770,17 @@ function handleVideoEnded(): void {
     return;
   }
   handlePlaybackEnded();
+}
+
+function handleVideoVolumeChange(): void {
+  const video = videoElement;
+  if (!video) {
+    return;
+  }
+  isMuted.value = Boolean(video.muted || video.volume === 0);
+  if (Number.isFinite(video.volume)) {
+    volume.value = Math.min(1, Math.max(0, video.volume));
+  }
 }
 
 async function persistProgress({
@@ -1308,6 +1325,45 @@ export function restorePlaybackRate(): void {
   setTemporaryPlaybackRate(playbackRate.value);
 }
 
+export function setPlayerVolume(next: number): number {
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(next) ? next : 1));
+  volume.value = clamped;
+  isMuted.value = clamped === 0;
+  if (videoElement) {
+    try {
+      videoElement.volume = clamped;
+      videoElement.muted = clamped === 0;
+    } catch {
+      // 忽略受限设备音量写保护。
+    }
+  }
+  return clamped;
+}
+
+export function adjustPlayerVolume(delta: number): number {
+  const base = isMuted.value ? 0 : volume.value;
+  return setPlayerVolume(Math.round((base + delta) * 20) / 20);
+}
+
+export function toggleMute(): boolean {
+  const nextMuted = !isMuted.value;
+  isMuted.value = nextMuted;
+  if (!nextMuted && volume.value === 0) {
+    volume.value = 0.6;
+  }
+  if (videoElement) {
+    try {
+      if (!nextMuted && videoElement.volume === 0) {
+        videoElement.volume = volume.value;
+      }
+      videoElement.muted = nextMuted;
+    } catch {
+      // 忽略。
+    }
+  }
+  return nextMuted;
+}
+
 export function requestPlayerFullscreen(): void {
   const video = videoElement as (HTMLVideoElement & {
     webkitEnterFullscreen?: () => void;
@@ -1317,19 +1373,39 @@ export function requestPlayerFullscreen(): void {
     return;
   }
   try {
+    const doc = document as Document & {
+      fullscreenElement?: Element | null;
+      webkitFullscreenElement?: Element | null;
+      exitFullscreen?: () => Promise<void>;
+      webkitExitFullscreen?: () => void;
+    };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (typeof doc.exitFullscreen === "function") {
+        void doc.exitFullscreen().catch(() => undefined);
+      } else {
+        doc.webkitExitFullscreen?.();
+      }
+      return;
+    }
+    const container = video.parentElement;
+    if (document.fullscreenEnabled && container && typeof container.requestFullscreen === "function") {
+      void container.requestFullscreen().catch(() => {
+        if (typeof video.requestFullscreen === "function") {
+          void video.requestFullscreen().catch(() => {
+            setStatus("当前浏览器暂不允许全屏", "warn");
+          });
+        } else {
+          setStatus("当前浏览器暂不允许全屏", "warn");
+        }
+      });
+      return;
+    }
     if (typeof video.webkitEnterFullscreen === "function") {
       video.webkitEnterFullscreen();
       return;
     }
     if (typeof video.requestFullscreen === "function") {
       void video.requestFullscreen().catch(() => {
-        setStatus("当前浏览器暂不允许全屏", "warn");
-      });
-      return;
-    }
-    const container = video.parentElement;
-    if (container && typeof container.requestFullscreen === "function") {
-      void container.requestFullscreen().catch(() => {
         setStatus("当前浏览器暂不允许全屏", "warn");
       });
     }

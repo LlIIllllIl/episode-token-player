@@ -1,4 +1,4 @@
-import { useRef } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { ArrowRight, Search, SlidersHorizontal, X } from "lucide-preact";
 import {
   clearSearchHistory,
@@ -9,13 +9,34 @@ import {
   searchKeyword,
   searchViewActive,
 } from "../../stores/search";
+import { activeSheet } from "../../stores/sheets";
 import { openVodSourceSheet } from "../../stores/vodSources";
+import { hasOpenSheet } from "../primitives/BottomSheet";
 
 export function SpotlightSearchBar() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const keyword = searchKeyword.value;
   const history = searchHistory.value;
   const showHistory = !searchViewActive.value && history.length > 0;
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (activeSheet.value !== null || hasOpenSheet.value) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      event.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const submit = (term: string) => {
     searchKeyword.value = term;
@@ -69,7 +90,9 @@ export function SpotlightSearchBar() {
           >
             <X size={16} strokeWidth={1.6} aria-hidden="true" />
           </button>
-        ) : null}
+        ) : (
+          <kbd class="stage-search-kbd" aria-hidden="true">/</kbd>
+        )}
         <button
           type="button"
           class="icon-btn stage-search-vod"

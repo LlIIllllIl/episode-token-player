@@ -37,6 +37,10 @@
   --topbar-height: 56px;
   --tabbar-height: 64px;
   --mobile-max-width: 460px;
+  --desktop-max-width: 1280px;
+  --player-max-width: 1480px;
+  --sheet-desktop-width: 560px;
+  --sheet-desktop-wide: 700px;
   --touch-target: 44px;
 
   /* ---------- Z-Index ---------- */
@@ -197,4 +201,13 @@ body {
 ::selection {
   background: color-mix(in srgb, var(--accent-primary) 36%, transparent);
   color: var(--ink-primary);
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --topbar-height: 64px;
+    --text-hero: clamp(34px, 3vw, 42px);
+    --text-title-lg: 26px;
+    --text-title-md: 19px;
+  }
 }

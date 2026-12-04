@@ -27,6 +27,7 @@ export function ActionMenu({ open, title, subtitle, items, onClose }: ActionMenu
       subtitle={subtitle}
       onClose={onClose}
       tier="nested"
+      class="action-menu-sheet"
     >
       <div class="action-menu" role="menu" aria-label={title}>
         {items.map((item) => {

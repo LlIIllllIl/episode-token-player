@@ -10,6 +10,7 @@ export function ConfirmSheet() {
       open={pending.open}
       title={pending.title || "请确认"}
       tier="confirm"
+      class="confirm-sheet"
       onClose={() => resolveConfirm(false)}
       closeLabel="取消并关闭"
       footer={
