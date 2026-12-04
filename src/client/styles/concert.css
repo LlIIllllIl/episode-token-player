@@ -174,14 +174,6 @@
    Milestone Countdown
    ============================================================ */
 
-.milestone-head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 .milestone-rail {
   display: flex;
   gap: 9px;
@@ -246,6 +238,7 @@
 .milestone-card-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
   padding-right: 36px;
   color: var(--milestone-accent, var(--accent-foil));
@@ -370,6 +363,16 @@
 
 .milestone-add-form .feed-form-row {
   grid-template-columns: 1fr;
+}
+
+.milestone-add-form .field {
+  min-width: 0;
+}
+
+.milestone-add-form input[type="datetime-local"] {
+  min-width: 0;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
 .milestone-add-form .btn {
@@ -1989,7 +1992,7 @@
   }
 
   .milestone-add-form .feed-form-row {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   }
 
   .forge-era-rail,

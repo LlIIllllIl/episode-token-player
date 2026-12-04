@@ -356,6 +356,15 @@ function normalizeSavedFeedPosts(raw: unknown, now = Date.now()): SavedFeedPost[
   return posts.sort((left, right) => right.savedAt - left.savedAt);
 }
 
+function formatCustomMilestoneDate(targetAt: number): string {
+  const date = new Date(targetAt);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const base = `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
+  const hours = date.getHours();
+  const minutes = date.getMinutes();
+  return hours !== 0 || minutes !== 0 ? `${base} ${pad(hours)}:${pad(minutes)}` : base;
+}
+
 function normalizeCustomMilestones(raw: unknown): CustomMilestone[] {
   if (!Array.isArray(raw)) {
     return [];
@@ -370,7 +379,7 @@ function normalizeCustomMilestones(raw: unknown): CustomMilestone[] {
     if (!title || !targetAt) {
       continue;
     }
-    const dateText = cleanText(entry.dateText, 40) || new Date(targetAt).toLocaleDateString("zh-CN");
+    const dateText = cleanText(entry.dateText, 40) || formatCustomMilestoneDate(targetAt);
     milestones.push({
       id: cleanText(entry.id, 100) || `milestone-${targetAt}-${milestones.length}`,
       title,
@@ -455,7 +464,6 @@ export const ticketCount = computed(() => journalState.value.tickets.length);
 export const bookmarkCount = computed(() => journalState.value.bookmarks.length);
 export const savedFeedCount = computed(() => journalState.value.savedFeedPosts.length);
 export const customMilestones = computed(() => journalState.value.customMilestones);
-export const hiddenMilestoneIds = computed(() => journalState.value.hiddenMilestoneIds);
 export const gachaCardIds = computed(() => journalState.value.gachaCards);
 export const fanStats = computed(() => {
   const counts = journalState.value.treatCounts;
@@ -892,6 +900,7 @@ export function clearMyDanmaku(): number {
 export function addCustomMilestone(input: {
   title: string;
   targetAt: number;
+  dateText?: string;
   color?: string;
 }): CustomMilestone | null {
   const current = journalState.value;
@@ -902,14 +911,13 @@ export function addCustomMilestone(input: {
   const title = cleanText(input.title, 40);
   const targetAt = timestamp(input.targetAt, 0);
   if (!title || !targetAt) {
-    showToast("请填写站次名称和日期", "warn");
+    showToast("请填写站次名称和时间", "warn");
     return null;
   }
-  const date = new Date(targetAt);
   const milestone: CustomMilestone = {
     id: `milestone-${Date.now()}-${current.customMilestones.length}`,
     title,
-    dateText: `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}.${String(date.getDate()).padStart(2, "0")}`,
+    dateText: cleanText(input.dateText, 40) || formatCustomMilestoneDate(targetAt),
     targetAt,
     color: safeColor(input.color),
   };
@@ -928,30 +936,6 @@ export function removeCustomMilestone(id: string): void {
     return;
   }
   persistJournal({ ...current, customMilestones: next });
-}
-
-export function hideMilestone(id: string): void {
-  const cleanId = cleanText(id, 80);
-  if (!/^(?:birthday|event)-[a-z0-9_-]{1,64}$/i.test(cleanId)) {
-    return;
-  }
-  const current = journalState.value;
-  if (current.hiddenMilestoneIds.includes(cleanId)) {
-    return;
-  }
-  persistJournal({
-    ...current,
-    hiddenMilestoneIds: [...current.hiddenMilestoneIds, cleanId].slice(0, 64),
-  });
-}
-
-export function restoreHiddenMilestones(): void {
-  const current = journalState.value;
-  if (current.hiddenMilestoneIds.length === 0) {
-    return;
-  }
-  persistJournal({ ...current, hiddenMilestoneIds: [] });
-  showToast("已恢复内置星光倒计时", "ok", { durationMs: 1800 });
 }
 
 export function recordGachaCard(cardId: string): boolean {
