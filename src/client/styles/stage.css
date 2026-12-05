@@ -66,7 +66,17 @@
   z-index: 1;
   display: grid;
   justify-items: center;
+  gap: 5px;
   text-align: center;
+}
+
+.stage-hero-eyebrow {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  color: var(--accent-foil);
+  opacity: 0.92;
 }
 
 .stage-hero-title {
@@ -1220,7 +1230,12 @@
 
   .stage-hero-head {
     justify-items: start;
+    gap: 6px;
     text-align: left;
+  }
+
+  .stage-hero-eyebrow {
+    font-size: 11px;
   }
 
   .stage-hero-title {

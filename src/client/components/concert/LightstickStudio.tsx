@@ -1,5 +1,6 @@
 import { Flame, Maximize2, Sparkles } from "lucide-preact";
 import {
+  defaultLedSloganForMode,
   lightstickMode,
   lightstickPulse,
   openLedBanner,
@@ -7,7 +8,7 @@ import {
   tapLightstick,
 } from "../../stores/concert";
 import { journalState } from "../../stores/journal";
-import { primaryIdol } from "../../stores/idols";
+import { enabledIdols } from "../../stores/idols";
 import { Button } from "../primitives/Button";
 import type { LightstickMode } from "../../types";
 
@@ -25,7 +26,7 @@ export function LightstickStudio() {
   const pulse = lightstickPulse.value;
   const heat = journalState.value.heat;
   const active = MODES.find((entry) => entry.id === mode) || MODES[0];
-  const slogan = primaryIdol.value.supportSlogans[0] || "星光不负赶路人";
+  const slogan = defaultLedSloganForMode(mode, enabledIdols.value);
   const heatLit = heat >= HEAT_GOAL;
   const heatPercent = Math.min(100, Math.round((heat / HEAT_GOAL) * 100));
 

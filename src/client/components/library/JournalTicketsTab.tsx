@@ -214,7 +214,7 @@ export function JournalTicketsTab() {
             >
               <article class={`journal-ticket${ticketStyleClass(ticket)}`}>
                 <header class="journal-ticket-head">
-                  <span class="journal-ticket-brand">發發的放映室</span>
+                  <span class="journal-ticket-brand">發發的放映室 · SANCTUARY</span>
                   <span class="journal-ticket-serial numeric">{ticket.serial}</span>
                 </header>
 

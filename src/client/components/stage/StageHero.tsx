@@ -81,6 +81,7 @@ export function StageHero() {
   return (
     <section class="stage-hero starlight-card" aria-labelledby="stage-hero-title">
       <header class="stage-hero-head">
+        <p class="eyebrow stage-hero-eyebrow">ROMANOVA × SANCTUARY</p>
         <h1 id="stage-hero-title" class="type-hero stage-hero-title">忙忙碌碌寻宝藏</h1>
       </header>
 

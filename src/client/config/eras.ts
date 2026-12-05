@@ -29,9 +29,9 @@ export const ERAS: Record<EraId, EraDefinition> = {
   },
   sanctuary: {
     id: "sanctuary",
-    name: "午夜海盐",
-    englishName: "CYANOTYPE",
-    tagline: "蓝晒深夜与海盐冰蓝",
+    name: "圣所星海",
+    englishName: "SANCTUARY · JJ20",
+    tagline: "圣所蓝晒与星海冰蓝",
     themeColor: "#0F1622",
     swatch: "#7EB6EC",
   },

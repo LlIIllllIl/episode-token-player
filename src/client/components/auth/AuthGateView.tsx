@@ -56,6 +56,7 @@ export function AuthGateView() {
         </button>
 
         <header class="auth-hero">
+          <p class="eyebrow auth-eyebrow">STARLIGHT SANCTUARY</p>
           <h1 class="type-hero auth-title">發發的放映室</h1>
         </header>
 
@@ -77,6 +78,9 @@ export function AuthGateView() {
               </span>
               <figcaption>
                 <strong>{idol.mascotName}</strong>
+                {idol.theme.eraName ? (
+                  <span class="auth-mascot-era">{idol.theme.eraName}</span>
+                ) : null}
               </figcaption>
             </figure>
           ))}
@@ -130,6 +134,10 @@ export function AuthGateView() {
             </p>
           </div>
         </form>
+
+        <p class="eyebrow auth-footer">
+          SANCTUARY · PRIVATE SCREENING ROOM
+        </p>
       </div>
     </div>
   );

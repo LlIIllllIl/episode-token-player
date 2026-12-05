@@ -40,6 +40,12 @@ export type LedColor = "pink" | "purple" | "gold" | "gradient";
 export type LedSpeed = "slow" | "normal" | "fast" | "still";
 export type LyricFilter = "mixed" | "sulong" | "pangbao";
 
+export interface LedSloganOption {
+  text: string;
+  idolId: string;
+  accentColor: string;
+}
+
 export const concertTab = signal<ConcertTab>("live");
 export const milestoneNow = signal<number>(Date.now());
 export const lightstickMode = signal<LightstickMode>("volt");
@@ -195,8 +201,61 @@ export function tapLightstick(): void {
   sound.sparkle();
 }
 
+export function ledBannerSlogansForIdols(
+  list: IdolProfile[] = enabledIdols.value,
+  maxCount = 8,
+): LedSloganOption[] {
+  const items: LedSloganOption[] = [];
+  const seen = new Set<string>();
+  const buckets = list.map((idol) => ({
+    idolId: idol.id,
+    accentColor: idol.theme.accentColor,
+    slogans: idol.supportSlogans.map((entry) => entry.trim()).filter(Boolean),
+  }));
+  const maxRounds = buckets.reduce((max, bucket) => Math.max(max, bucket.slogans.length), 0);
+  for (let round = 0; round < maxRounds && items.length < maxCount; round += 1) {
+    for (const bucket of buckets) {
+      if (items.length >= maxCount) {
+        break;
+      }
+      const text = bucket.slogans[round];
+      if (!text || seen.has(text)) {
+        continue;
+      }
+      seen.add(text);
+      items.push({ text, idolId: bucket.idolId, accentColor: bucket.accentColor });
+    }
+  }
+  return items;
+}
+
+export function defaultLedSloganForMode(
+  mode: LightstickMode,
+  list: IdolProfile[] = enabledIdols.value,
+): string {
+  const fallback = list[0]?.supportSlogans[0] || primaryIdol.value.supportSlogans[0] || "星光不负赶路人";
+  if (mode === "sanctuary") {
+    const sanctuaryIdol = list.find((idol) => idol.id === "pangbao" || idol.theme.eraId === "sanctuary");
+    return sanctuaryIdol?.supportSlogans[0] || "林俊杰 JJ20 圣所";
+  }
+  if (mode === "volt") {
+    const voltIdol = list.find((idol) => idol.id === "sulong" || idol.theme.eraId === "romanova");
+    return voltIdol?.supportSlogans[0] || fallback;
+  }
+  if (mode === "duo") {
+    for (const idol of list) {
+      const joint = idol.supportSlogans.find((slogan) => /双担|×/.test(slogan));
+      if (joint) {
+        return joint;
+      }
+    }
+    return "0917 × 0327 双担永恒";
+  }
+  return fallback;
+}
+
 export function openLedBanner(text?: string): void {
-  const fallback = primaryIdol.value.supportSlogans[0] || "星光不负赶路人";
+  const fallback = defaultLedSloganForMode(lightstickMode.value);
   ledText.value = String(text || ledText.value || fallback).slice(0, 24);
   ledRotated.value = false;
   ledOpen.value = true;
@@ -414,15 +473,32 @@ export function setForgeNickname(text: string): void {
   forgeNickname.value = String(text || "").replace(/\s+/g, " ").trim().slice(0, 16);
 }
 
+export function defaultForgeTaglineForIdols(selectedIdols: IdolProfile[]): string {
+  const list = selectedIdols.length > 0 ? selectedIdols : [primaryIdol.value];
+  if (list.length === 1) {
+    const single = list[0];
+    return single.theme.eraName || single.nextEventLabel || `${single.name} · 星光盛典`;
+  }
+  const hasRomanova = list.some((idol) => idol.id === "sulong" || idol.theme.eraId === "romanova");
+  const hasSanctuary = list.some((idol) => idol.id === "pangbao" || idol.theme.eraId === "sanctuary");
+  if (hasRomanova && hasSanctuary) {
+    return "罗曼城 × 圣所 · 星光盛典";
+  }
+  const labels = list
+    .map((idol) => idol.theme.eraName || idol.name)
+    .filter(Boolean);
+  return labels.join(" × ").slice(0, 24) || `${primaryIdol.value.theme.eraName} · 星光盛典`;
+}
+
 export function buildForgeTicket(): FanTicket {
   const selected = forgeIdolIds.value
     .map((id) => findIdol(id))
     .filter((idol): idol is IdolProfile => Boolean(idol));
   const idols = selected.length > 0 ? selected : [primaryIdol.value];
   const names = idols.map((idol) => idol.name).join(" × ");
-  const title = forgeTagline.value || `${primaryIdol.value.theme.eraName} · 星光盛典`;
+  const title = forgeTagline.value || defaultForgeTaglineForIdols(idols);
   const holder = forgeNickname.value || "發發";
-  const mood: FanMood = primaryIdol.value.id === "pangbao" ? "coffee" : "volt";
+  const mood: FanMood = idols.length === 1 && idols[0].id === "pangbao" ? "coffee" : "volt";
   return {
     id: `concert-${forgeSerial.value}`,
     detailUrl: `concert://gala/${forgeSerial.value}`,

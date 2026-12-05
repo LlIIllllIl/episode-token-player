@@ -6,6 +6,7 @@ import { enabledIdols, findIdol, primaryIdol } from "../../stores/idols";
 import { nickname } from "../../stores/era";
 import {
   buildForgeTicket,
+  defaultForgeTaglineForIdols,
   forgeGenerating,
   forgeIdolIds,
   forgeKeep,
@@ -35,6 +36,7 @@ export function ConcertTicketForge() {
   const era = ERAS[forgeStyle.value];
   const serial = forgeSerial.value;
   const ticket = buildForgeTicket();
+  const defaultTagline = defaultForgeTaglineForIdols(ticketIdols);
 
   useEffect(() => {
     if (!forgeNickname.value) {
@@ -58,7 +60,7 @@ export function ConcertTicketForge() {
           <header class="forge-ticket-head">
             <span class="forge-ticket-brand">
               <Ticket size={15} strokeWidth={1.5} aria-hidden="true" />
-              {era.name}
+              <span>SANCTUARY · {era.name}</span>
             </span>
             <span class="forge-ticket-serial numeric">{serial}</span>
           </header>
@@ -176,7 +178,7 @@ export function ConcertTicketForge() {
             class="input"
             value={forgeTagline.value}
             maxLength={24}
-            placeholder={primaryIdol.value.theme.eraName}
+            placeholder={defaultTagline}
             onInput={(event) => setForgeTagline((event.currentTarget as HTMLInputElement).value)}
           />
         </label>

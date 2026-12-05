@@ -57,6 +57,10 @@
   white-space: nowrap;
 }
 
+.brand-switch .brand-badge {
+  display: none;
+}
+
 .topbar-nav {
   display: none;
 }
@@ -253,9 +257,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 58px;
-  padding: 12px 28px 12px 14px;
+  gap: 9px;
+  min-height: 62px;
+  padding: 11px 24px 11px 13px;
   text-align: left;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-hairline);
@@ -291,6 +295,7 @@
 }
 
 .era-option[data-era-preview="editorial"] .era-name { color: #2a242b; }
+.era-option[data-era-preview="editorial"] .era-en { color: rgba(42, 36, 43, 0.58); }
 
 .era-option[data-era-preview="romanova"] {
   background: #fff7f8;
@@ -298,6 +303,7 @@
 }
 
 .era-option[data-era-preview="romanova"] .era-name { color: #2f1f26; }
+.era-option[data-era-preview="romanova"] .era-en { color: rgba(47, 31, 38, 0.58); }
 
 .era-option[data-era-preview="starlight"] {
   background: linear-gradient(155deg, #211f30, #14151e);
@@ -305,6 +311,7 @@
 }
 
 .era-option[data-era-preview="starlight"] .era-name { color: #f4f0ea; }
+.era-option[data-era-preview="starlight"] .era-en { color: rgba(244, 240, 234, 0.62); }
 
 .era-option[data-era-preview="sanctuary"] {
   background: linear-gradient(155deg, #19263a, #0f1622);
@@ -312,6 +319,13 @@
 }
 
 .era-option[data-era-preview="sanctuary"] .era-name { color: #eef3fa; }
+.era-option[data-era-preview="sanctuary"] .era-en { color: rgba(238, 243, 250, 0.66); }
+
+.era-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
 
 .era-option .era-name {
   min-width: 0;
@@ -321,7 +335,21 @@
   font-family: var(--font-display);
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--ink-primary);
+}
+
+.era-option .era-en {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  text-transform: uppercase;
 }
 
 .era-option[aria-pressed="true"] {
@@ -534,6 +562,22 @@
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     gap: var(--space-4);
     padding: 0 var(--space-8);
+  }
+
+  .brand-switch .brand-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid color-mix(in srgb, var(--accent-foil) 34%, var(--border-hairline));
+    background: color-mix(in srgb, var(--accent-foil) 10%, transparent);
+    color: var(--accent-foil);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    line-height: 1.25;
+    white-space: nowrap;
   }
 
   .topbar-nav {

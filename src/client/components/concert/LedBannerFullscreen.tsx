@@ -2,9 +2,10 @@ import { createPortal } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Maximize2, RotateCw, X } from "lucide-preact";
 import { acquireScrollLock } from "../../services/scrollLock";
-import { primaryIdol } from "../../stores/idols";
+import { enabledIdols } from "../../stores/idols";
 import {
   closeLedBanner,
+  ledBannerSlogansForIdols,
   ledColor,
   ledOpen,
   ledRotated,
@@ -42,7 +43,7 @@ export function LedBannerFullscreen() {
   const speed = ledSpeed.value;
   const rotated = ledRotated.value;
   const [controlsVisible, setControlsVisible] = useState(true);
-  const slogans = primaryIdol.value.supportSlogans.slice(0, 4);
+  const slogans = ledBannerSlogansForIdols(enabledIdols.value);
 
   useEffect(() => {
     if (!open) {
@@ -123,14 +124,19 @@ export function LedBannerFullscreen() {
 
           {slogans.length > 0 ? (
             <div class="led-slogan-row" role="group" aria-label="预置应援口号">
-              {slogans.map((slogan) => (
+              {slogans.map((item) => (
                 <button
-                  key={slogan}
+                  key={`${item.idolId}-${item.text}`}
                   type="button"
-                  class={`led-slogan-chip${text === slogan ? " is-active" : ""}`}
-                  onClick={() => { ledText.value = slogan; }}
+                  class={`led-slogan-chip${text === item.text ? " is-active" : ""}`}
+                  onClick={() => { ledText.value = item.text; }}
                 >
-                  {slogan}
+                  <span
+                    class="led-slogan-dot"
+                    style={{ background: item.accentColor }}
+                    aria-hidden="true"
+                  />
+                  <span>{item.text}</span>
                 </button>
               ))}
             </div>

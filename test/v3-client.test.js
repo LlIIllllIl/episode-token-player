@@ -1685,3 +1685,59 @@ test("v3 动态流大图看图：点开自动加载原图、缩略图无感占�
   assert.match(feedCss, /\.feed-lightbox-stage\s+\.feed-media-progressive/);
   assert.doesNotMatch(feedCss, /\.feed-lightbox-original/);
 });
+
+test("v3 圣所 / SANCTUARY 文案、主题与双担灯牌/电子票联动", () => {
+  idolsStore.resetIdols();
+  const sanctuaryEra = eraStore.eraOptions.find((item) => item.id === "sanctuary");
+  assert.ok(sanctuaryEra, "应存在 sanctuary Era 主题");
+  assert.equal(sanctuaryEra.name, "圣所星海");
+  assert.equal(sanctuaryEra.englishName, "SANCTUARY · JJ20");
+
+  // 灯牌预置口号应交替聚合双担口号，避免只展示首位偶像而埋没圣所文案。
+  const slogans = concertStore.ledBannerSlogansForIdols();
+  assert.ok(slogans.length >= 4);
+  assert.equal(slogans[0].idolId, "sulong");
+  assert.equal(slogans[1].idolId, "pangbao");
+  assert.match(slogans[1].text, /圣所/);
+  assert.equal(new Set(slogans.map((item) => item.text)).size, slogans.length);
+
+  // 荧光棒不同模式打开全屏灯牌时应带入对应口号。
+  assert.match(concertStore.defaultLedSloganForMode("volt"), /十万伏特/);
+  assert.match(concertStore.defaultLedSloganForMode("sanctuary"), /圣所/);
+  assert.match(concertStore.defaultLedSloganForMode("duo"), /双担|×/);
+
+  // 3D 烫金电子票默认巡演主题随勾选偶像动态切换。
+  const prevForgeIds = [...concertStore.forgeIdolIds.value];
+  const prevForgeTagline = concertStore.forgeTagline.value;
+  try {
+    concertStore.forgeTagline.value = "";
+    concertStore.forgeIdolIds.value = ["sulong", "pangbao"];
+    const dualTicket = concertStore.buildForgeTicket();
+    assert.equal(dualTicket.episodeTitle, "罗曼城 × 圣所 · 星光盛典");
+
+    concertStore.forgeIdolIds.value = ["pangbao"];
+    const pangbaoTicket = concertStore.buildForgeTicket();
+    assert.equal(pangbaoTicket.episodeTitle, "圣所 · JJ20");
+    assert.equal(pangbaoTicket.mood, "coffee");
+
+    concertStore.forgeIdolIds.value = ["sulong"];
+    const sulongTicket = concertStore.buildForgeTicket();
+    assert.equal(sulongTicket.episodeTitle, "十万伏特 · 罗曼城");
+    assert.equal(sulongTicket.mood, "volt");
+  } finally {
+    concertStore.forgeIdolIds.value = prevForgeIds;
+    concertStore.forgeTagline.value = prevForgeTagline;
+  }
+
+  // 核验门面、顶栏、控台与票根组件的圣所 / SANCTUARY 文案落位。
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+  assert.match(read("components/auth/AuthGateView.tsx"), /STARLIGHT SANCTUARY/);
+  assert.match(read("components/auth/AuthGateView.tsx"), /idol\.theme\.eraName/);
+  assert.match(read("components/auth/AuthGateView.tsx"), /SANCTUARY · PRIVATE SCREENING ROOM/);
+  assert.match(read("components/auth/BootGateView.tsx"), />SANCTUARY</);
+  assert.match(read("components/stage/StageHero.tsx"), /ROMANOVA × SANCTUARY/);
+  assert.match(read("components/layout/TopBar.tsx"), /class="brand-badge"[^>]*>SANCTUARY</);
+  assert.match(read("components/layout/EraConsoleSheet.tsx"), /class="era-en"/);
+  assert.match(read("components/concert/ConcertTicketForge.tsx"), /SANCTUARY · \{era\.name\}/);
+  assert.match(read("components/library/JournalTicketsTab.tsx"), /發發的放映室 · SANCTUARY/);
+});

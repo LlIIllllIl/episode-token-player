@@ -126,7 +126,10 @@ export function EraConsoleSheet() {
                   onClick={() => handleEraChange(option.id)}
                 >
                   <span class="era-swatch-dot" aria-hidden="true" />
-                  <span class="era-name">{option.name}</span>
+                  <span class="era-copy">
+                    <span class="era-name">{option.name}</span>
+                    <span class="era-en">{option.englishName}</span>
+                  </span>
                 </button>
               );
             })}

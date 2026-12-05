@@ -30,6 +30,7 @@ export function TopBar() {
         >
           <StarlightMark size={20} class="brand-mark" />
           <span class="brand-name">發發的放映室</span>
+          <span class="brand-badge" aria-hidden="true">SANCTUARY</span>
           <ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />
         </button>
 
