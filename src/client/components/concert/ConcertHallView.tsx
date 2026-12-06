@@ -2,7 +2,7 @@ import { useEffect } from "preact/hooks";
 import { KeyRound, Sparkles } from "lucide-preact";
 import "../../styles/concert.css";
 import { BADGE_DEFINITIONS } from "../../config/fanContent";
-import { LightstickIcon } from "../icons";
+import { BlindBoxIcon, LightstickIcon } from "../icons";
 import { unlockedBadgeIds } from "../../stores/journal";
 import {
   concertTab,
@@ -17,6 +17,8 @@ import { LedBannerFullscreen } from "./LedBannerFullscreen";
 import { ConcertTicketForge } from "./ConcertTicketForge";
 import { DailyOracleCard } from "./DailyOracleCard";
 import { LyricChallengeGame } from "./LyricChallengeGame";
+import { BlindBoxGachaMachine } from "./BlindBoxGachaMachine";
+import { PhotocardBinder } from "./PhotocardBinder";
 
 export function ConcertHallView() {
   const tab = concertTab.value;
@@ -55,8 +57,20 @@ export function ConcertHallView() {
           class={`concert-tab${tab === "live" ? " is-active" : ""}`}
           onClick={() => setConcertTab("live")}
         >
-          <LightstickIcon size={17} strokeWidth={1.5} aria-hidden="true" />
+          <LightstickIcon size={16} strokeWidth={1.5} aria-hidden="true" />
           演唱会现场
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="concert-tab-gacha"
+          aria-selected={tab === "gacha" ? "true" : "false"}
+          aria-controls="concert-panel-gacha"
+          class={`concert-tab${tab === "gacha" ? " is-active" : ""}`}
+          onClick={() => setConcertTab("gacha")}
+        >
+          <BlindBoxIcon size={16} strokeWidth={1.6} aria-hidden="true" />
+          盲盒小卡
         </button>
         <button
           type="button"
@@ -67,7 +81,7 @@ export function ConcertHallView() {
           class={`concert-tab${tab === "arcade" ? " is-active" : ""}`}
           onClick={() => setConcertTab("arcade")}
         >
-          <Sparkles size={17} strokeWidth={1.5} aria-hidden="true" />
+          <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
           星光游乐厅
         </button>
       </div>
@@ -83,6 +97,11 @@ export function ConcertHallView() {
             <MilestoneCountdown />
             <LightstickStudio />
             <ConcertTicketForge />
+          </div>
+        ) : tab === "gacha" ? (
+          <div class="concert-gacha-grid">
+            <BlindBoxGachaMachine />
+            <PhotocardBinder />
           </div>
         ) : (
           <div class="concert-arcade-grid">

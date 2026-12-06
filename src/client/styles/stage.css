@@ -19,12 +19,13 @@
   min-width: 0;
 }
 
-/* ---------- Hero 舞台 ---------- */
+/* ---------- Hero 亚克力双宝立牌展示台 ---------- */
 .stage-hero {
+  --sheen-x: 34%;
   position: relative;
   display: grid;
   gap: 12px;
-  padding: 18px var(--space-4) 14px;
+  padding: 16px var(--space-4) 14px;
   overflow: hidden;
   border-color: var(--border-strong);
   background:
@@ -61,28 +62,95 @@
   box-shadow: var(--shadow-card);
 }
 
+/* 3 种可切换陈列微场景 */
+.stage-hero.is-scene-gingham {
+  background-color: var(--bg-surface-1);
+  background-image:
+    linear-gradient(90deg, color-mix(in srgb, var(--accent-primary) 7%, transparent) 50%, transparent 50%),
+    linear-gradient(color-mix(in srgb, var(--accent-secondary) 7%, transparent) 50%, transparent 50%);
+  background-size: 22px 22px;
+}
+
+.stage-hero.is-scene-nightlamp {
+  background:
+    radial-gradient(72% 58% at 24% 26%, rgba(240, 90, 151, 0.28), transparent 68%),
+    radial-gradient(72% 58% at 78% 26%, rgba(166, 130, 245, 0.28), transparent 68%),
+    linear-gradient(180deg, #1b132e 0%, #100c1c 100%);
+  border-color: rgba(232, 201, 136, 0.36);
+}
+
+.stage-hero.is-scene-nightlamp .stage-hero-title {
+  color: var(--stage-ink-primary);
+}
+
+.stage-hero.is-scene-nightlamp .stage-hero-eyebrow {
+  color: var(--stage-accent-foil);
+}
+
+.stage-hero.is-scene-nightlamp .standee-scene-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--stage-ink-primary);
+}
+
+.stage-hero-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
 .stage-hero-head {
   position: relative;
   z-index: 1;
   display: grid;
-  justify-items: center;
-  gap: 5px;
-  text-align: center;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
 }
 
 .stage-hero-eyebrow {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.2em;
+  font-size: 10px;
+  letter-spacing: 0.18em;
   color: var(--accent-foil);
-  opacity: 0.92;
+  opacity: 0.94;
 }
 
 .stage-hero-title {
-  font-size: clamp(24px, 6.8vw, 30px);
+  font-size: clamp(22px, 6.2vw, 28px);
   letter-spacing: 0.04em;
-  text-shadow: 0 8px 30px color-mix(in srgb, var(--accent-primary) 26%, transparent);
+  text-shadow: 0 8px 30px color-mix(in srgb, var(--accent-primary) 24%, transparent);
+}
+
+.standee-scene-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-surface-1) 84%, transparent);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: transform var(--dur-press) var(--ease-press), border-color var(--dur-press) ease;
+}
+
+.standee-scene-btn svg {
+  color: var(--accent-foil);
+}
+
+.standee-scene-btn:active {
+  transform: scale(0.95);
 }
 
 .stage-hero-cast {
@@ -91,90 +159,228 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas: "left right";
-  align-items: start;
+  align-items: end;
   justify-self: center;
   width: 100%;
-  max-width: 248px;
-  gap: var(--space-4);
+  max-width: 324px;
+  gap: 12px;
 }
 
 .hero-mascot {
   position: relative;
   display: grid;
   justify-items: center;
-  gap: 4px;
   margin: 0;
   min-width: 0;
+  width: 100%;
 }
 
 .hero-mascot:nth-of-type(1) {
   grid-area: left;
-  justify-self: center;
 }
 
 .hero-mascot:nth-of-type(2) {
   grid-area: right;
-  justify-self: center;
 }
 
-.mascot-hit {
+.mascot-hit.standee-figure {
+  --slab-rx: 0deg;
+  --slab-ry: 0deg;
   display: grid;
-  place-items: center;
+  justify-items: center;
+  width: 100%;
   min-width: var(--touch-target);
   min-height: var(--touch-target);
-  border-radius: 50%;
+  padding: 2px 2px 0;
+  border-radius: 20px;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform 200ms var(--ease-spring);
 }
 
-.hero-mascot .mascot-medallion {
-  width: 62px;
-  height: 62px;
+.mascot-hit.standee-figure:active {
+  transform: scale(0.96);
+}
+
+.hero-mascot.is-wobble .standee-acrylic-slab {
+  animation: acrylic-spring 560ms var(--ease-spring);
+}
+
+@keyframes acrylic-spring {
+  0% { transform: perspective(700px) rotate(0deg) translateY(0); }
+  20% { transform: perspective(700px) rotate(-7deg) translateY(-5px); }
+  45% { transform: perspective(700px) rotate(6deg) translateY(-3px); }
+  70% { transform: perspective(700px) rotate(-3deg) translateY(-1px); }
+  100% { transform: perspective(700px) rotate(0deg) translateY(0); }
+}
+
+.standee-acrylic-slab {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 144px);
+  height: 118px;
+  padding: 6px;
+  border-radius: 22px 22px 15px 15px;
+  border: 1.5px solid color-mix(in srgb, var(--idol-glow) 36%, rgba(255, 255, 255, 0.72));
+  background:
+    linear-gradient(
+      132deg,
+      rgba(255, 255, 255, 0.52) 0%,
+      color-mix(in srgb, var(--idol-glow) 11%, rgba(255, 255, 255, 0.22)) 52%,
+      rgba(255, 255, 255, 0.3) 100%
+    );
   box-shadow:
-    inset 0 0 20px rgba(0, 0, 0, 0.46),
-    0 10px 24px rgba(0, 0, 0, 0.36),
-    0 0 24px color-mix(in srgb, var(--idol-glow) 22%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    0 10px 20px color-mix(in srgb, var(--idol-glow) 18%, rgba(24, 14, 34, 0.14));
+  overflow: hidden;
+  transform-origin: 50% 94%;
+  transform: perspective(700px) rotateX(var(--slab-rx)) rotateY(var(--slab-ry));
+  transition: transform 240ms var(--ease-out), border-color var(--dur-press) ease;
 }
 
-:is([data-era="editorial"], [data-era="romanova"]) .hero-mascot .mascot-medallion {
+:is([data-era="starlight"], [data-era="sanctuary"], .stage-hero.is-scene-nightlamp) .standee-acrylic-slab {
+  background:
+    linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      color-mix(in srgb, var(--idol-glow) 18%, rgba(255, 255, 255, 0.05)) 52%,
+      rgba(255, 255, 255, 0.12) 100%
+    );
+  border-color: color-mix(in srgb, var(--idol-glow) 56%, rgba(255, 255, 255, 0.28));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    inset 0 0 16px rgba(255, 255, 255, 0.32),
-    0 8px 20px rgba(92, 74, 66, 0.14),
-    0 0 18px color-mix(in srgb, var(--idol-glow) 16%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 12px 24px rgba(0, 0, 0, 0.34),
+    0 0 22px color-mix(in srgb, var(--idol-glow) 20%, transparent);
 }
 
-.hero-mascot:nth-of-type(2) .mascot-medallion.is-idle {
-  animation-delay: -3s;
+.standee-acrylic-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    118deg,
+    transparent calc(var(--sheen-x) - 24%),
+    rgba(255, 255, 255, 0.42) var(--sheen-x),
+    transparent calc(var(--sheen-x) + 22%)
+  );
+  opacity: 0.68;
 }
 
-.hero-mascot figcaption {
-  min-width: 0;
-  max-width: 100%;
-  text-align: center;
+.standee-art {
+  position: relative;
+  z-index: 1;
+  width: 96px;
+  height: 96px;
 }
 
-.hero-mascot figcaption strong {
-  font-size: 12px;
+.standee-pedestal {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  width: min(100%, 146px);
+  margin-top: -7px;
+  padding: 6px 10px 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--idol-glow) 46%, var(--border-strong));
+  background: color-mix(in srgb, var(--idol-glow) 15%, var(--bg-surface-1));
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--idol-glow) 24%, transparent);
+}
+
+.stage-hero.is-scene-nightlamp .standee-pedestal {
+  background: color-mix(in srgb, var(--idol-glow) 22%, #1d1532);
+  border-color: color-mix(in srgb, var(--idol-glow) 58%, rgba(255, 255, 255, 0.2));
+}
+
+.stage-hero.is-scene-nightlamp .standee-pedestal-copy strong {
+  color: var(--stage-ink-primary);
+}
+
+.stage-hero.is-scene-nightlamp .standee-pedestal-copy small {
+  color: var(--stage-ink-secondary);
+}
+
+.standee-slot {
+  width: 44%;
+  height: 2.5px;
+  margin-bottom: 3px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--idol-glow) 52%, transparent);
+}
+
+.standee-pedestal-copy {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.standee-pedestal-copy strong {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  letter-spacing: 0.03em;
+}
+
+.standee-pedestal-copy small {
+  font-size: 10px;
   font-weight: 600;
   color: var(--ink-secondary);
-  letter-spacing: 0.05em;
 }
 
-/* 互动台词置于双宝下方流式展开，避免覆盖上方副标题或裁切视口边缘。 */
-.hero-bubble {
+/* 互动拌嘴气泡条 */
+.hero-bubble.standee-bubble {
   position: relative;
   z-index: 2;
-  justify-self: center;
-  max-width: min(100%, 360px);
-  padding: 9px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 11px;
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--idol-glow, var(--accent-foil)) 34%, var(--border-strong));
   background: color-mix(in srgb, var(--bg-surface-1) 92%, transparent);
   box-shadow: var(--shadow-card);
   color: var(--ink-primary);
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: center;
+  text-align: left;
   animation: bubble-in 220ms var(--ease-out) both;
+}
+
+.stage-hero.is-scene-nightlamp .hero-bubble.standee-bubble {
+  background: rgba(24, 17, 42, 0.88);
+  border-color: color-mix(in srgb, var(--idol-glow, var(--stage-accent-foil)) 44%, rgba(255, 255, 255, 0.16));
+  color: var(--stage-ink-primary);
+}
+
+.standee-bubble-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.standee-chat-trigger {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--idol-glow, var(--accent-primary)) 40%, var(--border-hairline));
+  background: color-mix(in srgb, var(--idol-glow, var(--accent-primary)) 12%, var(--bg-surface-1));
+  color: var(--accent-primary);
+  transition: transform var(--dur-press) var(--ease-press);
+}
+
+.stage-hero.is-scene-nightlamp .standee-chat-trigger {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--stage-ink-primary);
+}
+
+.standee-chat-trigger:active {
+  transform: scale(0.92);
 }
 
 @keyframes bubble-in {
@@ -183,9 +389,13 @@
 }
 
 @media (min-width: 400px) {
-  .hero-mascot .mascot-medallion {
-    width: 68px;
-    height: 68px;
+  .standee-acrylic-slab {
+    height: 126px;
+  }
+
+  .standee-art {
+    width: 102px;
+    height: 102px;
   }
 }
 
@@ -671,10 +881,42 @@
   color: var(--ink-primary);
 }
 
+.business-card.is-gacha {
+  grid-column: 1 / -1;
+  min-height: 98px;
+  gap: 10px;
+  border-color: color-mix(in srgb, var(--accent-primary) 26%, var(--border-hairline));
+  background:
+    radial-gradient(90% 90% at 100% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 62%),
+    radial-gradient(90% 90% at 0% 100%, color-mix(in srgb, var(--accent-secondary) 16%, transparent), transparent 62%),
+    var(--bg-surface-1);
+}
+
 .business-card.is-concert {
   background:
     radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--accent-secondary) 18%, transparent), transparent 60%),
     var(--bg-surface-1);
+}
+
+.business-card-meta {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent-foil) 36%, var(--border-hairline));
+  background: color-mix(in srgb, var(--accent-foil) 10%, var(--bg-surface-2));
+  color: var(--accent-foil);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.business-card-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.business-card-copy small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
 }
 
 .business-card::after {
@@ -1215,17 +1457,25 @@
   }
 
   .stage-hero {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 316px;
     align-items: center;
-    gap: var(--space-6);
-    padding: 22px 32px;
-    overflow: visible;
+    column-gap: var(--space-6);
+    row-gap: 14px;
+    padding: 22px 28px;
   }
 
   .stage-hero::before {
     inset: 0;
     height: auto;
     border-radius: inherit;
+  }
+
+  .stage-hero-top {
+    grid-column: 1;
+    grid-row: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
   }
 
   .stage-hero-head {
@@ -1239,32 +1489,33 @@
   }
 
   .stage-hero-title {
-    font-size: clamp(30px, 3vw, 40px);
+    font-size: clamp(28px, 3vw, 38px);
   }
 
   .stage-hero-cast {
-    width: auto;
-    max-width: none;
-    gap: 26px;
-    align-items: center;
+    grid-column: 2;
+    grid-row: 1 / 3;
+    width: 316px;
+    max-width: 316px;
+    gap: 14px;
+    align-items: end;
   }
 
-  .hero-mascot .mascot-medallion {
-    width: 76px;
-    height: 76px;
+  .standee-acrylic-slab {
+    height: 132px;
   }
 
-  .hero-mascot figcaption strong {
-    font-size: 13px;
+  .standee-art {
+    width: 106px;
+    height: 106px;
   }
 
-  .hero-bubble {
-    grid-column: 1 / -1;
-    justify-self: start;
-    max-width: 440px;
-    padding: 10px 15px;
+  .hero-bubble.standee-bubble {
+    grid-column: 1;
+    grid-row: 2;
+    max-width: 520px;
+    padding: 10px 14px;
     font-size: 12.5px;
-    text-align: left;
   }
 
   .stage-search-wrap {
@@ -1380,6 +1631,11 @@
     gap: 14px;
   }
 
+  .business-card.is-gacha {
+    min-height: 112px;
+    gap: 14px;
+  }
+
   .business-card {
     min-height: 128px;
     padding: 18px;
@@ -1486,12 +1742,13 @@
 
 @media (min-width: 1024px) {
   .stage-hero {
-    padding: 24px 36px;
+    padding: 24px 34px;
+    grid-template-columns: minmax(0, 1fr) 336px;
   }
 
-  .hero-mascot .mascot-medallion {
-    width: 82px;
-    height: 82px;
+  .stage-hero-cast {
+    width: 336px;
+    max-width: 336px;
   }
 
   .continue-rail {
@@ -1521,9 +1778,13 @@
 }
 
 @media (hover: hover) {
-  .mascot-hit:hover .mascot-medallion {
-    transform: translateY(-3px) scale(1.04);
+  .mascot-hit.standee-figure:hover .standee-acrylic-slab {
     border-color: color-mix(in srgb, var(--idol-glow, var(--accent-foil)) 68%, var(--border-strong));
+  }
+
+  .standee-scene-btn:hover {
+    border-color: var(--accent-foil);
+    color: var(--ink-primary);
   }
 
   .continue-card:hover,
@@ -1560,7 +1821,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-bubble {
+  .hero-bubble,
+  .hero-mascot.is-wobble .standee-acrylic-slab {
     animation: none;
+  }
+
+  .standee-acrylic-slab {
+    transform: none;
   }
 }

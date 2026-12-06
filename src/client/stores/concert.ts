@@ -1,6 +1,7 @@
 import { computed, signal } from "@preact/signals";
 import {
   CONCERT_TICKET_ZONES,
+  GACHA_CARDS,
   LYRIC_QUESTIONS,
   ORACLES,
 } from "../config/fanContent";
@@ -12,8 +13,12 @@ import { enabledIdols, findIdol, primaryIdol } from "./idols";
 import {
   addCustomMilestone,
   customMilestones,
+  gachaCardCount,
+  gachaCardIds,
+  gachaOwnedTotal,
   issueTicket,
   journalState,
+  recordGachaCard,
   recordHeat,
   recordLyricBestStreak,
   removeCustomMilestone,
@@ -28,6 +33,7 @@ import type {
   EraId,
   FanMood,
   FanTicket,
+  GachaCardDefinition,
   IdolProfile,
   LightstickMode,
   LyricQuestion,
@@ -35,7 +41,7 @@ import type {
   OracleDefinition,
 } from "../types";
 
-export type ConcertTab = "live" | "arcade";
+export type ConcertTab = "live" | "gacha" | "arcade";
 export type LedColor = "pink" | "purple" | "gold" | "gradient";
 export type LedSpeed = "slow" | "normal" | "fast" | "still";
 export type LyricFilter = "mixed" | "sulong" | "pangbao";
@@ -57,6 +63,74 @@ export const ledSpeed = signal<LedSpeed>("normal");
 export const ledRotated = signal(false);
 export const lyricFilter = signal<LyricFilter>("mixed");
 
+export const gachaDrawing = signal(false);
+export const lastDrawnCard = signal<GachaCardDefinition | null>(null);
+export const lastDrawWasNew = signal(false);
+export const lastDrawCount = signal(0);
+export const inspectedCard = signal<GachaCardDefinition | null>(null);
+export const gachaTotalCount = GACHA_CARDS.length;
+export const gachaCollectedCount = computed(() => gachaCardIds.value.length);
+export const gachaTotalOwnedCount = computed(() => gachaOwnedTotal.value);
+
+export function isGachaCardOwned(cardId: string): boolean {
+  return gachaCardIds.value.includes(cardId);
+}
+
+export function getGachaCardCount(cardId: string): number {
+  return gachaCardCount(cardId);
+}
+
+function pickWeightedGachaCard(): GachaCardDefinition {
+  const roll = Math.random();
+  const desiredRarity: GachaCardDefinition["rarity"] = roll < 0.1
+    ? "hidden"
+    : roll < 0.35
+      ? "foil"
+      : "regular";
+  const bucket = GACHA_CARDS.filter((card) => card.rarity === desiredRarity);
+  const pool = bucket.length > 0 ? bucket : GACHA_CARDS;
+  return pool[Math.floor(Math.random() * pool.length)] || GACHA_CARDS[0];
+}
+
+export interface BlindBoxDrawResult {
+  card: GachaCardDefinition;
+  isNew: boolean;
+  count: number;
+}
+
+export function drawBlindBox(): BlindBoxDrawResult {
+  const card = pickWeightedGachaCard();
+  const isNew = recordGachaCard(card.id);
+  const count = gachaCardCount(card.id);
+  lastDrawnCard.value = card;
+  lastDrawWasNew.value = isNew;
+  lastDrawCount.value = count;
+
+  if (card.rarity === "hidden") {
+    dispatchBurst("confetti");
+    sound.ticket();
+    vibrate("heartbeat");
+  } else if (card.rarity === "foil") {
+    dispatchBurst("sparkle");
+    sound.chime();
+    vibrate("success");
+  } else {
+    dispatchBurst("sparkle");
+    sound.pop();
+    vibrate("tap");
+  }
+
+  return { card, isNew, count };
+}
+
+export function openInspectCard(card: GachaCardDefinition): void {
+  inspectedCard.value = card;
+}
+
+export function closeInspectCard(): void {
+  inspectedCard.value = null;
+}
+
 const VAULT_CODES: Record<string, string> = {
   "09170327": "0917 × 0327 的双宝密信已经展开：罗曼城与圣所的灯，今晚只为你亮。",
   ROMANOVA: "罗曼城 VIP 密信：十万伏特满格，粉色灯海为你保留到安可。",
@@ -64,7 +138,11 @@ const VAULT_CODES: Record<string, string> = {
 };
 
 export function setConcertTab(tab: ConcertTab): void {
-  concertTab.value = tab === "arcade" ? "arcade" : "live";
+  if (tab === "arcade" || tab === "gacha" || tab === "live") {
+    concertTab.value = tab;
+    return;
+  }
+  concertTab.value = "live";
 }
 
 export function tickMilestones(now = Date.now()): void {
@@ -584,4 +662,6 @@ export function clearTransientConcertState(): void {
   ledRotated.value = false;
   lyricFeedback.value = null;
   forgeGenerating.value = false;
+  gachaDrawing.value = false;
+  inspectedCard.value = null;
 }

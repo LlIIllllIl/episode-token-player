@@ -315,6 +315,38 @@ export function CoffeeCupIcon({
   );
 }
 
+export function BlindBoxIcon({
+  size = 20,
+  class: className,
+  title,
+  strokeWidth = 1.6,
+}: BrandIconProps) {
+  return (
+    <svg {...iconAttrs(size, title)} class={className} xmlns="http://www.w3.org/2000/svg">
+      {title ? <title>{title}</title> : null}
+      <path
+        d="M5.5 4.2 7.4 5.5 9.6 4.2 12 5.5 14.4 4.2 16.6 5.5 18.5 4.2v15.6l-1.9-1.3-2.2 1.3-2.4-1.3-2.4 1.3-2.2-1.3-1.9 1.3V4.2Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6.6 8.8h10.8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeDasharray="1.8 2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 10.6l.85 2.05 2.05.85-2.05.85-.85 2.05-.85-2.05-2.05-.85 2.05-.85.85-2.05Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 export function SocialPlatformIcon({
   platform,
   size = 16,

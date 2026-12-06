@@ -1,10 +1,10 @@
 import { useEffect } from "preact/hooks";
 import { ChevronRight, Sparkles } from "lucide-preact";
-import { setConcertTab } from "../../stores/concert";
+import { gachaCollectedCount, gachaTotalCount, setConcertTab } from "../../stores/concert";
 import { loadRecentPlays, loadWatchlist } from "../../stores/library";
 import { setRoute } from "../../stores/router";
 import { searchViewActive } from "../../stores/search";
-import { LightstickIcon } from "../icons";
+import { BlindBoxIcon, LightstickIcon } from "../icons";
 import { createAsyncView } from "../primitives/AsyncView";
 import { ContinueWatchingRail } from "./ContinueWatchingRail";
 import { FeedTeaserStrip } from "./FeedTeaserStrip";
@@ -49,6 +49,29 @@ export function StageHomeView() {
             <div class="business-grid">
               <button
                 type="button"
+                class="business-card is-gacha"
+                onClick={() => {
+                  setConcertTab("gacha");
+                  setRoute("concert");
+                }}
+              >
+                <span class="business-card-top" aria-hidden="true">
+                  <span class="business-icon">
+                    <BlindBoxIcon size={20} strokeWidth={1.6} />
+                  </span>
+                  <span class="business-card-meta numeric">
+                    已集 {gachaCollectedCount.value}/{gachaTotalCount}
+                  </span>
+                  <ChevronRight size={16} strokeWidth={1.6} class="business-arrow" />
+                </span>
+                <span class="business-card-copy">
+                  <strong>盲盒小卡册</strong>
+                  <small>撕袋抽双宝 3D 镭射小卡</small>
+                </span>
+              </button>
+
+              <button
+                type="button"
                 class="business-card is-oracle"
                 onClick={() => {
                   // 今日星光签属于星光游乐厅，跳转前先切到 arcade。
@@ -68,7 +91,10 @@ export function StageHomeView() {
               <button
                 type="button"
                 class="business-card is-concert"
-                onClick={() => setRoute("concert")}
+                onClick={() => {
+                  setConcertTab("live");
+                  setRoute("concert");
+                }}
               >
                 <span class="business-card-top" aria-hidden="true">
                   <span class="business-icon">

@@ -44,6 +44,7 @@ export interface JournalState {
   heat: number;
   lyricBestStreak: number;
   gachaCards: string[];
+  gachaCardCounts: Record<string, number>;
   savedFeedPosts: import("./feed").SavedFeedPost[];
   customMilestones: CustomMilestone[];
   hiddenMilestoneIds: string[];
@@ -97,6 +98,12 @@ export interface GachaCardDefinition {
   rarity: "regular" | "foil" | "hidden";
   eraId: EraId;
   emojiFreeGlyph: string;
+  seriesCode: string;
+  idolTag: "sulong" | "pangbao" | "duo";
+  subtitle: string;
+  quote: string;
+  accentA: string;
+  accentB: string;
 }
 
 export interface OracleDefinition {

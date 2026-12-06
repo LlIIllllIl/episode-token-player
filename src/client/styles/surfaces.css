@@ -210,6 +210,17 @@
   50% { transform: translateY(-4px); }
 }
 
+/* 周边亚克力切边贴纸轮廓：为素龙/胖宝立绘增加实感白色模切描边 */
+.mascot-acrylic-cutout {
+  object-fit: contain;
+  filter:
+    drop-shadow(1.5px 0 0 rgba(255, 255, 255, 0.94))
+    drop-shadow(-1.5px 0 0 rgba(255, 255, 255, 0.94))
+    drop-shadow(0 1.5px 0 rgba(255, 255, 255, 0.94))
+    drop-shadow(0 -1.5px 0 rgba(255, 255, 255, 0.94))
+    drop-shadow(0 8px 14px rgba(24, 14, 34, 0.24));
+}
+
 /* 杂志引语卡 / 图片降级 */
 .editorial-quote-card {
   position: relative;

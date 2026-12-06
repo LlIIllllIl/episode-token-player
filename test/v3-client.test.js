@@ -2030,3 +2030,50 @@ test("v3 最近观看：搜索点播不把 channelId 误传为 sourceId，且 if
     globalThis.fetch = originalFetch;
   }
 });
+
+test("v3 核心形象焕活与盲盒抽卡机 + 3D 镭射小卡册集成", () => {
+  resetJournal();
+  assert.equal(fanContent.GACHA_CARDS.length, 24, "盲盒图鉴应包含 24 张小卡");
+  for (const card of fanContent.GACHA_CARDS) {
+    assert.ok(card.seriesCode && card.subtitle && card.quote, `${card.id} 应具备完整小卡元数据`);
+    assert.ok(["sulong", "pangbao", "duo"].includes(card.idolTag), `${card.id} idolTag 非法`);
+    assert.doesNotMatch(card.quote, /^(?:素龙|胖宝|双宝|隐藏款密语)[：:]/, `${card.id} 寄语不应带发言人前缀`);
+  }
+
+  concertStore.setConcertTab("gacha");
+  assert.equal(concertStore.concertTab.value, "gacha");
+  concertStore.setConcertTab("live");
+  assert.equal(concertStore.concertTab.value, "live");
+
+  const first = concertStore.drawBlindBox();
+  assert.ok(first.card);
+  assert.equal(first.isNew, true, "首抽应收录新小卡");
+  assert.equal(first.count, 1);
+  assert.equal(concertStore.gachaCollectedCount.value, 1);
+  assert.equal(concertStore.gachaTotalOwnedCount.value, 1);
+  assert.equal(concertStore.getGachaCardCount(first.card.id), 1);
+
+  // 验证可重复获得同一张小卡并累计持有数量，同时备份导入导出保留计数。
+  assert.equal(journalStore.recordGachaCard(first.card.id), false);
+  assert.equal(concertStore.getGachaCardCount(first.card.id), 2, "重复获得应累计持有数量");
+  assert.equal(concertStore.gachaCollectedCount.value, 1, "图鉴去重数不变");
+  assert.equal(concertStore.gachaTotalOwnedCount.value, 2, "总持有张数应递增");
+
+  const exported = journalStore.buildJournalExport();
+  resetJournal();
+  assert.equal(concertStore.gachaTotalOwnedCount.value, 0);
+  const imported = journalStore.importJournalJson(exported);
+  assert.equal(imported.ok, true);
+  assert.equal(concertStore.getGachaCardCount(first.card.id), 2, "导入备份应恢复重复持有数量");
+
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+  const heroSource = read("components/stage/StageHero.tsx");
+  assert.match(heroSource, /standee-acrylic-slab/, "首页双宝应升级为亚克力立牌");
+  assert.match(heroSource, /standee-scene-btn/, "应支持切换陈列微场景");
+  assert.match(heroSource, /openChatSheet/, "长按立牌应支持直呼 AI 双宝聊天");
+  assert.doesNotMatch(heroSource, /standee-bubble-tag/, "首页立牌气泡不应显示发言人前缀标签");
+
+  const concertView = read("components/concert/ConcertHallView.tsx");
+  assert.match(concertView, /<BlindBoxGachaMachine\b/);
+  assert.match(concertView, /<PhotocardBinder\b/);
+});

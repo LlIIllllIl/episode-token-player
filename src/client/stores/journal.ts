@@ -423,8 +423,49 @@ function normalizeDanmaku(raw: unknown): DanmakuItem[] {
   return items.sort((left, right) => right.createdAt - left.createdAt);
 }
 
+function normalizeGachaCardCounts(
+  rawCounts: unknown,
+  legacyCards: string[],
+): { cards: string[]; counts: Record<string, number> } {
+  const counts: Record<string, number> = {};
+  const cards: string[] = [];
+  const seen = new Set<string>();
+
+  const register = (id: string, count: number) => {
+    if (!seen.has(id)) {
+      if (cards.length >= 128) {
+        return;
+      }
+      seen.add(id);
+      cards.push(id);
+    }
+    counts[id] = Math.max(counts[id] || 0, count);
+  };
+
+  for (const id of legacyCards) {
+    register(id, 1);
+  }
+
+  if (isRecord(rawCounts)) {
+    for (const [rawId, rawCount] of Object.entries(rawCounts)) {
+      const id = cleanText(rawId, 40);
+      if (!/^[a-z0-9_-]{1,40}$/i.test(id)) {
+        continue;
+      }
+      const count = integerInRange(rawCount, 1, 9999, 0);
+      if (count > 0) {
+        register(id, count);
+      }
+    }
+  }
+
+  return { cards, counts };
+}
+
 export function normalizeJournalState(raw: unknown): JournalState {
   const source = isRecord(raw) && isRecord(raw.state) ? raw.state : isRecord(raw) ? raw : {};
+  const legacyGachaCards = normalizeStringList(source.gachaCards, /^[a-z0-9_-]{1,40}$/i, 128);
+  const gacha = normalizeGachaCardCounts(source.gachaCardCounts, legacyGachaCards);
   return {
     version: 1,
     tickets: normalizeTickets(source.tickets),
@@ -434,7 +475,8 @@ export function normalizeJournalState(raw: unknown): JournalState {
     theaterLines: integerInRange(source.theaterLines, 0, 999999, 0),
     heat: integerInRange(source.heat, 0, 999999, 0),
     lyricBestStreak: integerInRange(source.lyricBestStreak, 0, 999999, 0),
-    gachaCards: normalizeStringList(source.gachaCards, /^[a-z0-9_-]{1,40}$/i, 64),
+    gachaCards: gacha.cards,
+    gachaCardCounts: gacha.counts,
     savedFeedPosts: normalizeSavedFeedPosts(source.savedFeedPosts),
     customMilestones: normalizeCustomMilestones(source.customMilestones),
     hiddenMilestoneIds: normalizeStringList(
@@ -465,6 +507,10 @@ export const bookmarkCount = computed(() => journalState.value.bookmarks.length)
 export const savedFeedCount = computed(() => journalState.value.savedFeedPosts.length);
 export const customMilestones = computed(() => journalState.value.customMilestones);
 export const gachaCardIds = computed(() => journalState.value.gachaCards);
+export const gachaCardCounts = computed(() => journalState.value.gachaCardCounts);
+export const gachaOwnedTotal = computed(() => (
+  Object.values(journalState.value.gachaCardCounts).reduce((sum, count) => sum + count, 0)
+));
 export const fanStats = computed(() => {
   const counts = journalState.value.treatCounts;
   return {
@@ -938,20 +984,34 @@ export function removeCustomMilestone(id: string): void {
   persistJournal({ ...current, customMilestones: next });
 }
 
+export function gachaCardCount(cardId: string): number {
+  const id = cleanText(cardId, 40);
+  if (!id) {
+    return 0;
+  }
+  return journalState.value.gachaCardCounts[id] || 0;
+}
+
 export function recordGachaCard(cardId: string): boolean {
   const id = cleanText(cardId, 40);
   if (!/^[a-z0-9_-]{1,40}$/i.test(id)) {
     return false;
   }
   const current = journalState.value;
-  if (current.gachaCards.includes(id)) {
-    return false;
-  }
+  const isNew = !current.gachaCards.includes(id);
+  const nextCards = isNew
+    ? [...current.gachaCards, id].slice(0, 128)
+    : current.gachaCards;
+  const nextCounts = {
+    ...current.gachaCardCounts,
+    [id]: Math.min(9999, (current.gachaCardCounts[id] || 0) + 1),
+  };
   persistJournal({
     ...current,
-    gachaCards: [...current.gachaCards, id].slice(0, 64),
+    gachaCards: nextCards,
+    gachaCardCounts: nextCounts,
   });
-  return true;
+  return isNew;
 }
 
 export function buildJournalExport(now = new Date()): string {
@@ -989,7 +1049,7 @@ export function importJournalJson(raw: string): ImportJournalResult {
   const source = isRecord(parsed.state) ? parsed.state : parsed;
   const knownKeys = [
     "tickets", "bookmarks", "badges", "treatCounts", "theaterLines", "heat",
-    "lyricBestStreak", "gachaCards", "savedFeedPosts", "customMilestones",
+    "lyricBestStreak", "gachaCards", "gachaCardCounts", "savedFeedPosts", "customMilestones",
     "hiddenMilestoneIds", "danmaku",
   ];
   if (!knownKeys.some((key) => key in source)) {
