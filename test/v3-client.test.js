@@ -116,6 +116,9 @@ function installBrowserGlobals() {
     querySelectorAll() {
       return [];
     },
+    visibilityState: "visible",
+    addEventListener() {},
+    removeEventListener() {},
     dispatchEvent() {
       return true;
     },
@@ -142,6 +145,10 @@ function installBrowserGlobals() {
   globalThis.localStorage = fakeStorage;
   globalThis.document = document;
   globalThis.window = window;
+  globalThis.requestAnimationFrame = (cb) => {
+    cb(0);
+    return 0;
+  };
   return { document, bodyClasses, meta };
 }
 
@@ -166,6 +173,9 @@ let feedRichText;
 let routerStore;
 let episodeDisplay;
 let feedMediaPreload;
+let libraryStore;
+let playRequestStore;
+let playerStore;
 
 function resetJournal() {
   journalStore.journalState.value = journalStore.normalizeJournalState({});
@@ -231,6 +241,9 @@ test.before(async () => {
   routerStore = await server.ssrLoadModule("/stores/router.ts");
   episodeDisplay = await server.ssrLoadModule("/utils/episodeDisplay.ts");
   feedMediaPreload = await server.ssrLoadModule("/services/feedMediaPreload.ts");
+  libraryStore = await server.ssrLoadModule("/stores/library.ts");
+  playRequestStore = await server.ssrLoadModule("/stores/playRequest.ts");
+  playerStore = await server.ssrLoadModule("/stores/player.ts");
 });
 
 test.after(async () => {
@@ -1740,4 +1753,280 @@ test("v3 圣所 / SANCTUARY 文案、主题与双担灯牌/电子票联动", () 
   assert.match(read("components/layout/EraConsoleSheet.tsx"), /class="era-en"/);
   assert.match(read("components/concert/ConcertTicketForge.tsx"), /SANCTUARY · \{era\.name\}/);
   assert.match(read("components/library/JournalTicketsTab.tsx"), /發發的放映室 · SANCTUARY/);
+});
+
+function createFakeVideo() {
+  const listeners = new Map();
+  return {
+    currentTime: 0,
+    duration: Number.NaN,
+    paused: true,
+    ended: false,
+    seeking: false,
+    readyState: 0,
+    playbackRate: 1,
+    volume: 1,
+    muted: false,
+    playsInline: false,
+    preload: "",
+    src: "",
+    error: null,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      const type = typeof event === "string" ? event : event?.type;
+      for (const fn of [...(listeners.get(type) || [])]) {
+        fn(event);
+      }
+      return true;
+    },
+    canPlayType() {
+      return "";
+    },
+    load() {},
+    play() {
+      return Promise.resolve();
+    },
+    pause() {
+      this.paused = true;
+    },
+    removeAttribute(name) {
+      if (name === "src") {
+        this.src = "";
+      }
+    },
+  };
+}
+
+async function flushMicrotasks(turns = 16) {
+  for (let i = 0; i < turns; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+test("v3 最近观看：搜索点播不把 channelId 误传为 sourceId，且 iframe 与 video 模式均可写入最近播放", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  const savedByUrl = new Map();
+  let nextUpdatedAt = 1_700_000_000_000;
+
+  sessionStore.saveSessionToken("test-token");
+  libraryStore.resetLibrary();
+  playRequestStore.resetPlayRequest();
+  playerStore.unmountPlayer();
+
+  const jsonResponse = (payload, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => null },
+    text: async () => JSON.stringify(payload),
+  });
+
+  let importPlaylistPayload = null;
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method || "GET").toUpperCase();
+    const parsedUrl = new URL(String(url), "https://starlight.local");
+    const body = init.body ? JSON.parse(String(init.body)) : null;
+    requests.push({ method, pathname: parsedUrl.pathname, searchParams: parsedUrl.searchParams, body });
+
+    if (parsedUrl.pathname === "/api/recent-plays" && method === "GET") {
+      return jsonResponse({ ok: true, items: [...savedByUrl.values()] });
+    }
+    if (parsedUrl.pathname === "/api/recent-plays" && method === "PUT") {
+      nextUpdatedAt += 1000;
+      const item = {
+        id: `id:${body.detailUrl}`,
+        ...body,
+        updatedAt: nextUpdatedAt,
+      };
+      savedByUrl.set(body.detailUrl, item);
+      return jsonResponse({ ok: true, item });
+    }
+    if (parsedUrl.pathname === "/api/watchlist" && method === "GET") {
+      return jsonResponse({ ok: true, items: [] });
+    }
+    if (parsedUrl.pathname === "/api/import" && method === "GET") {
+      return jsonResponse({ ok: true, ...importPlaylistPayload });
+    }
+    return jsonResponse({ ok: false, message: `unexpected ${method} ${parsedUrl.pathname}` }, 404);
+  };
+
+  try {
+    // 1. 从搜索结果点播电影天堂剧集：requestPlayFromSearch 必须留空 sourceId，避免撞名 dytt 云播 iframe。
+    const req = playRequestStore.requestPlayFromSearch({
+      title: "星光影院",
+      detailUrl: "/dytt/vod/1001.html",
+      channelId: "dytt",
+      channelName: "电影天堂",
+      cover: "https://img.example/1001.jpg",
+    });
+    assert.ok(req);
+    assert.equal(req.sourceId, "", "搜索结果点播不应把采集站 channelId 误当作播放线路 sourceId");
+
+    // 2. 即使实际落入 iframe 网页播放源（如电影天堂云或仅提供网页播放地址的剧集），开播与切集也应立即写入最近观看。
+    importPlaylistPayload = {
+      dramaName: "星光影院",
+      detailUrl: "/dytt/vod/1001.html",
+      cover: "https://img.example/1001.jpg",
+      sourceId: "dytt",
+      sourceName: "电影天堂云",
+      sources: [{ sourceId: "dytt", sourceName: "电影天堂云", count: 2 }],
+      episodes: [
+        { number: 1, title: "第 1 集", url: "https://cloud.example/embed/1001-1", mediaUrl: "", resolved: true },
+        { number: 2, title: "第 2 集", url: "https://cloud.example/embed/1001-2", mediaUrl: "", resolved: true },
+      ],
+    };
+
+    await playerStore.mountPlayer();
+    await flushMicrotasks();
+
+    const importCall = requests.find((entry) => entry.pathname === "/api/import");
+    assert.ok(importCall, "挂载播放器后应请求 /api/import");
+    assert.equal(importCall.searchParams.get("sourceId"), null, "/api/import 不应携带采集站 channelId 作为 sourceId");
+    assert.equal(playerStore.surfaceMode.value, "iframe");
+
+    const iframePuts = requests.filter((entry) => entry.pathname === "/api/recent-plays" && entry.method === "PUT");
+    assert.equal(iframePuts.length, 1, "进入 iframe 网页播放源后应立即同步一条最近播放记录");
+    assert.equal(iframePuts[0].body.detailUrl, "/dytt/vod/1001.html");
+    assert.equal(iframePuts[0].body.sourceId, "dytt");
+    assert.equal(iframePuts[0].body.episodeIndex, 0);
+    assert.equal(iframePuts[0].body.episodeNumber, 1);
+    assert.equal(libraryStore.recentPlays.value.length, 1);
+    assert.equal(libraryStore.recentPlays.value[0].dramaName, "星光影院");
+
+    // 切换到第 2 集（仍为 iframe 模式）应更新最近观看集数。
+    playerStore.playEpisodeByIndex(1);
+    await flushMicrotasks();
+    const afterSwitchPuts = requests.filter((entry) => entry.pathname === "/api/recent-plays" && entry.method === "PUT");
+    assert.equal(afterSwitchPuts.length, 2, "iframe 模式切集也应更新最近观看记录");
+    assert.equal(afterSwitchPuts[1].body.episodeIndex, 1);
+    assert.equal(afterSwitchPuts[1].body.episodeNumber, 2);
+    assert.equal(libraryStore.recentPlays.value[0].episodeNumber, 2);
+
+    playerStore.unmountPlayer();
+
+    // 3. 直链 <video> 模式：onReady 时即便暂停或时长暂未知（Infinity/NaN）也应写入最近观看；
+    //    时长就绪后播过 0.5s 立即补齐 durationSeconds，且流时长为 Infinity 时仍可保存进度。
+    requests.length = 0;
+    playRequestStore.requestPlayFromSearch({
+      title: "直链新剧",
+      detailUrl: "/dytt/vod/2002.html",
+      channelId: "dytt",
+      cover: "https://img.example/2002.jpg",
+    });
+    importPlaylistPayload = {
+      dramaName: "直链新剧",
+      detailUrl: "/dytt/vod/2002.html",
+      cover: "https://img.example/2002.jpg",
+      sourceId: "dyttm3u8",
+      sourceName: "电影天堂 M3U8",
+      sources: [{ sourceId: "dyttm3u8", sourceName: "电影天堂 M3U8", count: 1 }],
+      episodes: [
+        { number: 1, title: "第 1 集", url: "https://cdn.example/2002-1.mp4", mediaUrl: "https://cdn.example/2002-1.mp4", resolved: true },
+      ],
+    };
+
+    await playerStore.mountPlayer();
+    const fakeVideo = createFakeVideo();
+    playerStore.attachVideoElement(fakeVideo);
+    await flushMicrotasks();
+
+    assert.equal(playerStore.surfaceMode.value, "video");
+
+    // 模拟元数据就绪但 duration 为 Infinity（无总时长流）且处于暂停态。
+    fakeVideo.readyState = 1;
+    fakeVideo.duration = Number.POSITIVE_INFINITY;
+    fakeVideo.currentTime = 0;
+    fakeVideo.dispatchEvent("loadedmetadata");
+    await flushMicrotasks();
+
+    let videoPuts = requests.filter((entry) => entry.pathname === "/api/recent-plays" && entry.method === "PUT");
+    assert.equal(videoPuts.length, 1, "video 模式就绪时即便时长未知或未播放满 0.5s 也应先记录最近观看");
+    assert.equal(videoPuts[0].body.detailUrl, "/dytt/vod/2002.html");
+    assert.equal(videoPuts[0].body.progressSeconds, 0);
+    assert.equal(videoPuts[0].body.durationSeconds, 0);
+    assert.equal(libraryStore.recentPlays.value[0].detailUrl, "/dytt/vod/2002.html");
+
+    // 随后时长就绪并播放过 0.5s，应立即补齐 durationSeconds。
+    fakeVideo.duration = 2700;
+    fakeVideo.currentTime = 1.2;
+    fakeVideo.dispatchEvent("timeupdate");
+    await flushMicrotasks();
+
+    videoPuts = requests.filter((entry) => entry.pathname === "/api/recent-plays" && entry.method === "PUT");
+    assert.equal(videoPuts.length, 2, "时长就绪后播过 0.5s 应立即同步真实进度与总时长");
+    assert.equal(videoPuts[1].body.progressSeconds, 1);
+    assert.equal(videoPuts[1].body.durationSeconds, 2700);
+
+    // 4. 续播已有断点时，若在 applyStartTime 尚未生效前触发 onReady / pause（currentTime 仍为 0），不得把旧进度冲成 0。
+    playerStore.detachVideoElement(fakeVideo);
+    playerStore.unmountPlayer();
+    requests.length = 0;
+    const savedResumeItem = {
+      id: "id:/dytt/vod/3003.html",
+      detailUrl: "/dytt/vod/3003.html",
+      dramaName: "断点续播剧",
+      sourceId: "dyttm3u8",
+      episodeIndex: 0,
+      episodeNumber: 1,
+      episodeTitle: "第 1 集",
+      cover: "https://img.example/3003.jpg",
+      progressSeconds: 600,
+      durationSeconds: 2400,
+      updatedAt: nextUpdatedAt + 1000,
+    };
+    savedByUrl.set(savedResumeItem.detailUrl, savedResumeItem);
+    importPlaylistPayload = {
+      dramaName: "断点续播剧",
+      detailUrl: "/dytt/vod/3003.html",
+      cover: "https://img.example/3003.jpg",
+      sourceId: "dyttm3u8",
+      sourceName: "电影天堂 M3U8",
+      sources: [{ sourceId: "dyttm3u8", sourceName: "电影天堂 M3U8", count: 1 }],
+      episodes: [
+        { number: 1, title: "第 1 集", url: "https://cdn.example/3003-1.mp4", mediaUrl: "https://cdn.example/3003-1.mp4", resolved: true },
+      ],
+    };
+    playRequestStore.requestPlayFromRecent(savedResumeItem);
+    const mountPromise = playerStore.mountPlayer();
+    await flushMicrotasks();
+    assert.ok(playerStore.resumePrompt.value, "存在有效断点时应展示续播提示");
+    playerStore.resolveResumePrompt(600);
+    await mountPromise;
+
+    const resumeVideo = createFakeVideo();
+    // 模拟 applyStartTime 尚未成功 seek（currentTime 写入失败仍为 0）。
+    Object.defineProperty(resumeVideo, "currentTime", {
+      get() { return 0; },
+      set() { throw new Error("seek not ready"); },
+      configurable: true,
+    });
+    playerStore.attachVideoElement(resumeVideo);
+    await flushMicrotasks();
+    resumeVideo.readyState = 1;
+    resumeVideo.duration = Number.NaN;
+    resumeVideo.dispatchEvent("loadedmetadata");
+    resumeVideo.dispatchEvent("pause");
+    await flushMicrotasks();
+
+    const resumePuts = requests.filter((entry) => entry.pathname === "/api/recent-plays" && entry.method === "PUT");
+    assert.equal(resumePuts.length, 1, "断点尚未 seek 到位前不应把 0 秒覆盖写入");
+    assert.equal(resumePuts[0].body.progressSeconds, 600);
+    assert.equal(resumePuts[0].body.durationSeconds, 2400);
+    playerStore.detachVideoElement(resumeVideo);
+    playerStore.unmountPlayer();
+  } finally {
+    playerStore.unmountPlayer();
+    libraryStore.resetLibrary();
+    playRequestStore.resetPlayRequest();
+    sessionStore.clearSessionToken();
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -28,6 +28,7 @@ import {
   removeEpisodeBookmark,
 } from "./journal";
 import {
+  getRecentClearGeneration,
   isPlaybackSuppressedForUrl,
   loadRecentPlays,
   loadWatchlist,
@@ -96,9 +97,14 @@ interface PlaybackSession {
   cover: string;
   sourceId: string;
   sourceName: string;
+  clearGeneration: number;
+  startTime: number;
+  resumeDuration: number;
+  resumeApplied: boolean;
   quality: SourceQualitySession | null;
   lastSavedAt: number;
   lastSavedTime: number | null;
+  lastSavedDuration: number;
   initialRecorded: boolean;
   autoTicketIssued: boolean;
   endedHandled: boolean;
@@ -509,6 +515,9 @@ export function detachVideoElement(video?: HTMLVideoElement): void {
   if (video && video !== videoElement) {
     return;
   }
+  if (currentSession && videoElement && isActiveMediaEvent()) {
+    void persistProgress({ force: true, keepalive: true });
+  }
   mediaSerial += 1;
   attachedEpoch = -1;
   if (currentEngine) {
@@ -563,7 +572,8 @@ async function startAttachedMedia(): Promise<void> {
         }
         playerReady.value = true;
         canSeek.value = true;
-        duration.value = Number.isFinite(video.duration) ? video.duration : 0;
+        const mediaDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        duration.value = mediaDuration;
         playbackPhase.value = video.paused ? "ready" : "playing";
         isBuffering.value = video.readyState < 3;
         setStatus(video.paused ? "已就绪，点击播放" : "正在播放");
@@ -571,6 +581,23 @@ async function startAttachedMedia(): Promise<void> {
           video.playbackRate = playbackRate.value;
         } catch {
           // 原生播放器可能尚未接受倍速。
+        }
+        if (!session.initialRecorded) {
+          const mediaTime = Number(video.currentTime);
+          const initialTime = Number.isFinite(mediaTime) && mediaTime >= 0
+            ? Math.max(mediaTime, session.startTime)
+            : session.startTime;
+          const initialDuration = mediaDuration > 0
+            ? mediaDuration
+            : (session.startTime > 0 ? session.resumeDuration : 0);
+          session.initialRecorded = true;
+          session.lastSavedAt = Date.now();
+          session.lastSavedTime = initialTime;
+          session.lastSavedDuration = initialDuration;
+          void commitRecentPlay(session, {
+            progressSeconds: initialTime,
+            durationSeconds: initialDuration,
+          });
         }
       },
       onError: (error) => handleMediaFailure(session, serial, error.message, error.code),
@@ -676,7 +703,10 @@ function handleVideoTimeUpdate(): void {
     paused: video.paused,
     seeking: video.seeking,
   });
-  if (!session.initialRecorded && time >= 0.5) {
+  if (
+    (!session.initialRecorded && time >= 0.5)
+    || (session.lastSavedDuration <= 0 && Number.isFinite(total) && total > 0 && time >= 0.5)
+  ) {
     session.initialRecorded = true;
     void persistProgress({ force: true });
   } else {
@@ -762,6 +792,9 @@ function handleVideoSeeked(): void {
   if (!isActiveMediaEvent()) {
     return;
   }
+  if (currentSession) {
+    currentSession.resumeApplied = true;
+  }
   isBuffering.value = false;
 }
 
@@ -783,6 +816,47 @@ function handleVideoVolumeChange(): void {
   }
 }
 
+async function commitRecentPlay(
+  session: PlaybackSession,
+  {
+    progressSeconds,
+    durationSeconds,
+    keepalive = false,
+  }: { progressSeconds: number; durationSeconds: number; keepalive?: boolean },
+): Promise<void> {
+  if (isPlaybackSuppressedForUrl(session.detailUrl)) {
+    return;
+  }
+  const safeProgress = Number.isFinite(progressSeconds) && progressSeconds >= 0 ? progressSeconds : 0;
+  const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 0;
+  const sessionToken = token.value;
+  const sessionSerial = authSessionSerial.value;
+  try {
+    await saveRecentPlay({
+      detailUrl: session.detailUrl,
+      dramaName: session.dramaName,
+      sourceId: session.sourceId,
+      episodeIndex: session.index,
+      episodeNumber: session.episode.number,
+      episodeTitle: session.episode.title,
+      cover: session.cover,
+      progressSeconds: safeProgress,
+      durationSeconds: safeDuration,
+      keepalive,
+      clearGeneration: session.clearGeneration,
+    });
+  } catch (error) {
+    if (
+      playerMounted
+      && currentSession === session
+      && token.value === sessionToken
+      && authSessionSerial.value === sessionSerial
+    ) {
+      setStatus(`播放正常，进度同步稍后重试${error instanceof Error ? `：${error.message}` : ""}`, "warn");
+    }
+  }
+}
+
 async function persistProgress({
   force = false,
   keepalive = false,
@@ -798,39 +872,41 @@ async function persistProgress({
     return;
   }
   const time = Number(video.currentTime);
-  const total = Number(video.duration);
-  if (!Number.isFinite(time) || time < 0 || !Number.isFinite(total) || total <= 0) {
+  if (!Number.isFinite(time) || time < 0) {
     return;
   }
+  if (video.readyState < 1 && time <= 0) {
+    return;
+  }
+  if (!session.resumeApplied) {
+    if (time >= 0.25) {
+      session.resumeApplied = true;
+    } else if (session.startTime > 0) {
+      return;
+    }
+  }
+  const total = Number(video.duration);
+  const safeDuration = Number.isFinite(total) && total > 0
+    ? total
+    : (session.lastSavedDuration > 0 ? session.lastSavedDuration : 0);
   const now = Date.now();
   if (!force && now - session.lastSavedAt < PROGRESS_SAVE_MS) {
     return;
   }
-  if (session.lastSavedTime !== null && Math.abs(session.lastSavedTime - time) < 0.25) {
+  const timeChanged = session.lastSavedTime === null || Math.abs(session.lastSavedTime - time) >= 0.25;
+  const durationImproved = session.lastSavedDuration <= 0 && safeDuration > 0;
+  if (!timeChanged && !durationImproved) {
     return;
   }
   session.lastSavedAt = now;
   session.lastSavedTime = time;
-  const sessionToken = token.value;
-  const sessionSerial = authSessionSerial.value;
-  try {
-    await saveRecentPlay({
-      detailUrl: session.detailUrl,
-      dramaName: session.dramaName,
-      sourceId: session.sourceId,
-      episodeIndex: session.index,
-      episodeNumber: session.episode.number,
-      episodeTitle: session.episode.title,
-      cover: session.cover,
-      progressSeconds: time,
-      durationSeconds: total,
-      keepalive,
-    });
-  } catch (error) {
-    if (playerMounted && token.value === sessionToken && authSessionSerial.value === sessionSerial) {
-      setStatus(`播放正常，进度同步稍后重试${error instanceof Error ? `：${error.message}` : ""}`, "warn");
-    }
-  }
+  session.lastSavedDuration = safeDuration;
+  session.initialRecorded = true;
+  await commitRecentPlay(session, {
+    progressSeconds: time,
+    durationSeconds: safeDuration,
+    keepalive,
+  });
 }
 
 export function savePlaybackProgress(
@@ -938,7 +1014,7 @@ async function startEpisode(
     playbackPhase.value = "ready";
     isPlaying.value = false;
     canSeek.value = false;
-    currentSession = {
+    const session: PlaybackSession = {
       serial,
       index,
       episode,
@@ -947,20 +1023,28 @@ async function startEpisode(
       cover: playerCover.value,
       sourceId: currentSourceId.value,
       sourceName: currentSourceName.value,
+      clearGeneration: getRecentClearGeneration(),
+      startTime: 0,
+      resumeDuration: 0,
+      resumeApplied: true,
       quality: null,
-      lastSavedAt: 0,
-      lastSavedTime: null,
-      initialRecorded: false,
+      lastSavedAt: Date.now(),
+      lastSavedTime: 0,
+      lastSavedDuration: 0,
+      initialRecorded: true,
       autoTicketIssued: false,
       endedHandled: false,
       fallbackKey: "",
     };
+    currentSession = session;
     setStatus("网页播放源 · 使用源站控件");
+    void commitRecentPlay(session, { progressSeconds: 0, durationSeconds: 0 });
     return;
   }
 
   iframeSrc.value = "about:blank";
   let chosenStart = Math.max(0, startAt);
+  let resumeDuration = 0;
   if (allowResume && shouldShowResumePrompt(resumeCandidate)) {
     setStatus(`上次看到 ${formatMediaTime(resumeCandidate!.progressSeconds)}`);
     playbackPhase.value = "resolving";
@@ -972,6 +1056,10 @@ async function startEpisode(
       return;
     }
     chosenStart = Math.max(0, choice);
+    if (chosenStart > 0) {
+      const candidateDuration = Number(resumeCandidate?.durationSeconds);
+      resumeDuration = Number.isFinite(candidateDuration) && candidateDuration > 0 ? candidateDuration : 0;
+    }
     playbackPhase.value = "resolving";
     setStatus("正在准备播放…");
   }
@@ -990,9 +1078,14 @@ async function startEpisode(
     cover: playerCover.value,
     sourceId: currentSourceId.value,
     sourceName: currentSourceName.value,
+    clearGeneration: getRecentClearGeneration(),
+    startTime: chosenStart,
+    resumeDuration,
+    resumeApplied: chosenStart <= 0,
     quality,
     lastSavedAt: 0,
     lastSavedTime: null,
+    lastSavedDuration: 0,
     initialRecorded: false,
     autoTicketIssued: false,
     endedHandled: false,
@@ -1264,7 +1357,10 @@ export function seekToSeconds(seconds: number): boolean {
   if (!canSeekPlayback() || !Number.isFinite(seconds)) {
     return false;
   }
-  currentSession?.quality?.resetObservation();
+  if (currentSession) {
+    currentSession.resumeApplied = true;
+    currentSession.quality?.resetObservation();
+  }
   currentEngine?.seekTo(seconds);
   currentTime.value = Math.max(0, seconds);
   return true;

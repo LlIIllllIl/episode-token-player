@@ -62,11 +62,12 @@ export function requestPlay(input: PlayRequestInput): PlayRequest | null {
 
 export function requestPlayFromSearch(item: SearchResultItem): PlayRequest | null {
   selectedResultDetailUrl.value = item.detailUrl;
+  // item.channelId 是采集站标识（如 dytt），而非具体播放线路 ID；留空由服务端
+  // 优先选择 M3U8 直链并应用线路健康度排序，避免撞名云播 iframe 线路。
   return requestPlay({
     kind: "search",
     detailUrl: item.detailUrl,
     dramaName: item.title,
-    sourceId: item.channelId || "",
     cover: item.cover || "",
   });
 }
