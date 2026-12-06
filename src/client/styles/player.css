@@ -142,6 +142,41 @@
   background: #000;
 }
 
+/* 原生全屏 / 网页全屏兜底：解除 16:9 与 max-height 约束，铺满整个视口 */
+.player-stage.is-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  width: 100vw;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  isolation: auto;
+  box-shadow: none;
+}
+
+.theater-surface:fullscreen,
+.theater-surface:-webkit-full-screen,
+.theater-surface.is-pseudo-fullscreen,
+.player-workspace .theater-surface:fullscreen,
+.player-workspace .theater-surface:-webkit-full-screen,
+.player-workspace .theater-surface.is-pseudo-fullscreen,
+.player-workspace.is-theater-wide .theater-surface:fullscreen,
+.player-workspace.is-theater-wide .theater-surface:-webkit-full-screen,
+.player-workspace.is-theater-wide .theater-surface.is-pseudo-fullscreen {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000;
+}
+
+body.is-player-pseudo-fullscreen {
+  overflow: hidden;
+}
+
 .theater-video {
   display: block;
   width: 100%;
@@ -299,6 +334,7 @@
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   pointer-events: auto;
+  touch-action: manipulation;
 }
 
 .theater-play-center:active {
@@ -308,12 +344,28 @@
 .theater-ui-bottom {
   padding: 10px 10px 6px;
   background: linear-gradient(to top, rgba(3, 2, 7, 0.82), rgba(3, 2, 7, 0.1) 64%, transparent);
+  pointer-events: auto;
+}
+
+.theater-ui:not(.is-visible) .theater-play-center,
+.theater-ui:not(.is-visible) .theater-ui-bottom,
+.theater-ui:not(.is-visible) .theater-scrubber,
+.theater-ui:not(.is-visible) .theater-control-left,
+.theater-ui:not(.is-visible) .theater-control-actions {
   pointer-events: none;
 }
 
+.theater-surface:fullscreen .theater-play-center,
+.theater-surface:-webkit-full-screen .theater-play-center,
+.theater-surface.is-pseudo-fullscreen .theater-play-center {
+  top: 50%;
+}
+
 .theater-surface:fullscreen .theater-ui-bottom,
-.theater-surface:-webkit-full-screen .theater-ui-bottom {
-  padding-bottom: calc(6px + var(--safe-bottom));
+.theater-surface:-webkit-full-screen .theater-ui-bottom,
+.theater-surface.is-pseudo-fullscreen .theater-ui-bottom {
+  padding-inline: max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  padding-bottom: calc(10px + var(--safe-bottom));
 }
 
 /* 375px 级 16:9 播放盒高度约 211px：缩小并上移中心播放钮，避免压住进度条。 */
@@ -439,6 +491,7 @@
   border-radius: var(--radius-pill);
   background: transparent;
   color: rgba(255, 255, 255, 0.86);
+  touch-action: manipulation;
 }
 
 .theater-icon-btn:active {

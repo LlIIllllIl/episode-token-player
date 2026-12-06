@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Maximize, Pause, PictureInPicture2, Play, Volume2, VolumeX } from "lucide-preact";
+import { Maximize, Minimize, Pause, PictureInPicture2, Play, Volume2, VolumeX } from "lucide-preact";
 import {
   adjustPlayerVolume,
   canSeekPlayback,
   currentTime,
   duration,
+  exitPlayerFullscreen,
   isBuffering,
+  isFullscreen,
   isMuted,
   isPlaying,
+  isPseudoFullscreen,
   playbackRate,
   requestPlayerFullscreen,
   restorePlaybackRate,
@@ -28,29 +31,39 @@ type TapFeedback =
   | { kind: "back" | "forward" | "boost" }
   | { kind: "info"; label: string };
 
+export interface TheaterControlsOverlayProps {
+  getSurfaceElement?: () => HTMLElement | null;
+}
+
 const SYSTEM_EDGE_PX = 24;
 const LONG_PRESS_MS = 400;
 const DOUBLE_TAP_MS = 300;
 const SINGLE_TAP_DELAY_MS = 260;
 const AUTO_HIDE_MS = 3_500;
+const TOUCH_MOUSE_GUARD_MS = 800;
 
-export function TheaterControlsOverlay() {
+export function TheaterControlsOverlay({ getSurfaceElement }: TheaterControlsOverlayProps = {}) {
   const [visible, setVisible] = useState(true);
   const [activityTick, setActivityTick] = useState(0);
   const [feedback, setFeedback] = useState<TapFeedback | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const [scrubValue, setScrubValue] = useState(0);
+  const visibleRef = useRef(true);
   const singleTapTimer = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const longPressTimer = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
   const lastTapAt = useRef(0);
+  const lastTouchAt = useRef(0);
   const lastMouseMoveAt = useRef(0);
   const pointerStart = useRef<{ x: number; y: number; at: number } | null>(null);
   const longPressTriggered = useRef(false);
   const boosting = useRef(false);
 
+  visibleRef.current = visible;
+
   const playing = isPlaying.value;
   const muted = isMuted.value;
+  const fullscreen = isFullscreen.value;
   const currentVolume = muted ? 0 : volume.value;
   const seekable = canSeekPlayback();
   const total = duration.value;
@@ -90,20 +103,44 @@ export function TheaterControlsOverlay() {
     setFeedback(null);
   };
   const interact = () => {
+    clearSingleTap();
+    visibleRef.current = true;
     setVisible(true);
     setActivityTick((value) => value + 1);
   };
+
+  const triggerFullscreen = () => {
+    interact();
+    requestPlayerFullscreen(getSurfaceElement?.() ?? null);
+  };
+
+  const prevFullscreenRef = useRef(fullscreen);
+  useEffect(() => {
+    if (prevFullscreenRef.current !== fullscreen) {
+      prevFullscreenRef.current = fullscreen;
+      interact();
+    }
+  }, [fullscreen]);
 
   useEffect(() => {
     if (!visible || !playing || scrubbing) {
       return undefined;
     }
-    const timer = globalThis.setTimeout(() => setVisible(false), AUTO_HIDE_MS);
+    const timer = globalThis.setTimeout(() => {
+      visibleRef.current = false;
+      setVisible(false);
+    }, AUTO_HIDE_MS);
     return () => globalThis.clearTimeout(timer);
   }, [visible, playing, scrubbing, activityTick]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && isPseudoFullscreen.value) {
+        event.preventDefault();
+        exitPlayerFullscreen();
+        interact();
+        return;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey) {
         return;
       }
@@ -162,8 +199,7 @@ export function TheaterControlsOverlay() {
         showFeedback({ kind: "info", label: nowMuted ? "已静音" : `音量 ${Math.round(volume.value * 100)}%` });
       } else if (event.key === "f" || event.key === "F") {
         event.preventDefault();
-        interact();
-        requestPlayerFullscreen();
+        triggerFullscreen();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -179,8 +215,16 @@ export function TheaterControlsOverlay() {
     endBoost();
   }, []);
 
-  const handleControlsMouseMove = () => {
+  // 仅响应真实鼠标移动，彻底隔离移动端触摸派发的兼容 mousemove/mouseleave，
+  // 避免「点击呼出控制栏后 260ms 又被单击定时取反隐藏」的闪退问题。
+  const handleControlsPointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") {
+      return;
+    }
     const now = Date.now();
+    if (now - lastTouchAt.current < TOUCH_MOUSE_GUARD_MS) {
+      return;
+    }
     if (now - lastMouseMoveAt.current < 180) {
       return;
     }
@@ -188,13 +232,23 @@ export function TheaterControlsOverlay() {
     interact();
   };
 
-  const handleControlsMouseLeave = () => {
+  const handleControlsPointerLeave = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") {
+      return;
+    }
+    if (Date.now() - lastTouchAt.current < TOUCH_MOUSE_GUARD_MS) {
+      return;
+    }
     if (playing && !scrubbing) {
+      visibleRef.current = false;
       setVisible(false);
     }
   };
 
   const handlePointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") {
+      lastTouchAt.current = Date.now();
+    }
     if (event.pointerType === "mouse" && event.button !== 0) {
       return;
     }
@@ -235,6 +289,9 @@ export function TheaterControlsOverlay() {
   };
 
   const handlePointerUp = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") {
+      lastTouchAt.current = Date.now();
+    }
     const start = pointerStart.current;
     pointerStart.current = null;
     clearLongPress();
@@ -256,8 +313,7 @@ export function TheaterControlsOverlay() {
       if (now - lastTapAt.current <= DOUBLE_TAP_MS) {
         clearSingleTap();
         lastTapAt.current = 0;
-        interact();
-        requestPlayerFullscreen();
+        triggerFullscreen();
         return;
       }
       lastTapAt.current = now;
@@ -284,11 +340,18 @@ export function TheaterControlsOverlay() {
       }
       return;
     }
+    // 触摸单击：在按下瞬间锁定目标显隐态，避免延迟期间被其他事件二次翻转。
+    const targetVisible = !visibleRef.current;
     lastTapAt.current = now;
     clearSingleTap();
     singleTapTimer.current = globalThis.setTimeout(() => {
       singleTapTimer.current = null;
-      setVisible((current) => !current);
+      if (targetVisible) {
+        interact();
+      } else {
+        visibleRef.current = false;
+        setVisible(false);
+      }
     }, SINGLE_TAP_DELAY_MS);
   };
 
@@ -298,11 +361,19 @@ export function TheaterControlsOverlay() {
     endBoost();
   };
 
+  const guardControlPointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") {
+      lastTouchAt.current = Date.now();
+    }
+    event.stopPropagation();
+    interact();
+  };
+
   return (
     <div
       class="theater-controls"
-      onMouseMove={handleControlsMouseMove}
-      onMouseLeave={handleControlsMouseLeave}
+      onPointerMove={handleControlsPointerMove}
+      onPointerLeave={handleControlsPointerLeave}
     >
       <div
         class="theater-hit-area"
@@ -331,7 +402,9 @@ export function TheaterControlsOverlay() {
             type="button"
             class="theater-play-center"
             aria-label={playing ? "暂停" : "播放"}
-            onClick={() => {
+            onPointerDown={guardControlPointerDown}
+            onClick={(event) => {
+              event.stopPropagation();
               interact();
               togglePlayback();
             }}
@@ -344,7 +417,7 @@ export function TheaterControlsOverlay() {
           </button>
         ) : null}
 
-        <div class="theater-ui-bottom">
+        <div class="theater-ui-bottom" onPointerDown={guardControlPointerDown}>
           <div class="theater-progress-row">
             <span class="theater-time numeric">{formatMediaTime(position)}</span>
             <label class="theater-scrubber">
@@ -358,8 +431,7 @@ export function TheaterControlsOverlay() {
                 disabled={!seekable || total <= 0}
                 style={{ "--theater-progress": `${progressPercent}%` } as Record<string, string>}
                 onPointerDown={(event) => {
-                  event.stopPropagation();
-                  interact();
+                  guardControlPointerDown(event);
                   setScrubbing(true);
                   setScrubValue(Number((event.currentTarget as HTMLInputElement).value));
                 }}
@@ -378,6 +450,7 @@ export function TheaterControlsOverlay() {
                   const next = Number((event.currentTarget as HTMLInputElement).value);
                   setScrubValue(next);
                   setScrubbing(false);
+                  interact();
                   seekToSeconds(next);
                 }}
                 onKeyUp={(event) => {
@@ -399,7 +472,9 @@ export function TheaterControlsOverlay() {
                   class="theater-icon-btn theater-volume-btn"
                   aria-label={muted ? "取消静音" : "静音"}
                   title={muted ? "取消静音 (M)" : "静音 (M)"}
-                  onClick={() => {
+                  onPointerDown={guardControlPointerDown}
+                  onClick={(event) => {
+                    event.stopPropagation();
                     interact();
                     toggleMute();
                   }}
@@ -419,10 +494,7 @@ export function TheaterControlsOverlay() {
                     step={0.05}
                     value={currentVolume}
                     style={{ "--theater-volume": `${Math.round(currentVolume * 100)}%` } as Record<string, string>}
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      interact();
-                    }}
+                    onPointerDown={guardControlPointerDown}
                     onInput={(event) => {
                       interact();
                       setPlayerVolume(Number((event.currentTarget as HTMLInputElement).value));
@@ -437,7 +509,9 @@ export function TheaterControlsOverlay() {
                 class="theater-icon-btn"
                 aria-label="画中画"
                 title="画中画"
-                onClick={() => {
+                onPointerDown={guardControlPointerDown}
+                onClick={(event) => {
+                  event.stopPropagation();
                   interact();
                   togglePictureInPicture();
                 }}
@@ -447,14 +521,20 @@ export function TheaterControlsOverlay() {
               <button
                 type="button"
                 class="theater-icon-btn"
-                aria-label="全屏播放"
-                title="全屏播放 (F)"
-                onClick={() => {
-                  interact();
-                  requestPlayerFullscreen();
+                aria-label={fullscreen ? "退出全屏" : "全屏播放"}
+                title={fullscreen ? "退出全屏 (F)" : "全屏播放 (F)"}
+                aria-pressed={fullscreen ? "true" : "false"}
+                onPointerDown={guardControlPointerDown}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  triggerFullscreen();
                 }}
               >
-                <Maximize size={19} strokeWidth={1.5} aria-hidden="true" />
+                {fullscreen ? (
+                  <Minimize size={19} strokeWidth={1.5} aria-hidden="true" />
+                ) : (
+                  <Maximize size={19} strokeWidth={1.5} aria-hidden="true" />
+                )}
               </button>
             </div>
           </div>

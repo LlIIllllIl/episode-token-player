@@ -1,11 +1,25 @@
 import { useEffect, useRef } from "preact/hooks";
-import { attachVideoElement, detachVideoElement, iframeSrc, isBuffering, mediaEpoch, playerError, playerReady, surfaceMode } from "../../stores/player";
+import {
+  attachVideoElement,
+  detachVideoElement,
+  iframeSrc,
+  isBuffering,
+  isFullscreen,
+  isPseudoFullscreen,
+  mediaEpoch,
+  playerError,
+  playerReady,
+  surfaceMode,
+} from "../../stores/player";
 import { AutoplayCountdown } from "./AutoplayCountdown";
 import { TheaterControlsOverlay } from "./TheaterControlsOverlay";
 
 export function TheaterVideoSurface() {
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mode = surfaceMode.value;
+  const fullscreen = isFullscreen.value;
+  const pseudoFullscreen = isPseudoFullscreen.value;
 
   useEffect(() => {
     if (mode !== "video") {
@@ -21,9 +35,15 @@ export function TheaterVideoSurface() {
   }, [mode, mediaEpoch.value]);
 
   const showSpinner = isBuffering.value && !playerError.value;
+  const surfaceClass = [
+    "theater-surface",
+    mode === "iframe" ? "is-iframe" : "",
+    fullscreen ? "is-fullscreen" : "",
+    pseudoFullscreen ? "is-pseudo-fullscreen" : "",
+  ].filter(Boolean).join(" ");
 
   return (
-    <div class={`theater-surface${mode === "iframe" ? " is-iframe" : ""}`} data-mode={mode}>
+    <div ref={surfaceRef} class={surfaceClass} data-mode={mode}>
       {mode === "video" ? (
         <video
           key={mediaEpoch.value}
@@ -45,7 +65,9 @@ export function TheaterVideoSurface() {
         />
       )}
 
-      {mode === "video" && !playerError.value ? <TheaterControlsOverlay /> : null}
+      {mode === "video" && !playerError.value ? (
+        <TheaterControlsOverlay getSurfaceElement={() => surfaceRef.current} />
+      ) : null}
 
       {mode === "video" && !playerReady.value && !playerError.value ? (
         <div class="theater-loading-mark" aria-hidden="true">

@@ -29,6 +29,7 @@ import {
   hasNextEpisode,
   hasPreviousEpisode,
   isPlaying,
+  isPseudoFullscreen,
   playbackPhase,
   playbackRate,
   playerError,
@@ -193,7 +194,7 @@ export function PlayerView() {
 
       <div class={`player-workspace${theaterWide ? " is-theater-wide" : ""}`}>
         <div class="player-primary">
-          <div class={`player-stage${iframe ? " is-iframe" : ""}`}>
+          <div class={`player-stage${iframe ? " is-iframe" : ""}${isPseudoFullscreen.value ? " is-pseudo-fullscreen" : ""}`}>
             <TheaterVideoSurface />
           </div>
 

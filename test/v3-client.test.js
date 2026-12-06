@@ -2077,3 +2077,70 @@ test("v3 核心形象焕活与盲盒抽卡机 + 3D 镭射小卡册集成", () =>
   assert.match(concertView, /<BlindBoxGachaMachine\b/);
   assert.match(concertView, /<PhotocardBinder\b/);
 });
+
+test("v3 自实现播放器全屏兜底与移动端控制层防闪退", async () => {
+  const read = (relative) => fs.readFileSync(path.join(CLIENT_ROOT, relative), "utf8");
+
+  // 1. 控制层必须仅响应 mouse 指针移入/移出，避免移动端兼容 mousemove 造成控制层闪现即隐藏。
+  const overlaySource = read("components/player/TheaterControlsOverlay.tsx");
+  assert.doesNotMatch(overlaySource, /\bonMouseMove=/, "不得直接绑定无 pointerType 区分的 onMouseMove");
+  assert.doesNotMatch(overlaySource, /\bonMouseLeave=/, "不得直接绑定无 pointerType 区分的 onMouseLeave");
+  assert.match(overlaySource, /onPointerMove=\{handleControlsPointerMove\}/);
+  assert.match(overlaySource, /onPointerLeave=\{handleControlsPointerLeave\}/);
+  assert.match(overlaySource, /if\s*\(event\.pointerType\s*!==\s*"mouse"\)/);
+  assert.match(overlaySource, /const targetVisible = !visibleRef\.current/);
+
+  // 2. 全屏 CSS 必须解除 16/9 与 max-height 约束，并支持网页全屏兜底。
+  const playerCss = read("styles/player.css");
+  assert.match(playerCss, /\.theater-surface:fullscreen[\s\S]*max-height:\s*none[\s\S]*aspect-ratio:\s*auto/);
+  assert.match(playerCss, /\.player-stage\.is-pseudo-fullscreen\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0/);
+  assert.match(playerCss, /\.theater-ui:not\(\.is-visible\)\s+\.theater-ui-bottom/);
+
+  // 3. 运行时全屏降级：当原生 requestFullscreen 被拒或不可用时，应自动进入网页全屏并可再次切换退出。
+  playerStore.exitPlayerFullscreen();
+  assert.equal(playerStore.isFullscreen.value, false);
+  assert.equal(playerStore.isPseudoFullscreen.value, false);
+
+  const rejectingContainer = {
+    requestFullscreen: () => Promise.reject(new Error("blocked")),
+  };
+  playerStore.requestPlayerFullscreen(rejectingContainer);
+  await flushMicrotasks();
+  assert.equal(playerStore.isPseudoFullscreen.value, true, "原生全屏被拒时应自动降级为网页全屏");
+  assert.equal(playerStore.isFullscreen.value, true);
+
+  playerStore.requestPlayerFullscreen(rejectingContainer);
+  assert.equal(playerStore.isPseudoFullscreen.value, false, "再次点击全屏应退出网页全屏");
+  assert.equal(playerStore.isFullscreen.value, false);
+
+  // 4. 原生全屏静默 no-op（resolve 但未进入 fullscreenElement）也应自动降级网页全屏。
+  const prevFullscreenElement = document.fullscreenElement;
+  try {
+    document.fullscreenElement = null;
+    const silentNoopContainer = {
+      requestFullscreen: () => Promise.resolve(),
+    };
+    playerStore.requestPlayerFullscreen(silentNoopContainer);
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    assert.equal(playerStore.isPseudoFullscreen.value, true, "静默无响应的 requestFullscreen 应自动降级网页全屏");
+    playerStore.exitPlayerFullscreen();
+
+    // 5. 原生全屏真正生效时（fullscreenElement 指向容器），不应误入网页全屏。
+    let nativeRequested = 0;
+    const nativeContainer = {
+      requestFullscreen: () => {
+        nativeRequested += 1;
+        document.fullscreenElement = nativeContainer;
+        return Promise.resolve();
+      },
+    };
+    playerStore.requestPlayerFullscreen(nativeContainer);
+    await flushMicrotasks();
+    assert.equal(nativeRequested, 1);
+    assert.equal(playerStore.isFullscreen.value, true);
+    assert.equal(playerStore.isPseudoFullscreen.value, false);
+  } finally {
+    document.fullscreenElement = prevFullscreenElement;
+    playerStore.exitPlayerFullscreen();
+  }
+});

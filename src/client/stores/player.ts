@@ -163,6 +163,8 @@ export const canSeek = signal(false);
 export const playbackRate = signal(readPlaybackRate());
 export const isMuted = signal(false);
 export const volume = signal(1);
+export const isPseudoFullscreen = signal(false);
+export const isFullscreen = signal(false);
 export const playerReady = signal(false);
 export const playerError = signal("");
 export const switchingSourceId = signal("");
@@ -193,6 +195,7 @@ let pendingStartTime = 0;
 let resumeResolve: ((choice: number | null) => void) | null = null;
 let resumeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 let autoplayTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+let fullscreenVerifyTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 const fallbackAttempts = new Set<string>();
 
 function setStatus(text: string, tone: StatusTone = ""): void {
@@ -480,6 +483,8 @@ function unbindVideoEvents(video: HTMLVideoElement): void {
   video.removeEventListener("seeked", handleVideoSeeked);
   video.removeEventListener("ended", handleVideoEnded);
   video.removeEventListener("volumechange", handleVideoVolumeChange);
+  video.removeEventListener("webkitbeginfullscreen", handleFullscreenChange);
+  video.removeEventListener("webkitendfullscreen", handleFullscreenChange);
 }
 
 function bindVideoEvents(video: HTMLVideoElement): void {
@@ -494,6 +499,8 @@ function bindVideoEvents(video: HTMLVideoElement): void {
   video.addEventListener("seeked", handleVideoSeeked);
   video.addEventListener("ended", handleVideoEnded);
   video.addEventListener("volumechange", handleVideoVolumeChange);
+  video.addEventListener("webkitbeginfullscreen", handleFullscreenChange);
+  video.addEventListener("webkitendfullscreen", handleFullscreenChange);
 }
 
 export function attachVideoElement(video: HTMLVideoElement): void {
@@ -638,6 +645,8 @@ function bindLifecycle(): void {
   }
   window.addEventListener("pagehide", handlePageHide);
   document.addEventListener("visibilitychange", handleVisibilityChange);
+  document.addEventListener("fullscreenchange", handleFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
 }
 
 function unbindLifecycle(): void {
@@ -646,6 +655,8 @@ function unbindLifecycle(): void {
   }
   window.removeEventListener("pagehide", handlePageHide);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
+  document.removeEventListener("fullscreenchange", handleFullscreenChange);
+  document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
 }
 
 function handlePageHide(): void {
@@ -1104,6 +1115,9 @@ function updateVideoSurface(): void {
     return;
   }
   const surface = resolveEpisodeSurface(episode);
+  if (surface.mode === "iframe") {
+    exitPseudoFullscreen();
+  }
   surfaceMode.value = surface.mode;
   iframeSrc.value = surface.mode === "iframe" ? surface.src : "about:blank";
 }
@@ -1164,7 +1178,12 @@ export async function mountPlayer(): Promise<void> {
   fallbackAttempts.clear();
   currentSession = null;
   currentEngine = null;
-  videoElement = null;
+  // Preact 子组件 TheaterVideoSurface 的 useEffect 先于父组件 mountPlayer 运行，
+  // 若 videoElement 已连接到当前 DOM 则保留引用，避免首次进页时被误清空。
+  if (videoElement && !videoElement.isConnected) {
+    unbindVideoEvents(videoElement);
+    videoElement = null;
+  }
   mediaEpoch.value = 0;
   attachedEpoch = -1;
   pendingStartTime = 0;
@@ -1236,6 +1255,8 @@ export function unmountPlayer(): void {
     unbindVideoEvents(videoElement);
   }
   videoElement = null;
+  exitPseudoFullscreen();
+  syncFullscreenState();
   unbindLifecycle();
   clearCompanionMood();
   playerReady.value = false;
@@ -1460,54 +1481,255 @@ export function toggleMute(): boolean {
   return nextMuted;
 }
 
-export function requestPlayerFullscreen(): void {
-  const video = videoElement as (HTMLVideoElement & {
-    webkitEnterFullscreen?: () => void;
-    webkitSupportsFullscreen?: boolean;
-  }) | null;
-  if (!video) {
+type FullscreenDocument = Document & {
+  fullscreenElement?: Element | null;
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  exitFullscreen?: () => Promise<void>;
+  webkitExitFullscreen?: () => void;
+};
+
+type FullscreenContainer = HTMLElement & {
+  webkitRequestFullscreen?: () => void | Promise<void>;
+};
+
+type FullscreenVideo = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitSupportsFullscreen?: boolean;
+  webkitDisplayingFullscreen?: boolean;
+};
+
+function getFullscreenDoc(): FullscreenDocument | null {
+  return typeof document !== "undefined" ? (document as FullscreenDocument) : null;
+}
+
+function isNativeFullscreenActive(): boolean {
+  const doc = getFullscreenDoc();
+  if (doc && (doc.fullscreenElement || doc.webkitFullscreenElement)) {
+    return true;
+  }
+  const video = videoElement as FullscreenVideo | null;
+  return Boolean(video?.webkitDisplayingFullscreen);
+}
+
+function tryLockLandscapeOnTouch(): void {
+  try {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const coarse = typeof window.matchMedia === "function"
+      && window.matchMedia("(pointer: coarse)").matches;
+    if (!coarse) {
+      return;
+    }
+    const orientation = window.screen?.orientation as (ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    }) | undefined;
+    if (orientation && typeof orientation.lock === "function") {
+      void orientation.lock("landscape").catch(() => undefined);
+    }
+  } catch {
+    // 非支持横屏锁定的环境静默忽略。
+  }
+}
+
+function tryUnlockOrientation(): void {
+  try {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const orientation = window.screen?.orientation;
+    if (orientation && typeof orientation.unlock === "function") {
+      orientation.unlock();
+    }
+  } catch {
+    // 忽略。
+  }
+}
+
+function clearFullscreenVerifyTimer(): void {
+  fullscreenVerifyTimer = clearTimestamp(fullscreenVerifyTimer);
+}
+
+function setPseudoFullscreenBodyClass(active: boolean): void {
+  try {
+    document.body?.classList?.toggle("is-player-pseudo-fullscreen", active);
+  } catch {
+    // 忽略。
+  }
+}
+
+function enterPseudoFullscreen(): void {
+  clearFullscreenVerifyTimer();
+  isPseudoFullscreen.value = true;
+  isFullscreen.value = true;
+  setPseudoFullscreenBodyClass(true);
+  tryLockLandscapeOnTouch();
+}
+
+function exitPseudoFullscreen(): void {
+  clearFullscreenVerifyTimer();
+  if (!isPseudoFullscreen.value) {
+    setPseudoFullscreenBodyClass(false);
     return;
   }
+  isPseudoFullscreen.value = false;
+  setPseudoFullscreenBodyClass(false);
+  isFullscreen.value = isNativeFullscreenActive();
+  if (!isFullscreen.value) {
+    tryUnlockOrientation();
+  }
+}
+
+function syncFullscreenState(): void {
+  const nativeActive = isNativeFullscreenActive();
+  if (nativeActive) {
+    clearFullscreenVerifyTimer();
+    if (isPseudoFullscreen.value) {
+      isPseudoFullscreen.value = false;
+      setPseudoFullscreenBodyClass(false);
+    }
+  }
+  isFullscreen.value = nativeActive || isPseudoFullscreen.value;
+  if (!isFullscreen.value) {
+    tryUnlockOrientation();
+  }
+}
+
+function scheduleNativeFullscreenVerify(delayMs = 220): void {
+  clearFullscreenVerifyTimer();
+  fullscreenVerifyTimer = globalThis.setTimeout(() => {
+    fullscreenVerifyTimer = null;
+    syncFullscreenState();
+    if (!isNativeFullscreenActive() && !isPseudoFullscreen.value) {
+      enterPseudoFullscreen();
+    } else if (isNativeFullscreenActive()) {
+      tryLockLandscapeOnTouch();
+    }
+  }, delayMs);
+}
+
+function handleFullscreenChange(): void {
+  syncFullscreenState();
+}
+
+export function exitPlayerFullscreen(): void {
+  clearFullscreenVerifyTimer();
+  const doc = getFullscreenDoc();
+  const video = videoElement as FullscreenVideo | null;
   try {
-    const doc = document as Document & {
-      fullscreenElement?: Element | null;
-      webkitFullscreenElement?: Element | null;
-      exitFullscreen?: () => Promise<void>;
-      webkitExitFullscreen?: () => void;
-    };
-    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    if (doc && (doc.fullscreenElement || doc.webkitFullscreenElement)) {
       if (typeof doc.exitFullscreen === "function") {
         void doc.exitFullscreen().catch(() => undefined);
       } else {
         doc.webkitExitFullscreen?.();
       }
-      return;
-    }
-    const container = video.parentElement;
-    if (document.fullscreenEnabled && container && typeof container.requestFullscreen === "function") {
-      void container.requestFullscreen().catch(() => {
-        if (typeof video.requestFullscreen === "function") {
-          void video.requestFullscreen().catch(() => {
-            setStatus("当前浏览器暂不允许全屏", "warn");
-          });
-        } else {
-          setStatus("当前浏览器暂不允许全屏", "warn");
-        }
-      });
-      return;
-    }
-    if (typeof video.webkitEnterFullscreen === "function") {
-      video.webkitEnterFullscreen();
-      return;
-    }
-    if (typeof video.requestFullscreen === "function") {
-      void video.requestFullscreen().catch(() => {
-        setStatus("当前浏览器暂不允许全屏", "warn");
-      });
+    } else if (video?.webkitDisplayingFullscreen) {
+      video.webkitExitFullscreen?.();
     }
   } catch {
-    setStatus("当前浏览器暂不允许全屏", "warn");
+    // 忽略。
   }
+  exitPseudoFullscreen();
+  syncFullscreenState();
+}
+
+export function requestPlayerFullscreen(targetContainer?: HTMLElement | null): void {
+  const doc = getFullscreenDoc();
+  const video = videoElement as FullscreenVideo | null;
+
+  if (isNativeFullscreenActive() || isPseudoFullscreen.value) {
+    exitPlayerFullscreen();
+    return;
+  }
+
+  const container = (
+    targetContainer
+    || video?.parentElement
+    || doc?.querySelector?.<HTMLElement>(".theater-surface")
+    || null
+  ) as FullscreenContainer | null;
+
+  // 1. 优先对容器发起原生全屏（保留自定义播控、倍速与手势）。
+  if (container && doc) {
+    const canStandard = doc.fullscreenEnabled !== false
+      && typeof container.requestFullscreen === "function";
+    if (canStandard) {
+      try {
+        const result = container.requestFullscreen();
+        // 部分内嵌 WebView（如 Electron webview / 微信）调用 requestFullscreen 会挂起或静默 resolve
+        // 但 fullscreenElement 仍为空：通过 220ms 校验自动降级为网页全屏，保证每次点击都生效。
+        scheduleNativeFullscreenVerify(220);
+        if (result && typeof result.then === "function") {
+          void result.then(() => {
+            syncFullscreenState();
+            if (isNativeFullscreenActive()) {
+              tryLockLandscapeOnTouch();
+            } else {
+              scheduleNativeFullscreenVerify(80);
+            }
+          }).catch(() => {
+            enterPseudoFullscreen();
+          });
+          return;
+        }
+        return;
+      } catch {
+        clearFullscreenVerifyTimer();
+        // 继续尝试 WebKit 或网页全屏兜底。
+      }
+    }
+
+    const webkitRequest = container.webkitRequestFullscreen;
+    if (doc.webkitFullscreenEnabled !== false && typeof webkitRequest === "function") {
+      try {
+        const result = webkitRequest.call(container);
+        scheduleNativeFullscreenVerify(220);
+        if (result && typeof (result as Promise<void>).then === "function") {
+          void (result as Promise<void>).then(() => {
+            syncFullscreenState();
+            if (isNativeFullscreenActive()) {
+              tryLockLandscapeOnTouch();
+            } else {
+              scheduleNativeFullscreenVerify(80);
+            }
+          }).catch(() => {
+            enterPseudoFullscreen();
+          });
+          return;
+        }
+        return;
+      } catch {
+        clearFullscreenVerifyTimer();
+        // 继续尝试 iOS video 原生全屏或网页全屏兜底。
+      }
+    }
+  }
+
+  // 2. iOS Safari 仅支持 <video> 自身原生全屏：同步在点击手势内发起。
+  if (
+    video
+    && typeof video.webkitEnterFullscreen === "function"
+    && video.webkitSupportsFullscreen !== false
+    && video.readyState >= 1
+  ) {
+    try {
+      video.webkitEnterFullscreen();
+      syncFullscreenState();
+      return;
+    } catch {
+      // 例如 WKWebView 或流未就绪时自动降级网页全屏。
+    }
+  }
+
+  // 3. 受限浏览器/内嵌 WebView 统一降级为网页全屏（100vw × 100dvh），保证按钮永不失效。
+  if (container) {
+    enterPseudoFullscreen();
+    return;
+  }
+
+  setStatus("当前浏览器暂不允许全屏", "warn");
 }
 
 export function togglePictureInPicture(): void {
