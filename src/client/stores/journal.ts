@@ -533,7 +533,7 @@ function persistJournal(state: JournalState): void {
   writeJson(STORAGE_KEYS.journal, state);
 }
 
-function grantBadges(ids: BadgeId[], silent = false): BadgeId[] {
+function grantBadges(ids: BadgeId[], _silent = false): BadgeId[] {
   const current = journalState.value;
   const fresh = [...new Set(ids)].filter((id) => (
     BADGE_IDS.has(id) && (current.badges[id] || 0) === 0
@@ -546,16 +546,6 @@ function grantBadges(ids: BadgeId[], silent = false): BadgeId[] {
     badges[id] = 1;
   }
   persistJournal({ ...current, badges });
-  if (!silent) {
-    const names = fresh
-      .map((id) => BADGE_DEFINITIONS.find((badge) => badge.id === id)?.name || "")
-      .filter(Boolean);
-    if (names.length > 0) {
-      showToast(`解锁「${names[0]}」星章${names.length > 1 ? ` 等 ${names.length} 枚` : ""}`, "ok", {
-        durationMs: 3000,
-      });
-    }
-  }
   return fresh;
 }
 
@@ -1069,7 +1059,7 @@ export function importJournalJson(raw: string): ImportJournalResult {
 export async function clearJournal(): Promise<boolean> {
   const confirmed = await confirmAction({
     title: "清空本机手账",
-    message: "会清空这台设备上的票根、高能书签、收藏动态与星章记录。退出登录不会清空，请确认已导出备份。",
+    message: "会清空这台设备上的票根、高能书签、收藏动态与小卡记录。退出登录不会清空，请确认已导出备份。",
     confirmLabel: "确定清空",
     danger: true,
   });

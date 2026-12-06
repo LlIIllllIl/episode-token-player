@@ -1528,12 +1528,14 @@ test("v3 视觉与架构回归：恒暗舞台令牌、统一 Vault 星章墙、�
   assert.match(concertCss, /\.oracle-wish\s*\{[^}]*color:\s*var\(--stage-ink-primary\)/);
   assert.match(concertCss, /\.lightstick-tap-copy strong\s*\{[^}]*color:\s*var\(--stage-ink-primary\)/);
 
-  const vaultSheet = read("components/concert/TheVaultSheet.tsx");
+  const appSource = read("App.tsx");
+  const concertView = read("components/concert/ConcertHallView.tsx");
   const journalTab = read("components/library/JournalTicketsTab.tsx");
-  assert.match(vaultSheet, /<VaultBadgeGrid\b/);
-  assert.match(journalTab, /<VaultBadgeGrid\b/);
-  assert.doesNotMatch(vaultSheet, /BADGE_ICONS/);
-  assert.doesNotMatch(journalTab, /BADGE_ICONS/);
+  assert.equal(fs.existsSync(path.join(CLIENT_ROOT, "components/concert/TheVaultSheet.tsx")), false, "秘密金库弹窗组件应已移除");
+  assert.equal(fs.existsSync(path.join(CLIENT_ROOT, "components/primitives/VaultBadgeGrid.tsx")), false, "星章墙组件应已移除");
+  assert.doesNotMatch(appSource, /TheVaultSheet/);
+  assert.doesNotMatch(concertView, /openVault|金库/);
+  assert.doesNotMatch(journalTab, /VaultBadgeGrid|星章墙|秘密金库/);
 
   const indexCss = read("styles/index.css");
   for (const splitFile of ["feed.css", "concert.css", "player.css", "library.css", "chat.css"]) {

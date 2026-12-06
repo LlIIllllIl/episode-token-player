@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import { LogOut, NotebookTabs, Sparkles } from "lucide-preact";
 import { vibrate } from "../../services/haptics";
 import { sound } from "../../services/soundEngine";
@@ -16,7 +16,6 @@ import {
   setSoundEnabled,
   soundEnabled,
 } from "../../stores/era";
-import { openVault } from "../../stores/concert";
 import { closeSheet, isSheetOpen } from "../../stores/sheets";
 import { openVodSourceSheet } from "../../stores/vodSources";
 import { setRoute } from "../../stores/router";
@@ -30,13 +29,11 @@ export function EraConsoleSheet() {
   const currentEra = era.value;
   const [draftNickname, setDraftNickname] = useState(nickname.value);
   const themeHeadingId = useId();
-  const vaultTapsRef = useRef(0);
   const capabilities = eraConsoleCapabilities(authStatus.value);
 
   useEffect(() => {
     if (open) {
       setDraftNickname(nickname.value);
-      vaultTapsRef.current = 0;
     }
   }, [open]);
 
@@ -60,22 +57,6 @@ export function EraConsoleSheet() {
       sound.chime();
     }
     dispatchBurst("sparkle");
-  };
-
-  const handleVaultTap = () => {
-    vaultTapsRef.current += 1;
-    if (vaultTapsRef.current < 5) {
-      return;
-    }
-    vaultTapsRef.current = 0;
-    vibrate("heartbeat");
-    dispatchBurst("sparkle");
-    commitNickname();
-    showToast("The Vault 的暗门听见了第五次心跳，星章秘库已开启", "ok", {
-      durationMs: 3200,
-    });
-    // 连点彩蛋直接进入星章秘库，替换当前控台浮层。
-    openVault();
   };
 
   const handleLogout = async () => {
@@ -103,13 +84,7 @@ export function EraConsoleSheet() {
       <div class="era-console">
         <section class="era-section" aria-labelledby={themeHeadingId}>
           <h3 id={themeHeadingId} class="era-section-heading">
-            <button
-              type="button"
-              class="era-console-title"
-              onClick={handleVaultTap}
-            >
-              时代主题
-            </button>
+            时代主题
           </h3>
 
           <div class="era-wheel" role="group" aria-labelledby={themeHeadingId}>

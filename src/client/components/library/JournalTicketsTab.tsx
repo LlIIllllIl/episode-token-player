@@ -6,14 +6,13 @@ import {
   Coffee,
   Download,
   Leaf,
-  Lock,
   Sparkles,
   Ticket,
   Trash2,
   Upload,
   Zap,
 } from "lucide-preact";
-import { BADGE_DEFINITIONS, FAN_MOOD_META } from "../../config/fanContent";
+import { FAN_MOOD_META } from "../../config/fanContent";
 import { downloadTextFile } from "../../services/download";
 import { vibrate } from "../../services/haptics";
 import {
@@ -26,18 +25,15 @@ import {
   ticketCount,
   tickets,
   TICKET_NOTE_MAX,
-  unlockedBadgeIds,
   updateTicketNote,
 } from "../../stores/journal";
 import { era } from "../../stores/era";
 import { recentPlays } from "../../stores/library";
 import { setRoute } from "../../stores/router";
-import { openSheet } from "../../stores/sheets";
 import { dispatchBurst, showToast } from "../../stores/ui";
 import { formatMediaTime, formatTicketDate, localDateKey } from "../../utils/time";
 import { Button } from "../primitives/Button";
 import { FoilCard } from "../primitives/FoilCard";
-import { VaultBadgeGrid } from "../primitives/VaultBadgeGrid";
 import type { FanMood, FanTicket } from "../../types";
 
 type MoodIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
@@ -61,7 +57,6 @@ function ticketStyleClass(ticket: FanTicket): string {
 
 export function JournalTicketsTab() {
   const journalTickets = tickets.value;
-  const unlocked = new Set(unlockedBadgeIds.value);
   const [ticketIndex, setTicketIndex] = useState(0);
   const [posterBusy, setPosterBusy] = useState(false);
   const swipeStartRef = useRef<number | null>(null);
@@ -347,23 +342,6 @@ export function JournalTicketsTab() {
             <span>收藏动态</span>
           </div>
         </div>
-      </section>
-
-      <section class="vault-wall" aria-labelledby="vault-wall-title">
-        <div class="section-head">
-          <h2 id="vault-wall-title">星章墙</h2>
-          <button
-            type="button"
-            class="vault-wall-entry"
-            aria-label={`打开秘密金库，已点亮 ${unlocked.size} / ${BADGE_DEFINITIONS.length} 枚星章`}
-            onClick={() => openSheet("vault")}
-          >
-            <Lock size={14} strokeWidth={1.6} aria-hidden="true" />
-            <span>金库</span>
-            <span class="numeric" aria-hidden="true">{unlocked.size}/{BADGE_DEFINITIONS.length}</span>
-          </button>
-        </div>
-        <VaultBadgeGrid unlockedIds={unlocked} ariaLabel="Vault 星章" />
       </section>
 
       <section class="journal-manage" aria-labelledby="journal-manage-title">

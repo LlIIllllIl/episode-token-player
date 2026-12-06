@@ -1,13 +1,12 @@
 import { useEffect } from "preact/hooks";
-import { KeyRound, Sparkles } from "lucide-preact";
+import { Sparkles } from "lucide-preact";
 import "../../styles/concert.css";
-import { BADGE_DEFINITIONS } from "../../config/fanContent";
 import { BlindBoxIcon, LightstickIcon } from "../icons";
-import { unlockedBadgeIds } from "../../stores/journal";
 import {
   concertTab,
   ensureWatchlistLoaded,
-  openVault,
+  gachaCollectedCount,
+  gachaTotalCount,
   setConcertTab,
   tickMilestones,
 } from "../../stores/concert";
@@ -22,7 +21,7 @@ import { PhotocardBinder } from "./PhotocardBinder";
 
 export function ConcertHallView() {
   const tab = concertTab.value;
-  const unlockedCount = unlockedBadgeIds.value.length;
+  const collectedCount = gachaCollectedCount.value;
 
   useEffect(() => {
     tickMilestones();
@@ -36,13 +35,13 @@ export function ConcertHallView() {
         <button
           type="button"
           class="concert-vault-btn"
-          onClick={openVault}
-          aria-label={`打开星章金库，已点亮 ${unlockedCount} / ${BADGE_DEFINITIONS.length} 枚`}
+          onClick={() => setConcertTab("gacha")}
+          aria-label={`前往盲盒小卡，已收集 ${collectedCount} / ${gachaTotalCount} 张`}
         >
-          <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" />
-          <span>金库</span>
+          <BlindBoxIcon size={15} strokeWidth={1.6} aria-hidden="true" />
+          <span>小卡</span>
           <span class="concert-vault-count numeric" aria-hidden="true">
-            {unlockedCount}/{BADGE_DEFINITIONS.length}
+            {collectedCount}/{gachaTotalCount}
           </span>
         </button>
       </header>

@@ -34,7 +34,7 @@ export function LyricChallengeGame() {
         <div class="lyric-scores">
           <span
             class="state-chip numeric"
-            aria-label={reachedGoal ? `当前连击 ${streak}` : `当前连击 ${streak} / ${STREAK_GOAL}，达成 5 连点亮金曲词库王星章`}
+            aria-label={reachedGoal ? `当前连击 ${streak}` : `当前连击 ${streak} / ${STREAK_GOAL}`}
           >
             <Flame size={13} strokeWidth={1.5} aria-hidden="true" />
             {reachedGoal ? `连击 ${streak}` : `${streak}/${STREAK_GOAL}`}

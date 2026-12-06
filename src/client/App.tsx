@@ -40,11 +40,6 @@ const MascotChatSheet = createAsyncSheet(
   () => import("./components/chat/MascotChatSheet"),
   "MascotChatSheet",
 );
-const TheVaultSheet = createAsyncSheet(
-  "sheet-vault",
-  () => import("./components/concert/TheVaultSheet"),
-  "TheVaultSheet",
-);
 const EraConsoleSheet = createAsyncSheet(
   "sheet-era-console",
   () => import("./components/layout/EraConsoleSheet"),
@@ -135,7 +130,6 @@ export function App() {
       <VodSourceSheet active={isSheetOpen("vod-sources")} />
       <TicketPreviewSheet active={Boolean(ticketPreview.value)} />
       <MascotChatSheet active={isSheetOpen("chat")} />
-      <TheVaultSheet active={isSheetOpen("vault")} />
       <UpdateAnnouncementModal active={Boolean(announcement.value)} />
       <AsyncConfirmSheet active={confirmState.value.open} />
       <ToastHost />

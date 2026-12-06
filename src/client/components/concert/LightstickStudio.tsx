@@ -36,7 +36,7 @@ export function LightstickStudio() {
         <h2 id="lightstick-title">应援荧光棒</h2>
         <span
           class={`lightstick-heat numeric${heatLit ? " is-lit" : ""}`}
-          aria-label={heatLit ? `应援热力 ${heat}，已点亮星海点灯人` : `应援热力 ${heat} / ${HEAT_GOAL}，满 ${HEAT_GOAL} 点亮星海点灯人星章`}
+          aria-label={heatLit ? `应援热力 ${heat}，热度已满格` : `应援热力 ${heat} / ${HEAT_GOAL}`}
         >
           <Flame size={13} strokeWidth={1.6} aria-hidden="true" />
           <span>{heatLit ? heat : `${heat}/${HEAT_GOAL}`}</span>
