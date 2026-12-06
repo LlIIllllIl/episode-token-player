@@ -46,7 +46,7 @@ export interface IdolFeedPost {
   updatedAt?: number;
 }
 
-export type FeedSourceFormat = "rss" | "atom" | "json";
+export type FeedSourceFormat = "rss" | "atom" | "json" | "apify";
 
 export interface IdolFeedSource {
   id: string;

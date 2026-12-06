@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # 调用站内同步接口，拉取所有已启用的动态订阅源。
-# 由 systemd timer 每小时触发，也可手动执行：
-#   bash scripts/sync-idol-feed.sh
+# 由 systemd timer 触发，也可手动执行：
+#   bash scripts/sync-idol-feed.sh                           # 同步全部启用源
+#   bash scripts/sync-idol-feed.sh --exclude-formats apify   # 仅同步非 Apify 源（每小时定时器）
+#   bash scripts/sync-idol-feed.sh --formats apify           # 仅同步 Apify 源（每 2 小时定时器）
 #
 # 安全约定：
 # - 不 source .runtime.env，避免把配置当作 shell 脚本执行；
@@ -19,11 +21,40 @@ if ! command -v "$NODE_BIN" >/dev/null 2>&1; then
   exit 1
 fi
 
+FORMATS_CSV=""
+EXCLUDE_FORMATS_CSV=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --formats)
+      if [[ $# -lt 2 ]]; then
+        echo "--formats 缺少参数值" >&2
+        exit 2
+      fi
+      FORMATS_CSV="$2"
+      shift 2
+      ;;
+    --exclude-formats)
+      if [[ $# -lt 2 ]]; then
+        echo "--exclude-formats 缺少参数值" >&2
+        exit 2
+      fi
+      EXCLUDE_FORMATS_CSV="$2"
+      shift 2
+      ;;
+    *)
+      echo "不支持的参数：$1" >&2
+      exit 2
+      ;;
+  esac
+done
+
 # node 读取环境变量（或 .runtime.env），并生成不含明文 Token 的 curl 配置。
 CONFIG_JS=$(cat <<'NODE'
 const path = require("node:path");
 const appDir = process.argv[1];
 const envFile = process.argv[2];
+const formatsCsv = process.argv[3] || "";
+const excludeFormatsCsv = process.argv[4] || "";
 
 // systemd 会通过 EnvironmentFile 注入变量；本地手动执行时再回退到 dotenv。
 // dotenv 默认不覆盖已有变量，因此这里只在任一必需变量缺失时读取。
@@ -54,11 +85,21 @@ const port = process.env.PORT || "3000";
 const url = "http://" + host + ":" + port + "/api/idol-feed/sync";
 const encoded = encodeURIComponent(token);
 
+const payload = {};
+const parseCsv = (raw) => raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+const formats = parseCsv(formatsCsv);
+const excludeFormats = parseCsv(excludeFormatsCsv);
+if (formats.length > 0) {
+  payload.formats = formats;
+}
+if (excludeFormats.length > 0) {
+  payload.excludeFormats = excludeFormats;
+}
 const lines = [
-  "url = \"" + url + "\"",
-  "header = \"Authorization: Bearer " + encoded + "\"",
+  "url = " + JSON.stringify(url),
+  "header = " + JSON.stringify("Authorization: Bearer " + encoded),
   "header = \"Content-Type: application/json\"",
-  "data = \"{}\"",
+  "data = " + JSON.stringify(JSON.stringify(payload)),
   ""
 ];
 process.stdout.write(lines.join("\n"));
@@ -102,7 +143,7 @@ NODE
 echo "==> $(date '+%Y-%m-%dT%H:%M:%S%z') 开始同步动态订阅源"
 
 # 先由 node 生成 curl 配置：配置缺失时直接退出 1，避免把空配置喂给 curl 产生误导报错。
-CURL_CONFIG="$("$NODE_BIN" -e "$CONFIG_JS" "$APP_DIR" "$ENV_FILE")"
+CURL_CONFIG="$("$NODE_BIN" -e "$CONFIG_JS" "$APP_DIR" "$ENV_FILE" "$FORMATS_CSV" "$EXCLUDE_FORMATS_CSV")"
 
 set +e
 RESPONSE="$(printf '%s\n' "$CURL_CONFIG" \

@@ -1,0 +1,11 @@
+[Unit]
+Description=Every-2-hour Apify Instagram feed sync
+
+[Timer]
+OnCalendar=00/2:00:00
+RandomizedDelaySec=300
+Persistent=true
+Unit=episode-instagram-apify-sync.service
+
+[Install]
+WantedBy=timers.target

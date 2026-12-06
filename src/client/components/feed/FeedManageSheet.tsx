@@ -21,9 +21,10 @@ import {
   syncFeedSources,
 } from "../../stores/feed";
 import { confirmAction } from "../../stores/ui";
-import { formatRelativeTime } from "../../utils/time";
+import { formatCompactRelativeTime, formatRelativeTime } from "../../utils/time";
 import { BottomSheet } from "../primitives/BottomSheet";
 import { Button } from "../primitives/Button";
+import { PlatformMark } from "../primitives/PlatformMark";
 import { FeedIdolManageTab } from "./FeedIdolManageTab";
 import type {
   FeedPlatform,
@@ -155,6 +156,7 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
     setEditingSourceId("");
     setSourceName("");
     setSourceUrl("");
+    setSourceFormat(sourcePlatform === "instagram" ? "apify" : "rss");
     setSourceMessage("");
   };
 
@@ -193,12 +195,13 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
       return;
     }
     const feedUrl = sourceUrl.trim();
+    const isApifyInstagram = sourcePlatform === "instagram" && sourceFormat === "apify";
     if (!feedUrl) {
-      setSourceMessage("请填写 Feed 地址");
+      setSourceMessage(isApifyInstagram ? "请填写 Instagram 用户名或主页链接" : "请填写 Feed 地址");
       return;
     }
-    // 手动校验协议，避免移动端粘贴带首尾空格时被浏览器原生 url 输入框静默拦截。
-    if (!/^https?:\/\//i.test(feedUrl)) {
+    // 非 Apify 源需校验协议；Apify Instagram 源允许直接填用户名（如 silencewang.0917）或主页链接。
+    if (!isApifyInstagram && !/^https?:\/\//i.test(feedUrl)) {
       setSourceMessage("Feed 地址必须以 http:// 或 https:// 开头");
       return;
     }
@@ -236,7 +239,7 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
         closeSourceForm();
         return;
       }
-      setSourceMessage("已保存，正在同步…");
+      setSourceMessage(saved.format === "apify" ? "已保存，正在通过 Apify 同步…" : "已保存，正在同步…");
       const synced = await syncFeedSources(saved.id);
       if (!synced) {
         // 同步失败时保留表单与失败提示，避免用户以为保存也失败了。
@@ -249,12 +252,37 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
     }
   };
 
+  const handlePlatformChange = (nextPlatform: FeedPlatform) => {
+    setSourcePlatform(nextPlatform);
+    if (nextPlatform === "instagram") {
+      // Instagram 默认改走 Apify 免小号采集，但仍保留格式选择器可切换 RSS/Atom/JSON。
+      if (!editingSourceId) {
+        setSourceFormat("apify");
+      }
+      return;
+    }
+    if (sourceFormat === "apify") {
+      setSourceFormat(nextPlatform === "youtube" ? "atom" : "rss");
+    }
+  };
+
   const handleSourceUrlChange = (value: string) => {
     setSourceUrl(value);
     // 编辑态下偶像/平台已锁定，不能再根据 URL 自动改写平台。
-    if (!editingSourceId && /youtube\.com\/feeds\/videos\.xml/i.test(value)) {
+    if (editingSourceId) {
+      return;
+    }
+    if (/youtube\.com\/feeds\/videos\.xml/i.test(value)) {
       setSourcePlatform("youtube");
       setSourceFormat("atom");
+      return;
+    }
+    if (
+      /(?:^|\/\/)(?:www\.|m\.)?instagram\.com\/[a-z0-9._]+(?:\/?(?:\?.*)?)?$/i.test(value.trim())
+      && !/instagram\.com\/(?:p|reel|reels|stories|explore|accounts)\b/i.test(value)
+    ) {
+      setSourcePlatform("instagram");
+      setSourceFormat("apify");
     }
   };
 
@@ -441,7 +469,7 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
                     class="select"
                     value={sourcePlatform}
                     disabled={Boolean(editingSourceId)}
-                    onChange={(event) => setSourcePlatform((event.currentTarget as HTMLSelectElement).value as FeedPlatform)}
+                    onChange={(event) => handlePlatformChange((event.currentTarget as HTMLSelectElement).value as FeedPlatform)}
                   >
                     <option value="instagram">Instagram</option>
                     <option value="x">X</option>
@@ -451,8 +479,9 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
                   </select>
                 </label>
                 <label class="field">
-                  <span class="field-label">格式</span>
+                  <span class="field-label">采集方式</span>
                   <select class="select" value={sourceFormat} onChange={(event) => setSourceFormat((event.currentTarget as HTMLSelectElement).value as FeedSourceFormat)}>
+                    {sourcePlatform === "instagram" ? <option value="apify">Apify（免小号）</option> : null}
                     <option value="rss">RSS</option>
                     <option value="atom">Atom</option>
                     <option value="json">JSON</option>
@@ -467,9 +496,27 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
                 <input class="input" value={sourceName} maxLength={120} placeholder="可选，默认「偶像 · 平台」" onInput={(event) => setSourceName((event.currentTarget as HTMLInputElement).value)} />
               </label>
               <label class="field">
-                <span class="field-label">Feed 地址</span>
-                <input class="input" type="text" inputMode="url" value={sourceUrl} placeholder="https://www.youtube.com/feeds/videos.xml?channel_id=..." onInput={(event) => handleSourceUrlChange((event.currentTarget as HTMLInputElement).value)} />
+                <span class="field-label">
+                  {sourcePlatform === "instagram" && sourceFormat === "apify"
+                    ? "Instagram 账号或主页链接"
+                    : "Feed 地址"}
+                </span>
+                <input
+                  class="input"
+                  type="text"
+                  inputMode="url"
+                  value={sourceUrl}
+                  placeholder={
+                    sourcePlatform === "instagram" && sourceFormat === "apify"
+                      ? "silencewang.0917 或 https://www.instagram.com/silencewang.0917/"
+                      : "https://www.youtube.com/feeds/videos.xml?channel_id=..."
+                  }
+                  onInput={(event) => handleSourceUrlChange((event.currentTarget as HTMLInputElement).value)}
+                />
               </label>
+              {sourcePlatform === "instagram" && sourceFormat === "apify" ? (
+                <p class="field-hint">保存后将由 Apify 免小号抓取公开主页，并自动纳入定时同步</p>
+              ) : null}
               {sourceMessage ? <p class="feed-manage-message" role="status">{sourceMessage}</p> : null}
               <Button
                 type="submit"
@@ -506,18 +553,40 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
             ) : null
           ) : (
             <ul class="feed-source-list">
-              {feedSources.value.map((source) => (
+              {feedSources.value.map((source) => {
+                const statusText = sourceStatusLabel(source.lastStatus);
+                const syncTitle = source.lastSyncedAt
+                  ? `${statusText} · ${formatRelativeTime(source.lastSyncedAt)}同步`
+                  : statusText;
+                return (
                 <li key={source.id} class={`feed-source-item${source.enabled ? "" : " is-disabled"}`}>
-                  <div class="feed-source-copy">
-                    <strong class="feed-source-name" title={source.feedUrl}>{source.name}</strong>
-                    <small class="feed-source-meta">
-                      {findIdol(source.idolId)?.name || source.idolId} · {SOURCE_PLATFORM_LABELS[source.platform] || source.platform} · {source.format.toUpperCase()}
-                      <span class={`feed-source-state is-${source.lastStatus || "idle"}`}> · {sourceStatusLabel(source.lastStatus)}</span>
-                      {source.lastSyncedAt ? ` · ${formatRelativeTime(source.lastSyncedAt)}同步` : ""}
-                    </small>
-                    {source.lastStatus === "error" && source.lastError ? (
-                      <small class="feed-source-error" title={source.lastError}>{source.lastError}</small>
-                    ) : null}
+                  <div class="feed-source-main">
+                    <span class={`feed-source-badge is-${source.platform}`} aria-hidden="true">
+                      <PlatformMark platform={source.platform} size={16} />
+                    </span>
+                    <div class="feed-source-copy">
+                      <div class="feed-source-head">
+                        <strong class="feed-source-name" title={source.feedUrl}>{source.name}</strong>
+                        <small class={`feed-source-sync is-${source.lastStatus || "idle"}${source.lastSyncedAt ? "" : " is-dot-only"}`} title={syncTitle}>
+                          <span class="feed-source-dot" aria-hidden="true" />
+                          <span class="visually-hidden">{statusText}</span>
+                          {source.lastSyncedAt ? (
+                            <span class="feed-source-time">{formatCompactRelativeTime(source.lastSyncedAt)}</span>
+                          ) : null}
+                        </small>
+                      </div>
+                      <div class="feed-source-meta">
+                        <span class="feed-source-meta-text">
+                          {findIdol(source.idolId)?.name || source.idolId} · {SOURCE_PLATFORM_LABELS[source.platform] || source.platform}
+                        </span>
+                        <span class={`feed-source-format is-${source.format}`}>
+                          {source.format.toUpperCase()}
+                        </span>
+                      </div>
+                      {source.lastStatus === "error" && source.lastError ? (
+                        <small class="feed-source-error" title={source.lastError}>{source.lastError}</small>
+                      ) : null}
+                    </div>
                   </div>
                   <div class="feed-source-actions">
                     <label class="feed-switch">
@@ -562,7 +631,8 @@ export function FeedManageSheet({ open, onClose, initialAction = null }: FeedMan
                     </button>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
 

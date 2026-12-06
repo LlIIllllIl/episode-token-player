@@ -21,7 +21,7 @@ export const DEFAULT_IDOLS: IdolProfile[] = [
       badgeText: "0917",
     },
     socialAccounts: {
-      instagram: { handle: "@silencetwang", url: "https://www.instagram.com/silencetwang/" },
+      instagram: { handle: "@silencewang.0917", url: "https://www.instagram.com/silencewang.0917/" },
       x: {
         handle: "@SilenceWang",
         url: "https://x.com/search?q=%E6%B1%AA%E8%8B%8F%E6%B3%B7",

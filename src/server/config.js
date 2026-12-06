@@ -138,6 +138,11 @@ function loadConfig(env = process.env) {
     idolFeedSyncTimeoutMs: Number(env.IDOL_FEED_SYNC_TIMEOUT_MS || 15000),
     idolFeedSyncRateMax: Number(env.IDOL_FEED_SYNC_RATE_MAX || 6),
     idolFeedSyncRateWindowMs: Number(env.IDOL_FEED_SYNC_RATE_WINDOW_MS || 60 * 1000),
+    apifyToken: String(env.APIFY_TOKEN || "").trim(),
+    apifyInstagramActor: String(env.APIFY_INSTAGRAM_ACTOR || "apify~instagram-profile-scraper").trim()
+      || "apify~instagram-profile-scraper",
+    apifyInstagramWindowDays: parseOptionalNonNegativeInt(env.APIFY_INSTAGRAM_WINDOW_DAYS, 30),
+    apifyInstagramTimeoutMs: parseOptionalNonNegativeInt(env.APIFY_INSTAGRAM_TIMEOUT_MS, 90000),
     mysqlHost: env.MYSQL_HOST || "127.0.0.1",
     mysqlPort: Number(env.MYSQL_PORT || 3306),
     mysqlUser: env.MYSQL_USER || "episode_player",
@@ -294,6 +299,21 @@ function assertConfig(config) {
     config.idolFeedSyncRateWindowMs > MAX_TIMER_DELAY_MS
   ) {
     throw new Error(`启动失败：IDOL_FEED_SYNC_RATE_WINDOW_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
+  }
+
+  if (
+    !Number.isSafeInteger(config.apifyInstagramWindowDays)
+    || config.apifyInstagramWindowDays < 0
+  ) {
+    throw new Error("启动失败：APIFY_INSTAGRAM_WINDOW_DAYS 必须是大于等于 0 的整数");
+  }
+
+  if (
+    !Number.isSafeInteger(config.apifyInstagramTimeoutMs)
+    || config.apifyInstagramTimeoutMs < 1000
+    || config.apifyInstagramTimeoutMs > MAX_TIMER_DELAY_MS
+  ) {
+    throw new Error(`启动失败：APIFY_INSTAGRAM_TIMEOUT_MS 必须是 1000 至 ${MAX_TIMER_DELAY_MS} 的整数`);
   }
 
   if (!config.mysqlHost || !config.mysqlUser || !config.mysqlDatabase) {

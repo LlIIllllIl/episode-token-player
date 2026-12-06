@@ -1,0 +1,13 @@
+[Unit]
+Description=Sync enabled Apify Instagram sources in Episode Token Player
+Wants=network-online.target
+After=network-online.target episode-token-player.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/episode-token-player
+EnvironmentFile=/opt/episode-token-player/.runtime.env
+ExecStart=/usr/bin/env bash /opt/episode-token-player/scripts/sync-idol-feed.sh --formats apify
+TimeoutStartSec=240
+NoNewPrivileges=true
+PrivateTmp=true

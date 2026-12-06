@@ -347,6 +347,10 @@ POST /api/chat                                                           # AI �
 | `IDOL_FEED_SYNC_TIMEOUT_MS` | `15000` | 订阅源单次拉取超时（ms） |
 | `IDOL_FEED_SYNC_RATE_MAX` | `6` | 单 IP 同步接口限流次数 |
 | `IDOL_FEED_SYNC_RATE_WINDOW_MS` | `60000` | 同步接口限流窗口时长（ms） |
+| `APIFY_TOKEN` | 空 | 可选：Apify Personal API Token；设置后可在订阅源管理中添加 `apify` 格式的 Instagram 订阅源，免小号自动同步公开主页 |
+| `APIFY_INSTAGRAM_WINDOW_DAYS` | `30` | Apify Instagram 同步窗口天数（`0` 表示不限制时间窗口） |
+| `APIFY_INSTAGRAM_ACTOR` | `apify~instagram-profile-scraper` | 可选覆盖 Apify Actor 标识 |
+| `APIFY_INSTAGRAM_TIMEOUT_MS` | `90000` | Apify 单次同步等待超时（ms） |
 
 ### 片库检索与上游请求
 

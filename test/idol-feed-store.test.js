@@ -810,3 +810,42 @@ test("读取动态时过滤历史误抓的微博小图标，重同步自动修�
   assert.equal(repeat.updated, 0);
   assert.equal(repeat.duplicates, 1);
 });
+
+test("订阅源支持 apify 格式：规范化 Instagram 用户名/主页链接并仅允许 instagram 平台", async () => {
+  const fake = createFakePool();
+  const store = createIdolFeedStore({ pool: fake.pool, now: () => NOW });
+
+  const saved = await store.upsertSource({
+    idolId: "sulong",
+    platform: "instagram",
+    name: "汪苏泷",
+    feedUrl: "@silencewang.0917",
+    format: "apify",
+  });
+  assert.equal(saved.format, "apify");
+  assert.equal(saved.feedUrl, "https://www.instagram.com/silencewang.0917/");
+
+  // 非 Instagram 平台不允许选择 apify。
+  await assert.rejects(
+    () => store.upsertSource({
+      idolId: "sulong",
+      platform: "weibo",
+      name: "误选 Apify",
+      feedUrl: "silencewang.0917",
+      format: "apify",
+    }),
+    /仅支持 Instagram/,
+  );
+
+  // 非公开主页路径（如单帖 /p/...）被拒绝。
+  await assert.rejects(
+    () => store.upsertSource({
+      idolId: "sulong",
+      platform: "instagram",
+      name: "非法链接",
+      feedUrl: "https://www.instagram.com/p/DgaPNMCAFN1/",
+      format: "apify",
+    }),
+    /有效的 Instagram 用户名或公开主页链接/,
+  );
+});

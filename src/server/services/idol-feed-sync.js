@@ -3,6 +3,13 @@
 const crypto = require("node:crypto");
 const dns = require("node:dns");
 const net = require("node:net");
+const {
+  DEFAULT_APIFY_ACTOR,
+  DEFAULT_WINDOW_DAYS,
+  extractInstagramUsername,
+  mapApifyProfileToPosts,
+  runApifyInstagramProfiles,
+} = require("./apify-instagram-sync");
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 8000;
@@ -1230,6 +1237,7 @@ function createIdolFeedSyncService({
   resolver = dns.promises.lookup,
   now = Date.now,
   logger = console,
+  apifyRunner = null,
 } = {}) {
   if (!store) {
     throw new Error("idol feed sync requires a feed store");
@@ -1243,6 +1251,18 @@ function createIdolFeedSyncService({
     ? Math.min(rawConcurrency, 8)
     : DEFAULT_MAX_CONCURRENT_SYNCS;
   const mediaProxyBase = String(config.idolFeedMediaProxyBase || "");
+  const apifyToken = String(config.apifyToken || "").trim();
+  const apifyActor = String(config.apifyInstagramActor || DEFAULT_APIFY_ACTOR).trim()
+    || DEFAULT_APIFY_ACTOR;
+  const apifyWindowDays = Number.isSafeInteger(Number(config.apifyInstagramWindowDays))
+    && Number(config.apifyInstagramWindowDays) >= 0
+    ? Number(config.apifyInstagramWindowDays)
+    : DEFAULT_WINDOW_DAYS;
+  // HTTP 同步请求受服务端 120s requestTimeout 约束，单次 Apify 等待默认上限 90s，留足安全余量。
+  const apifyTimeoutMs = Math.min(
+    105_000,
+    Math.max(10_000, Number(config.apifyInstagramTimeoutMs || 90_000)),
+  );
   const allowedPrivateHosts = parseAllowedPrivateHosts(config.idolFeedAllowedPrivateHosts || []);
 
   async function fetchSource(source) {
@@ -1324,7 +1344,189 @@ function createIdolFeedSyncService({
     }
   }
 
+  async function recordSourceError(sourceId, message) {
+    const cleanMessage = String(message || "同步失败").slice(0, 300);
+    logger?.warn?.(`动态订阅源 ${sourceId} 同步失败：${cleanMessage}`);
+    try {
+      await store.updateSourceStatus(sourceId, {
+        lastSyncedAt: Number(now()),
+        lastStatus: "error",
+        lastError: cleanMessage,
+      });
+    } catch {
+      // 状态写回失败不影响结果返回。
+    }
+    return {
+      sourceId,
+      status: "error",
+      fetched: 0,
+      upserted: 0,
+      skipped: 0,
+      duplicates: 0,
+      filteredOld: 0,
+      error: cleanMessage,
+    };
+  }
+
+  // 把同一批次的全部 Apify Instagram 订阅源合并进一次 Actor 运行，
+  // 既减少等待耗时，又避免多个账号重复启动 Actor。
+  async function syncApifySources(apifySources) {
+    if (!Array.isArray(apifySources) || apifySources.length === 0) {
+      return [];
+    }
+    if (!apifyRunner && !apifyToken) {
+      const results = [];
+      for (const source of apifySources) {
+        results.push(await recordSourceError(
+          source.id,
+          "服务端未配置 APIFY_TOKEN，无法同步 Apify 订阅源",
+        ));
+      }
+      return results;
+    }
+
+    const prepared = apifySources.map((source) => ({
+      source,
+      username: extractInstagramUsername(source.feedUrl),
+    }));
+    const validEntries = prepared.filter((entry) => entry.username);
+    const resultsBySourceId = new Map();
+
+    for (const entry of prepared) {
+      if (!entry.username) {
+        resultsBySourceId.set(
+          entry.source.id,
+          await recordSourceError(entry.source.id, "Apify Instagram 订阅源缺少有效用户名"),
+        );
+      }
+    }
+
+    if (validEntries.length > 0) {
+      let runResult;
+      try {
+        const usernames = [...new Set(validEntries.map((entry) => entry.username))];
+        runResult = apifyRunner
+          ? await apifyRunner({
+            usernames,
+            actor: apifyActor,
+            timeoutMs: apifyTimeoutMs,
+          })
+          : await runApifyInstagramProfiles({
+            token: apifyToken,
+            usernames,
+            actor: apifyActor,
+            waitForFinishSecs: Math.min(90, Math.max(15, Math.floor(apifyTimeoutMs / 1000))),
+            timeoutMs: apifyTimeoutMs,
+            fetchImpl,
+            now,
+          });
+      } catch (error) {
+        const message = `Apify 同步失败：${error?.message || error || "未知错误"}`;
+        for (const entry of validEntries) {
+          resultsBySourceId.set(
+            entry.source.id,
+            await recordSourceError(entry.source.id, message),
+          );
+        }
+        return apifySources.map((source) => resultsBySourceId.get(source.id));
+      }
+
+      const profiles = Array.isArray(runResult?.profiles) ? runResult.profiles : [];
+      const profileByUsername = new Map();
+      for (const profile of profiles) {
+        const key = String(profile?.username || "").trim().replace(/^@+/, "").toLowerCase();
+        if (key && !profileByUsername.has(key)) {
+          profileByUsername.set(key, profile);
+        }
+      }
+
+      for (const { source, username } of validEntries) {
+        const sourceId = source.id;
+        try {
+          const profile = profileByUsername.get(username);
+          if (!profile) {
+            resultsBySourceId.set(
+              sourceId,
+              await recordSourceError(sourceId, `Apify 未返回 @${username} 的主页数据`),
+            );
+            continue;
+          }
+          if (profile.error) {
+            const detail = String(profile.errorDescription || profile.error || "未知错误").trim();
+            resultsBySourceId.set(
+              sourceId,
+              await recordSourceError(sourceId, `Apify 抓取 @${username} 失败：${detail}`),
+            );
+            continue;
+          }
+
+          const fetchedAt = Number(now());
+          const mapped = mapApifyProfileToPosts(
+            profile,
+            { idolId: source.idolId, username, displayName: source.name },
+            { now: () => fetchedAt, windowDays: apifyWindowDays },
+          );
+          const selected = mapped.items.slice(0, MAX_SYNC_ITEMS);
+          const overflowSkipped = mapped.items.length - selected.length;
+          const items = selected.map((item) => ({
+            ...item,
+            media: rewriteMediaProxy(item.media, mediaProxyBase),
+          }));
+
+          // Apify 返回的 Instagram CDN 图床链接带短期签名，使用 skipExisting: false
+          // 在刷新点赞/评论的同时续期图片链接，并自动认领此前 webhook 入库的无归属同帖。
+          const result = items.length > 0
+            ? await store.ingest(items, {
+              sourceKind: "rss",
+              sourceId,
+              fetchedAt,
+              skipExisting: false,
+            })
+            : { inserted: 0, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+
+          const failed = Number(result.failed || 0);
+          const inserted = Number(result.inserted || 0);
+          const updated = Number(result.updated || 0);
+          const duplicates = Number(result.duplicates || 0);
+          if (items.length > 0 && inserted + updated === 0 && failed > 0) {
+            const message = `动态写入全部失败${result.firstError ? `：${result.firstError}` : ""}`.slice(0, 300);
+            resultsBySourceId.set(sourceId, await recordSourceError(sourceId, message));
+            continue;
+          }
+
+          await store.updateSourceStatus(sourceId, {
+            lastSyncedAt: fetchedAt,
+            lastStatus: "ok",
+            lastError: "",
+          });
+          resultsBySourceId.set(sourceId, {
+            sourceId,
+            status: "ok",
+            fetched: mapped.fetched,
+            // 仅把真正新入库的帖子计入 upserted，已有帖子刷新链接/点赞数记在 updated。
+            upserted: inserted,
+            updated,
+            skipped: duplicates + failed + mapped.filteredOld + mapped.skippedInvalid + overflowSkipped,
+            duplicates,
+            filteredOld: mapped.filteredOld,
+          });
+        } catch (error) {
+          resultsBySourceId.set(
+            sourceId,
+            await recordSourceError(sourceId, error?.message || "同步失败"),
+          );
+        }
+      }
+    }
+
+    return apifySources.map((source) => resultsBySourceId.get(source.id));
+  }
+
   async function syncSource(source) {
+    if (String(source?.format || "").toLowerCase() === "apify") {
+      const [singleResult] = await syncApifySources([source]);
+      return singleResult;
+    }
     const sourceId = source.id;
     try {
       const parsed = await fetchSource(source);
@@ -1439,7 +1641,7 @@ function createIdolFeedSyncService({
     }
   }
 
-  async function sync({ sourceId } = {}) {
+  async function sync({ sourceId, formats, excludeFormats } = {}) {
     let sources;
     if (sourceId) {
       const source = await store.getSource(sourceId);
@@ -1451,22 +1653,56 @@ function createIdolFeedSyncService({
       sources = [source];
     } else {
       sources = (await store.listSources()).filter((source) => source.enabled);
+      if (Array.isArray(formats) && formats.length > 0) {
+        const allowSet = new Set(formats.map((item) => String(item || "").trim().toLowerCase()));
+        sources = sources.filter((source) => allowSet.has(String(source.format || "").toLowerCase()));
+      }
+      if (Array.isArray(excludeFormats) && excludeFormats.length > 0) {
+        const denySet = new Set(excludeFormats.map((item) => String(item || "").trim().toLowerCase()));
+        sources = sources.filter((source) => !denySet.has(String(source.format || "").toLowerCase()));
+      }
     }
     if (sources.length === 0) {
       return [];
     }
-    // 有界并发同步：11 个源串行同步极易触发前端超时，按固定并发度并行拉取同时保持返回顺序稳定。
+
     const results = new Array(sources.length);
-    const workerCount = Math.min(sources.length, maxConcurrentSyncs);
-    let nextIndex = 0;
-    async function worker() {
-      while (nextIndex < sources.length) {
-        const currentIndex = nextIndex;
-        nextIndex += 1;
-        results[currentIndex] = await syncSource(sources[currentIndex]);
+    const feedEntries = [];
+    const apifyEntries = [];
+    for (let index = 0; index < sources.length; index += 1) {
+      const source = sources[index];
+      if (String(source.format || "").toLowerCase() === "apify") {
+        apifyEntries.push({ index, source });
+      } else {
+        feedEntries.push({ index, source });
       }
     }
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+    const tasks = [];
+    if (feedEntries.length > 0) {
+      // 有界并发同步：多个 RSS 源按固定并发度并行拉取同时保持返回顺序稳定。
+      const workerCount = Math.min(feedEntries.length, maxConcurrentSyncs);
+      let nextIndex = 0;
+      async function worker() {
+        while (nextIndex < feedEntries.length) {
+          const entry = feedEntries[nextIndex];
+          nextIndex += 1;
+          results[entry.index] = await syncSource(entry.source);
+        }
+      }
+      tasks.push(Promise.all(Array.from({ length: workerCount }, () => worker())));
+    }
+    if (apifyEntries.length > 0) {
+      tasks.push(
+        syncApifySources(apifyEntries.map((entry) => entry.source)).then((apifyResults) => {
+          apifyEntries.forEach((entry, idx) => {
+            results[entry.index] = apifyResults[idx];
+          });
+        }),
+      );
+    }
+
+    await Promise.all(tasks);
     return results;
   }
 

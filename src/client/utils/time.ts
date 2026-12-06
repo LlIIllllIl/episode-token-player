@@ -34,6 +34,32 @@ export function formatRelativeTime(timestamp: number, now = Date.now()): string 
   return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
+/** 紧凑型相对时间（如 <1min、15min、2h、3d），用于订阅源标题行等窄空间展示。 */
+export function formatCompactRelativeTime(timestamp: number, now = Date.now()): string {
+  const value = Number(timestamp);
+  if (!Number.isFinite(value) || value <= 0) {
+    return "";
+  }
+  const delta = Math.max(0, now - value);
+  const minute = 60 * 1000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (delta < minute) {
+    return "<1min";
+  }
+  if (delta < hour) {
+    return `${Math.floor(delta / minute)}min`;
+  }
+  if (delta < day) {
+    return `${Math.floor(delta / hour)}h`;
+  }
+  if (delta < 7 * day) {
+    return `${Math.floor(delta / day)}d`;
+  }
+  const date = new Date(value);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
 export function formatTicketDate(timestamp: number): string {
   const date = new Date(Number(timestamp) || Date.now());
   const pad = (value: number) => String(value).padStart(2, "0");

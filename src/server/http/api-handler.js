@@ -803,7 +803,36 @@ function createApiHandler({
       try {
         const input = await readOptionalJsonBody(req, { maxBytes: 8 * 1024 });
         const sourceId = typeof input.sourceId === "string" ? input.sourceId.trim() : "";
-        const results = await idolFeedSyncService.sync(sourceId ? { sourceId } : {});
+        const validFormats = new Set(["rss", "atom", "json", "apify"]);
+        const parseFormatFilter = (raw, label) => {
+          if (raw === undefined) {
+            return undefined;
+          }
+          if (!Array.isArray(raw)) {
+            const error = new Error(`${label} 必须是格式数组`);
+            error.statusCode = 400;
+            throw error;
+          }
+          const cleaned = [...new Set(raw.map((item) => String(item || "").trim().toLowerCase()).filter(Boolean))];
+          for (const format of cleaned) {
+            if (!validFormats.has(format)) {
+              const error = new Error(`${label} 包含不支持的格式：${format}`);
+              error.statusCode = 400;
+              throw error;
+            }
+          }
+          return cleaned;
+        };
+        const syncOptions = sourceId ? { sourceId } : {};
+        const formats = parseFormatFilter(input.formats, "formats");
+        const excludeFormats = parseFormatFilter(input.excludeFormats, "excludeFormats");
+        if (formats) {
+          syncOptions.formats = formats;
+        }
+        if (excludeFormats) {
+          syncOptions.excludeFormats = excludeFormats;
+        }
+        const results = await idolFeedSyncService.sync(syncOptions);
         sendJson(res, 200, { ok: true, results });
       } catch (error) {
         sendFeedError(res, error, "动态同步");

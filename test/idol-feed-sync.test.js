@@ -1214,3 +1214,124 @@ test("多源同步按有界并发执行、保持结果顺序且超时返回可�
   assert.equal(results[0].status, "ok");
   assert.equal(results[4].status, "ok");
 });
+
+test("Apify 订阅源按批合并单次调用，并支持 formats 与 excludeFormats 过滤", async () => {
+  const sources = [
+    {
+      id: "src-wb",
+      idolId: "sulong",
+      platform: "weibo",
+      name: "汪苏泷微博",
+      format: "rss",
+      enabled: true,
+      feedUrl: "https://feeds.example/wb.xml",
+    },
+    {
+      id: "src-ig-1",
+      idolId: "pangbao",
+      platform: "instagram",
+      name: "林俊杰",
+      format: "apify",
+      enabled: true,
+      feedUrl: "https://www.instagram.com/jjlin/",
+    },
+    {
+      id: "src-ig-2",
+      idolId: "sulong",
+      platform: "instagram",
+      name: "汪苏泷",
+      format: "apify",
+      enabled: true,
+      feedUrl: "https://www.instagram.com/silencewang.0917/",
+    },
+  ];
+  const rss = `<rss><channel><item><title>微博新动态</title><guid>wb-1</guid><pubDate>${new Date(NOW - 1000).toUTCString()}</pubDate></item></channel></rss>`;
+  const apifyCalls = [];
+  const ingested = [];
+  const statusUpdates = [];
+
+  const service = createIdolFeedSyncService({
+    store: {
+      async listSources() { return sources; },
+      async getSource(id) { return sources.find((s) => s.id === id) || null; },
+      async ingest(items, options) {
+        ingested.push({ items, options });
+        return { inserted: items.length, updated: 0, skipped: 0, duplicates: 0, failed: 0 };
+      },
+      async updateSourceStatus(id, status) {
+        statusUpdates.push({ id, ...status });
+        return true;
+      },
+    },
+    config: { idolFeedSyncTimeoutMs: 5000, apifyToken: "test-apify-token" },
+    resolver: async () => [{ address: "8.8.8.8", family: 4 }],
+    fetchImpl: async () => new Response(rss, { status: 200 }),
+    apifyRunner: async ({ usernames }) => {
+      apifyCalls.push(usernames);
+      return {
+        run: { id: "run-batch", status: "SUCCEEDED", usageTotalUsd: 0.0052 },
+        profiles: [
+          {
+            username: "jjlin",
+            fullName: "JJ Lin",
+            latestPosts: [{
+              id: "ig-1",
+              type: "Image",
+              timestamp: new Date(NOW - 3600_000).toISOString(),
+              caption: "JJ post",
+              displayUrl: "https://scontent.cdninstagram.com/v/jj.jpg",
+            }],
+          },
+          {
+            username: "silencewang.0917",
+            fullName: "Silence Wang",
+            latestPosts: [{
+              id: "ig-2",
+              type: "Image",
+              timestamp: new Date(NOW - 7200_000).toISOString(),
+              caption: "福州📡",
+              displayUrl: "https://scontent.cdninstagram.com/v/sl.jpg",
+            }],
+          },
+        ],
+      };
+    },
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+
+  // 1) excludeFormats: ["apify"] 只跑 RSS，绝不调用 Apify。
+  const rssOnly = await service.sync({ excludeFormats: ["apify"] });
+  assert.deepEqual(rssOnly.map((r) => r.sourceId), ["src-wb"]);
+  assert.equal(apifyCalls.length, 0);
+
+  // 2) formats: ["apify"] 将两个 IG 源合并进一次 Apify 调用。
+  const apifyOnly = await service.sync({ formats: ["apify"] });
+  assert.deepEqual(apifyOnly.map((r) => r.sourceId), ["src-ig-1", "src-ig-2"]);
+  assert.equal(apifyCalls.length, 1);
+  assert.deepEqual(apifyCalls[0], ["jjlin", "silencewang.0917"]);
+  assert.equal(apifyOnly[0].status, "ok");
+  assert.equal(apifyOnly[0].upserted, 1);
+  assert.equal(apifyOnly[1].status, "ok");
+  assert.equal(apifyOnly[1].upserted, 1);
+  assert.ok(ingested.some((batch) => batch.options.sourceId === "src-ig-2" && batch.options.skipExisting === false));
+
+  // 3) 未配置 APIFY_TOKEN 时给出清晰报错并回写源状态。
+  const noTokenService = createIdolFeedSyncService({
+    store: {
+      async listSources() { return [sources[1]]; },
+      async ingest() { throw new Error("不应入库"); },
+      async updateSourceStatus(id, status) {
+        statusUpdates.push({ id, ...status });
+        return true;
+      },
+    },
+    config: { idolFeedSyncTimeoutMs: 5000 },
+    fetchImpl: async () => new Response("", { status: 200 }),
+    now: () => NOW,
+    logger: { warn() {} },
+  });
+  const missingTokenRes = await noTokenService.sync({ formats: ["apify"] });
+  assert.equal(missingTokenRes[0].status, "error");
+  assert.match(missingTokenRes[0].error, /APIFY_TOKEN/);
+});

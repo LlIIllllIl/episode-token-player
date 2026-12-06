@@ -70,8 +70,8 @@ let feedAbortController: AbortController | null = null;
 let sourceAbortController: AbortController | null = null;
 let lastFeedFilterKey = "";
 
-const SINGLE_SOURCE_SYNC_TIMEOUT_MS = 30_000;
-const ALL_SOURCES_SYNC_TIMEOUT_MS = 65_000;
+const SINGLE_SOURCE_SYNC_TIMEOUT_MS = 90_000;
+const ALL_SOURCES_SYNC_TIMEOUT_MS = 110_000;
 
 export const feedDisplayPosts = computed<IdolFeedPost[]>(() => {
   const idol = activeIdolId.value;
@@ -441,6 +441,7 @@ export async function syncFeedSources(sourceId?: string): Promise<boolean> {
         status: string;
         fetched: number;
         upserted: number;
+        updated?: number;
         skipped?: number;
         duplicates?: number;
         filteredOld?: number;
@@ -455,6 +456,7 @@ export async function syncFeedSources(sourceId?: string): Promise<boolean> {
     const results = Array.isArray(data.results) ? data.results : [];
     const fetched = results.reduce((sum, item) => sum + (Number(item.fetched) || 0), 0);
     const upserted = results.reduce((sum, item) => sum + (Number(item.upserted) || 0), 0);
+    const updated = results.reduce((sum, item) => sum + (Number(item.updated) || 0), 0);
     const skipped = results.reduce((sum, item) => sum + (Number(item.skipped) || 0), 0);
     const failed = results.find((item) => item.status === "error");
     if (failed) {
@@ -464,9 +466,11 @@ export async function syncFeedSources(sourceId?: string): Promise<boolean> {
         "warn",
       );
     } else {
+      const updatedPart = updated > 0 ? `，刷新 ${updated} 条` : "";
+      const skippedPart = skipped > 0 ? `，跳过 ${skipped} 条` : "";
       showToast(
         results.length > 0
-          ? `同步完成：拉取 ${fetched} 条，新增 ${upserted} 条${skipped > 0 ? `，跳过 ${skipped} 条` : ""}`
+          ? `同步完成：拉取 ${fetched} 条，新增 ${upserted} 条${updatedPart}${skippedPart}`
           : "没有启用的订阅源",
         fetched === 0 ? "warn" : "ok",
       );

@@ -2,12 +2,13 @@
 
 const crypto = require("node:crypto");
 const { isDecorativeIconUrl, validateFeedUrl } = require("./idol-feed-sync");
+const { normalizeInstagramApifyUrl } = require("./apify-instagram-sync");
 
 const PLATFORMS = Object.freeze(["instagram", "x", "weibo", "youtube", "bilibili"]);
 const MEDIA_TYPES = Object.freeze(["image", "video_cover", "video"]);
 const VIDEO_PROVIDERS = Object.freeze(["youtube", "bilibili", "direct"]);
 const SOURCE_KINDS = Object.freeze(["manual", "webhook", "rss"]);
-const FORMATS = Object.freeze(["rss", "atom", "json"]);
+const FORMATS = Object.freeze(["rss", "atom", "json", "apify"]);
 const ID_PATTERN = /^[a-f0-9]{64}$/;
 const SOURCE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const IDOL_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
@@ -513,7 +514,7 @@ function createIdolFeedStore({
         platform ENUM('instagram', 'x', 'weibo', 'youtube', 'bilibili') NOT NULL,
         name VARCHAR(120) NOT NULL,
         feed_url VARCHAR(1024) NOT NULL,
-        format ENUM('rss', 'atom', 'json') NOT NULL DEFAULT 'rss',
+        format ENUM('rss', 'atom', 'json', 'apify') NOT NULL DEFAULT 'rss',
         enabled TINYINT(1) NOT NULL DEFAULT 1,
         last_synced_at BIGINT UNSIGNED DEFAULT NULL,
         last_status VARCHAR(32) NOT NULL DEFAULT 'idle',
@@ -579,6 +580,26 @@ function createIdolFeedStore({
     } catch (error) {
       // 权限不足时保留旧表结构，删除订阅源只会清理新写入的动态。
       console.warn(`动态订阅源归属列自动迁移跳过：${error?.message || error || "未知错误"}`);
+    }
+
+    // 存量订阅源表 format ENUM 缺少 apify 时自动升级，使线上添加 Instagram Apify 源零手工迁移。
+    try {
+      const [rows] = await pool.query(
+        `SELECT COLUMN_TYPE AS columnType
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'idol_feed_sources'
+          AND COLUMN_NAME = 'format'`,
+      );
+      const columnType = String(rows?.[0]?.columnType || "").toLowerCase();
+      if (columnType && !columnType.includes("apify")) {
+        await pool.query(
+          `ALTER TABLE idol_feed_sources
+          MODIFY COLUMN format ENUM('rss', 'atom', 'json', 'apify') NOT NULL DEFAULT 'rss'`,
+        );
+      }
+    } catch (error) {
+      console.warn(`动态订阅源格式 ENUM 自动迁移跳过：${error?.message || error || "未知错误"}`);
     }
   }
 
@@ -723,6 +744,7 @@ function createIdolFeedStore({
             repost_count = VALUES(repost_count),
             is_pinned = VALUES(is_pinned),
             source_kind = VALUES(source_kind),
+            source_id = COALESCE(source_id, VALUES(source_id)),
             published_at = VALUES(published_at),
             fetched_at = VALUES(fetched_at),
             updated_at = VALUES(updated_at)`;
@@ -890,12 +912,23 @@ function createIdolFeedStore({
     }
     const platform = normalizePlatform(input.platform);
     const name = cleanRequiredString(input.name, "订阅源名称", 120);
-    // 默认仍拦截全部内网地址；只有显式白名单内的主机允许保存。
-    const url = validateFeedUrl(input.feedUrl, { allowedPrivateHosts });
-    const feedUrl = url.toString();
     const format = String(input.format || "rss").trim().toLowerCase();
     if (!FORMATS.includes(format)) {
-      throw validationError("订阅源格式只能是 rss、atom 或 json");
+      throw validationError("订阅源格式只能是 rss、atom、json 或 apify");
+    }
+    let feedUrl = "";
+    if (format === "apify") {
+      if (platform !== "instagram") {
+        throw validationError("Apify 采集格式目前仅支持 Instagram 订阅源");
+      }
+      feedUrl = normalizeInstagramApifyUrl(input.feedUrl);
+      if (!feedUrl) {
+        throw validationError("请填写有效的 Instagram 用户名或公开主页链接（如 silencewang.0917）");
+      }
+    } else {
+      // 默认仍拦截全部内网地址；只有显式白名单内的主机允许保存。
+      const url = validateFeedUrl(input.feedUrl, { allowedPrivateHosts });
+      feedUrl = url.toString();
     }
     const explicitId = String(input.id || "").trim().toLowerCase();
     if (explicitId && !SOURCE_ID_PATTERN.test(explicitId)) {
@@ -960,7 +993,7 @@ function createIdolFeedStore({
         idolId,
         platform,
         name,
-        url.toString(),
+        feedUrl,
         format,
         enabled ? 1 : 0,
         existing?.lastSyncedAt ?? null,
